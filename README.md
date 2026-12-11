@@ -29,7 +29,7 @@ web/index.html       网页版的页面；web/host.html 是测试用的宿主页
 cargo run --release -- "../OurTaikoView_Web/Assets/OurTaiko/Tests/Shared/Songs~/1 TestPulse.tja" --auto --mute
 ```
 
-选项：`--course Oni`、`--route n|e|m|auto`（分歧谱固定路线，默认 n；`auto` 按谱面的分歧条件）、`--auto`（自动演奏）、`--mute`（音量 0；环境变量 `OURTAIKO_TEST_MUTE=1` 相同）、`--bench 秒数`（到时退出并打印帧时间）、`--stress N`（每帧多画 N 个音符，看帧时间怎么涨）、`--background`（开窗口但不抢焦点）。键盘：F、J 咚，D、K 咔，空格暂停／继续，R 重来，Esc 退出并打印帧时间（网页上 Esc 是暂停）。
+选项：`--course Oni`、`--route n|e|m|auto`（分歧谱固定路线，默认 n；`auto` 按谱面的分歧条件）、`--auto`（自动演奏）、`--mute`（音量 0；环境变量 `OURTAIKO_TEST_MUTE=1` 相同）、`--speed 0.1..3`（倍速，歌曲跟着变速变调，判定窗口按现实毫秒）、`--bench 秒数`（到时退出并打印帧时间）、`--stress N`（每帧多画 N 个音符，看帧时间怎么涨）、`--background`（开窗口但不抢焦点）。键盘：F、J 咚，D、K 咔，空格暂停／继续，R 重来，Esc 退出并打印帧时间（网页上 Esc 是暂停）。
 
 构建用了 gpui 的 `runtime_shaders`（Metal 着色器在启动时编译），因此不需要 Xcode 的 Metal Toolchain 组件；装了它（`xcodebuild -downloadComponent MetalToolchain`）之后可以把 `Cargo.toml` 里的这个 feature 去掉。
 
@@ -46,7 +46,7 @@ cargo run --release -- "../OurTaikoView_Web/Assets/OurTaiko/Tests/Shared/Songs~/
 - **嵌在宿主页面里**（iframe）：等宿主页面按 OurTaikoView_Web 的 postMessage 协议发 `load`（谱面文本加音频字节），支持 `start`、`resume`、`pause`、`restart`、`getState`、`setDrumVolume`、`unload`。`target/web/host.html` 是一个测试用的宿主页：可以选本机的 TJA 和音频，也可以点「load sample」用内置谱面和合成的节拍音轨；`host.html?mute&selftest` 会静音地自己载入并播完。
 - **单独打开** `index.html`：自动演奏构建时嵌入的测试谱，没有音乐。
 
-地址里的选项：`?mute`（音量 0）、`bench=10`、`stress=5000`，单独打开时还有 `course=Oni`、`manual`。测量结果打在浏览器控制台。
+地址里的选项：`?mute`（音量 0）、`bench=10`、`stress=5000`、`speed=1.5`、`route=n|e|m|auto`（`host.html` 会把后两个传给播放器），单独打开时还有 `course=Oni`、`manual`。测量结果打在浏览器控制台。
 
 还是原型：皮肤图片、鼓声和一个只有拉丁字母的字体是构建时从相邻检出目录嵌入的（不进本仓库），中日文显示成方框；回放、背景视频、软件解码还没有。
 

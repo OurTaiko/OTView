@@ -47,6 +47,8 @@ pub struct Options {
     route: Option<BranchRoute>,
     auto: bool,
     volume: f32,
+    /// The playback rate, 0.1–3: the chart and the song run this much faster, the judge windows stay as long.
+    speed: f64,
     /// Quit after this many seconds and print the frame times.
     bench: Option<f64>,
     /// Open the window without making the app the active one.
@@ -64,6 +66,7 @@ fn options() -> Result<Options> {
         auto: false,
         volume: if std::env::var_os("OURTAIKO_TEST_MUTE").is_some_and(|v| v == "1") { 0.0 } else { 1.0 },
         bench: None,
+        speed: 1.0,
         background: false,
         stress: 0,
     };
@@ -85,18 +88,22 @@ fn options() -> Result<Options> {
             "--mute" => options.volume = 0.0,
             "--background" => options.background = true,
             "--bench" => options.bench = Some(value("--bench")?.parse().context("--bench takes seconds")?),
+            "--speed" => options.speed = value("--speed")?.parse::<f64>().ok().filter(|s| (0.1..=3.0).contains(s)).context("--speed takes 0.1 to 3")?,
             "--stress" => options.stress = value("--stress")?.parse().context("--stress takes a count")?,
             _ if arg.starts_with("--") => bail!("unknown option {arg}"),
             _ => options.chart = PathBuf::from(arg),
         }
     }
     if options.chart.as_os_str().is_empty() {
-        bail!("usage: ourtaiko-view <chart.tja> [--course Oni] [--route n|e|m|auto] [--auto] [--mute] [--bench SECONDS] [--stress N] [--background]");
+        bail!(
+            "usage: ourtaiko-view <chart.tja> [--course Oni] [--route n|e|m|auto] [--auto] [--mute] [--speed 0.1..3] [--bench SECONDS] [--stress N] [--background]"
+        );
     }
     Ok(options)
 }
 
-/// In a browser the options are the page's query: `?mute&bench=10&stress=5000`, and for the
+/// In a browser the options are the page's query: `?mute&bench=10&stress=5000&speed=1.5&route=auto`
+/// (route n, e, m, or auto for the chart's own conditions), and for the
 /// page opened on its own (no host page): `course=Oni` and `manual`.
 #[cfg(target_family = "wasm")]
 fn options() -> Result<Options> {
@@ -107,6 +114,7 @@ fn options() -> Result<Options> {
         auto: true,
         volume: 1.0,
         bench: None,
+        speed: 1.0,
         background: false,
         stress: 0,
     };
@@ -118,7 +126,16 @@ fn options() -> Result<Options> {
             "manual" => options.auto = false,
             "mute" => options.volume = 0.0,
             "bench" => options.bench = value.parse().ok(),
+            "speed" => options.speed = value.parse::<f64>().ok().filter(|s| (0.1..=3.0).contains(s)).unwrap_or(1.0),
             "stress" => options.stress = value.parse().unwrap_or(0),
+            "route" => {
+                options.route = match value {
+                    "e" => Some(BranchRoute::Expert),
+                    "m" => Some(BranchRoute::Master),
+                    "auto" => None,
+                    _ => Some(BranchRoute::Normal),
+                }
+            }
             _ => {}
         }
     }
@@ -140,7 +157,7 @@ fn open(options: Options, cx: &mut Context<Player>) -> Result<Player> {
         say!("no audio: WAVE '{wave}' is not beside the chart; the clock runs without it");
     }
     let skin = Skin::load()?;
-    let audio = Audio::open(song.as_deref(), &skin.sounds, options.volume).map_err(|e| say!("no sound: {e:#}")).ok();
+    let audio = Audio::open(song.as_deref(), &skin.sounds, options.volume, options.speed).map_err(|e| say!("no sound: {e:#}")).ok();
     let auto = options.auto;
     let mut player = Player::new(options, skin, audio, cx);
     player.open(chart, auto, true)?;
@@ -153,7 +170,7 @@ fn open(options: Options, cx: &mut Context<Player>) -> Result<Player> {
 #[cfg(target_family = "wasm")]
 fn open(options: Options, cx: &mut Context<Player>) -> Result<Player> {
     let skin = Skin::load()?;
-    let audio = Audio::open(options.volume).map_err(|e| say!("no sound: {e:#}")).ok();
+    let audio = Audio::open(options.volume, options.speed).map_err(|e| say!("no sound: {e:#}")).ok();
     let (auto, course) = (options.auto, options.course.clone());
     let mut player = Player::new(options, skin, audio, cx);
     if bridge::embedded() {

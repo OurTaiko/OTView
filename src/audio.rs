@@ -19,6 +19,8 @@ pub struct Audio {
     don: Option<Effect>,
     ka: Option<Effect>,
     volume: f32,
+    /// The song's playback rate; its pitch goes with it.
+    rate: f64,
     playing: bool,
 }
 
@@ -28,7 +30,7 @@ fn decode(path: &Path) -> Result<Decoder<BufReader<File>>> {
 }
 
 impl Audio {
-    pub fn open(song: Option<&Path>, sounds: &Path, volume: f32) -> Result<Audio> {
+    pub fn open(song: Option<&Path>, sounds: &Path, volume: f32, rate: f64) -> Result<Audio> {
         let mut stream = OutputStreamBuilder::open_default_stream().context("opening the audio output")?;
         stream.log_on_drop(false);
         let song = match song {
@@ -37,12 +39,13 @@ impl Audio {
                 let sink = Sink::connect_new(stream.mixer());
                 sink.pause();
                 sink.set_volume(volume);
+                sink.set_speed(rate as f32);
                 sink.append(decode(path)?);
                 Some((path.to_path_buf(), sink))
             }
         };
         let effect = |name: &str| decode(&sounds.join(name)).map(Source::buffered).map_err(|e| eprintln!("{e:#}")).ok();
-        Ok(Audio { don: effect("don.ogg"), ka: effect("ka.ogg"), stream, song, volume, playing: false })
+        Ok(Audio { don: effect("don.ogg"), ka: effect("ka.ogg"), stream, song, volume, rate, playing: false })
     }
 
     /// Keeps the song in step with the chart clock: playing from `time` while the clock runs
@@ -79,9 +82,10 @@ impl Audio {
         self.playing = false;
     }
 
-    /// The song's own position in seconds while it plays.
+    /// The song's own position in seconds while it plays. The sink counts the time it has played
+    /// for, in which the song has gone `rate` times as far.
     pub fn position(&self) -> Option<f64> {
-        self.song.as_ref().filter(|(_, sink)| self.playing && !sink.empty()).map(|(_, sink)| sink.get_pos().as_secs_f64())
+        self.song.as_ref().filter(|(_, sink)| self.playing && !sink.empty()).map(|(_, sink)| sink.get_pos().as_secs_f64() * self.rate)
     }
 
     pub fn hit(&self, ka: bool) {

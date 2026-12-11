@@ -23,6 +23,8 @@ pub struct Audio {
     ka: Slot,
     /// The song as it plays: its node, when it starts on the context's clock, and from where.
     playing: Option<(AudioBufferSourceNode, f64, f64)>,
+    /// The song's playback rate; its pitch goes with it.
+    rate: f64,
 }
 
 fn js_error(value: wasm_bindgen::JsValue) -> anyhow::Error {
@@ -38,7 +40,7 @@ macro_rules! skin_sound {
 
 impl Audio {
     /// `volume` scales everything: 0 (the page's `?mute`) keeps the whole path running silently.
-    pub fn open(volume: f32) -> Result<Audio> {
+    pub fn open(volume: f32, rate: f64) -> Result<Audio> {
         let context = AudioContext::new().map_err(js_error)?;
         let gain = |value: f32| -> Result<GainNode> {
             let node = context.create_gain().map_err(js_error)?;
@@ -55,6 +57,7 @@ impl Audio {
             don: Slot::default(),
             ka: Slot::default(),
             playing: None,
+            rate,
         };
         audio.decode(Uint8Array::from(skin_sound!("don.ogg")).buffer(), audio.don.clone());
         audio.decode(Uint8Array::from(skin_sound!("ka.ogg")).buffer(), audio.ka.clone());
@@ -121,11 +124,13 @@ impl Audio {
         }
         let Ok(node) = self.context.create_buffer_source() else { return };
         node.set_buffer(Some(&buffer));
+        node.playback_rate().set_value(self.rate as f32);
         if node.connect_with_audio_node(&self.song_gain).is_err() {
             return;
         }
         let now = self.context.current_time();
-        let (when, offset) = if time < 0.0 { (now - time, 0.0) } else { (now, time) };
+        // Before the song starts, the chart time left takes 1/rate as long on the context's clock.
+        let (when, offset) = if time < 0.0 { (now - time / self.rate, 0.0) } else { (now, time) };
         if node.start_with_when_and_grain_offset(when, offset).is_ok() {
             self.playing = Some((node, when, offset));
         }
@@ -143,7 +148,7 @@ impl Audio {
     pub fn position(&self) -> Option<f64> {
         let (_, when, offset) = self.playing.as_ref()?;
         let now = self.context.current_time();
-        (self.running() && now >= *when).then(|| offset + now - when)
+        (self.running() && now >= *when).then(|| offset + (now - when) * self.rate)
     }
 
     pub fn hit(&self, ka: bool) {

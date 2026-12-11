@@ -112,11 +112,13 @@ struct Clock {
     base: f64,
     /// When `base` was read; None while paused.
     anchor: Option<Instant>,
+    /// Chart seconds a second of real time (the playback speed).
+    rate: f64,
 }
 
 impl Clock {
     fn time(&self) -> f64 {
-        self.base + self.anchor.map_or(0.0, |anchor| anchor.elapsed().as_secs_f64())
+        self.base + self.anchor.map_or(0.0, |anchor| anchor.elapsed().as_secs_f64() * self.rate)
     }
 
     fn running(&self) -> bool {
@@ -147,6 +149,7 @@ struct Stage {
     /// What the play is opened from again when it starts over.
     parsed: Parsed,
     auto: bool,
+    rate: f64,
     /// The first note that may still be drawn.
     draw_from: usize,
     judged: Option<(Judgment, Instant)>,
@@ -159,9 +162,9 @@ struct Stage {
 }
 
 impl Stage {
-    fn new(parsed: Parsed, route: Option<BranchRoute>, auto: bool) -> Result<Stage, TjaError> {
+    fn new(parsed: Parsed, route: Option<BranchRoute>, auto: bool, rate: f64) -> Result<Stage, TjaError> {
         let chart = parsed.chart.clone();
-        let mut session = parsed.play(route, 1.0)?;
+        let mut session = parsed.play(route, rate)?;
         // Nothing is judged this early; the play answers with what the lane shows before it starts.
         session.advance(-LEAD_IN, false);
         Ok(Stage {
@@ -174,6 +177,7 @@ impl Stage {
             route,
             parsed,
             auto,
+            rate,
             draw_from: 0,
             judged: None,
             struck: [None; 4],
@@ -184,7 +188,7 @@ impl Stage {
 
     /// The same chart from its start, with nothing judged.
     fn rewind(&mut self) {
-        match self.parsed.play(self.route, 1.0) {
+        match self.parsed.play(self.route, self.rate) {
             Ok(session) => self.session = session,
             Err(error) => say!("the play could not start over: {error}"),
         }
@@ -246,12 +250,13 @@ impl Player {
             })
             .detach();
         }
+        let speed = options.speed;
         Player {
             options,
             skin,
             audio,
             stage: None,
-            clock: Clock { base: -LEAD_IN, anchor: None },
+            clock: Clock { base: -LEAD_IN, anchor: None, rate: speed },
             focus: cx.focus_handle(),
             stats: FrameStats::default(),
             opened: Instant::now(),
@@ -267,7 +272,7 @@ impl Player {
 
     /// Puts a chart on, at the start of its lead-in.
     pub fn open(&mut self, chart: Parsed, auto: bool, running: bool) -> Result<(), TjaError> {
-        self.stage = Some(Stage::new(chart, self.options.route, auto)?);
+        self.stage = Some(Stage::new(chart, self.options.route, auto, self.options.speed)?);
         self.rewind(running);
         Ok(())
     }
@@ -517,6 +522,14 @@ impl Player {
             out.push(self.whole("gauge/bar_clear_top.png", cell_x(cell), top(60.0)));
             out.push(self.whole("gauge/bar_clear_bottom.png", cell_x(cell), top(26.0)));
         }
+        // The cell dividers: full height from the clear cell on, only their lower part before it.
+        // (The game draws them at 0.68 opacity; here they are opaque.)
+        let tick = self.skin.picture("gauge/tick.png");
+        for cell in 0..=GAUGE_CELLS {
+            let cut = if cell >= clear_cell { 0.0 } else { 33.0 };
+            let source = Rect { x: 0.0, y: cut, w: tick.width, h: tick.height - cut };
+            out.push(Self::part(tick, source, Rect { x: 732.0 + cell as f32 * GAUGE_CELL, y: top(60.0) + cut, w: tick.width, h: tick.height - cut }));
+        }
         out.push(self.whole(if session.is_clear { "gauge/clear_ja.png" } else { "gauge/clear_dark_ja.png" }, 1350.0 + shift, top(74.0)));
         out.push(self.whole(if session.is_clear { "gauge/tamashii.png" } else { "gauge/tamashii_dark.png" }, 1790.0, top(74.0)));
     }
@@ -600,6 +613,19 @@ impl Player {
             if session.lane_alpha < 1.0 {
                 out.push(Draw::Fill { rect: lane, color: Hsla { a: 1.0 - session.lane_alpha.max(0.0) as f32, ..rgb(0x171717).into() } });
             }
+            // A chart with branches shows the route played: its lane colour (none on the normal
+            // route) and its label at the lane's right end.
+            if !stage.chart.branches.is_empty() {
+                let (label, colour) = match session.current_branch {
+                    BranchRoute::Normal => ("branch/normal.png", None),
+                    BranchRoute::Expert => ("branch/expert.png", Some("branch/expert_bg.png")),
+                    BranchRoute::Master => ("branch/master.png", Some("branch/master_bg.png")),
+                };
+                if let Some(colour) = colour {
+                    out.push(Self::picture(self.skin.picture(colour), Rect { x: LANE_LEFT, y: LANE_TOP + 7.0, w: DESIGN_W - LANE_LEFT, h: 200.0 }));
+                }
+                out.push(Self::picture(self.skin.picture(label), Rect { x: 1606.5, y: LANE_TOP + 64.5, w: 264.0, h: 84.0 }));
+            }
             // #JPOSSCROLL moves the judge, and with it everything placed from it.
             let judge = (JUDGE_X + session.judge_shift.0 as f32, JUDGE_Y + session.judge_shift.1 as f32);
             if session.gogo {
@@ -665,7 +691,8 @@ impl Player {
             out.push(Draw::Text { text: stage.title.clone(), x: 40.0, y: 40.0, size: 56.0, color: white });
             let mode = if stage.auto { "AUTO" } else { "F J = don   D K = ka" };
             let state = if self.clock.running() { "" } else { "   PAUSED (space)" };
-            out.push(text(format!("{} ★{}   {mode}{state}", stage.chart.course, stage.chart.level), 40.0, 116.0, 36.0, grey));
+            let speed = if stage.rate == 1.0 { String::new() } else { format!("   x{}", stage.rate) };
+            out.push(text(format!("{} ★{}   {mode}{speed}{state}", stage.chart.course, stage.chart.level), 40.0, 116.0, 36.0, grey));
             let counts = format!("良 {}   可 {}   不可 {}   連打 {}   最大コンボ {}     魂 {}%", s.good, s.ok, s.bad, s.rolls, s.max_combo, s.gauge_percent);
             out.push(text(counts, 40.0, LANE_TOP + LANE_HEIGHT + 24.0, 40.0, white));
             self.stage = Some(stage);
@@ -846,10 +873,10 @@ impl Player {
                 ("combo", s.combo.into()),
                 ("gauge", s.gauge.into()),
                 ("score", (s.score as f64).into()),
-                // Not ported yet: practice's measure position and speed.
+                // Not ported yet: practice's measure position.
                 ("position", 0.into()),
                 ("first", 0.into()),
-                ("speed", 1.into()),
+                ("speed", self.options.speed.into()),
                 ("drumVolume", self.drum_volume.round().into()),
                 ("movie", false.into()),
                 ("moviePosition", (-1).into()),

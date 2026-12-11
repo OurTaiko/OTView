@@ -151,6 +151,12 @@ pictures![
     "gauge/tamashii_dark.png",
     "gogo_time/lane_effect.png",
     "gogo_time/fire.png",
+    "gauge/tick.png",
+    "branch/normal.png",
+    "branch/expert.png",
+    "branch/master.png",
+    "branch/expert_bg.png",
+    "branch/master_bg.png",
 ];
 
 /// The pictures that are sprite sheets cut by the Unity `.meta` beside them.
