@@ -12,6 +12,11 @@
     <!-- gpui adds its own canvas to the body. Options are the query: ?mute&stress=5000&bench=10 -->
     <script type="module">
       // One wasm module: the player with the chart reader and the judging in it.
+      // ?webgl hides WebGPU from the page, so gpui falls back to WebGL2 as it does in a browser
+      // without WebGPU: a way to try that path in one that has it.
+      if (new URLSearchParams(location.search).has("webgl")) {
+        Object.defineProperty(Navigator.prototype, "gpu", { get: () => undefined, configurable: true });
+      }
       const { default: init } = await import("./ourtaiko-view.js");
       await init();
     </script>

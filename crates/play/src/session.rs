@@ -31,7 +31,7 @@ pub enum Judgment {
 }
 
 /// A note that got a result, or a hit on a long note.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Judged {
     pub note: usize,
     pub judgment: Judgment,
@@ -39,6 +39,9 @@ pub struct Judged {
     pub missed: bool,
     /// A mine that was hit.
     pub exploded: bool,
+    /// How late (positive) or early the press that judged it was, in chart milliseconds; None
+    /// for autoplay, a miss, a mine and a long note's hits.
+    pub offset_ms: Option<f64>,
 }
 
 /// The timing of a play's judged presses: how many, how many early and late, and their mean
@@ -118,6 +121,8 @@ pub struct PlaySession {
     record: Option<Record>,
     next_input: usize,
     judged: Vec<Judged>,
+    /// The offset of the press being judged, for the note it resolves.
+    pressed_offset: Option<f64>,
 
     pub score: i64,
     pub combo: u32,
@@ -214,6 +219,7 @@ impl PlaySession {
             record: None,
             next_input: 0,
             judged: Vec::new(),
+            pressed_offset: None,
             score: 0,
             combo: 0,
             max_combo: 0,
@@ -523,6 +529,7 @@ impl PlaySession {
                 return Some(Judgment::Bad);
             }
             let result = if (at(self, nearest) - time).abs() <= self.good_window { Judgment::Good } else { Judgment::Ok };
+            self.pressed_offset = Some((time - at(self, nearest)) * 1000.0);
             self.hit_timings.push((time - at(self, nearest)) * 1000.0);
             self.resolve(nearest, result);
             return Some(result);
@@ -553,6 +560,7 @@ impl PlaySession {
                 if self.kadon_waiting == Some(target) {
                     self.kadon_waiting = None;
                 }
+                self.pressed_offset = Some((judged_at - at(self, target)) * 1000.0);
                 self.hit_timings.push((judged_at - at(self, target)) * 1000.0);
                 self.resolve(target, result);
                 return Some(result);
@@ -664,7 +672,7 @@ impl PlaySession {
     fn report(&mut self, i: usize, judgment: Judgment) {
         // A long note is gone once it is done (a balloon popped); another note once it is hit.
         self.gone[i] = if judgment == Judgment::Roll { self.resolved[i] } else { !self.missed[i] };
-        self.judged.push(Judged { note: i, judgment, missed: self.missed[i], exploded: self.exploded[i] });
+        self.judged.push(Judged { note: i, judgment, missed: self.missed[i], exploded: self.exploded[i], offset_ms: self.pressed_offset.take() });
     }
 
     /// One hit on long note `i`.

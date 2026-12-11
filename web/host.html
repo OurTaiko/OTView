@@ -36,7 +36,7 @@
       const log = (line) => { const box = document.getElementById("log"); box.textContent += line + "\n"; box.scrollTop = box.scrollHeight; };
       frame.src = "./index.html?parentOrigin=" + encodeURIComponent(location.origin) + (query.has("mute") ? "&mute" : "") +
         // Passed on as they are: the playback speed and the branch route (n, e, m, auto).
-        ["speed", "route"].filter((key) => query.has(key)).map((key) => "&" + key + "=" + encodeURIComponent(query.get(key))).join("");
+        ["speed", "route", "webgl"].filter((key) => query.has(key)).map((key) => "&" + key + "=" + encodeURIComponent(query.get(key))).join("");
       const post = (type, payload, transfer) => {
         const requestId = crypto.randomUUID();
         frame.contentWindow.postMessage({ channel: "ourtaiko-view", type, requestId, payload }, location.origin, transfer || []);

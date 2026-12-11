@@ -47,6 +47,13 @@ const GAUGE_LEFT: f32 = 738.0;
 const DRUM_FLASH: Duration = Duration::from_millis(100);
 const COUNTER_STAYS: Duration = Duration::from_millis(750);
 const NOTES: &str = "notes/notes_atlas.png";
+/// The on-screen drum for touch and mouse: ka, don, don, ka from the left.
+const PADS: [Rect; 4] = [
+    Rect { x: 330.0, y: 650.0, w: 300.0, h: 200.0 },
+    Rect { x: 650.0, y: 650.0, w: 300.0, h: 200.0 },
+    Rect { x: 970.0, y: 650.0, w: 300.0, h: 200.0 },
+    Rect { x: 1290.0, y: 650.0, w: 300.0, h: 200.0 },
+];
 /// Seconds of chart time before the audio starts.
 pub const LEAD_IN: f64 = 2.0;
 /// The play is over this long after the last note (the game's SongEnd).
@@ -159,6 +166,8 @@ struct Stage {
     /// The first note that may still be drawn.
     draw_from: usize,
     judged: Option<(Judgment, Instant)>,
+    /// How early or late the last judged press was, in real milliseconds, and when it was shown.
+    timing: Option<(f64, Instant)>,
     /// When each half of the drum was last struck: don left, don right, ka left, ka right.
     struck: [Option<Instant>; 4],
     /// The hand autoplay strikes with next.
@@ -191,6 +200,7 @@ impl Stage {
             start: None,
             draw_from: 0,
             judged: None,
+            timing: None,
             struck: [None; 4],
             right_hand: false,
             rolled: None,
@@ -215,6 +225,7 @@ impl Stage {
         self.session.presses.clear();
         self.draw_from = 0;
         self.judged = None;
+        self.timing = None;
         self.struck = [None; 4];
         self.rolled = None;
     }
@@ -234,6 +245,10 @@ impl Stage {
                 self.rolled = Some((event.note, Instant::now()));
             } else {
                 self.judged = Some((event.judgment, Instant::now()));
+            }
+            // Chart milliseconds over the rate are the milliseconds the player was off by.
+            if let Some(offset) = event.offset_ms {
+                self.timing = Some((offset / self.rate, Instant::now()));
             }
         }
     }
@@ -257,6 +272,8 @@ pub struct Player {
     /// The song's position less the chart clock, in seconds, as last read.
     drift: Option<f64>,
     reported: bool,
+    /// Where the design was last painted in the window (left, top, scale), for placing a pointer.
+    layout: Rc<std::cell::Cell<(f32, f32, f32)>>,
     /// While paused: the measure the arrow keys moved to, which the play then starts from.
     browsing: bool,
     /// The hit sounds' volume, 0–100, as the bridge's setDrumVolume sets it.
@@ -293,6 +310,7 @@ impl Player {
             refresh: None,
             drift: None,
             reported: false,
+            layout: Rc::default(),
             browsing: false,
             #[cfg(target_family = "wasm")]
             drum_volume: 100.0,
@@ -434,18 +452,43 @@ impl Player {
             "k" => (true, true),
             _ => return,
         };
-        let Some(stage) = &mut self.stage else { return };
-        if event.is_held || stage.auto || stage.replay || !self.clock.running() {
+        if event.is_held {
             return;
         }
-        // The press is judged at the time its event reaches the view; gpui gives no time of its own.
+        self.strike(ka, right);
+        cx.notify();
+    }
+
+    /// A press of the drum, from a key or a pad: judged at the time it reaches the view (gpui
+    /// gives events no time of their own).
+    fn strike(&mut self, ka: bool, right: bool) {
+        let Some(stage) = &mut self.stage else { return };
+        if stage.auto || stage.replay || !self.clock.running() {
+            return;
+        }
         let (_, judged) = stage.session.hit(ka, self.clock.time());
         stage.struck[usize::from(ka) * 2 + usize::from(right)] = Some(Instant::now());
         stage.show(&judged);
         if let Some(audio) = &self.audio {
             audio.hit(ka);
         }
-        cx.notify();
+    }
+
+    /// A click or a touch: on a pad of the on-screen drum it is a press.
+    fn pointer_down(&mut self, event: &gpui::MouseDownEvent, cx: &mut Context<Self>) {
+        if let Some(audio) = &self.audio {
+            audio.wake();
+        }
+        let (left, top, scale) = self.layout.get();
+        if scale <= 0.0 {
+            return;
+        }
+        let (x, y) = ((f32::from(event.position.x) - left) / scale, (f32::from(event.position.y) - top) / scale);
+        if let Some(pad) = PADS.iter().position(|pad| (pad.x..pad.x + pad.w).contains(&x) && (pad.y..pad.y + pad.h).contains(&y)) {
+            // Ka, don, don, ka from the left: the rims outside, the faces inside.
+            self.strike(pad == 0 || pad == 3, pad >= 2);
+            cx.notify();
+        }
     }
 
     /// One frame of the play: the song kept in step, the notes judged, the end noticed.
@@ -736,6 +779,29 @@ impl Player {
             } else {
                 out.push(self.whole("drumroll_counter/bubble.png", 296.0, LANE_TOP - 271.0));
                 self.number("drumroll_counter/counter.png", hits.into(), |i, n| 520.0 - n * 40.0 + i * 80.0, LANE_TOP - 215.0, (96.0, 112.0), out);
+            }
+        }
+        // How early or late the last press was, by the drum (the game's TimingFeedback).
+        if let Some((offset, at)) = stage.timing
+            && at.elapsed() < Duration::from_millis(600)
+        {
+            let colour: Hsla = if offset < 0.0 { rgb(0x5bb8ff).into() } else { rgb(0xff7a5b).into() };
+            out.push(Draw::Text { text: format!("{offset:+.0} ms").into(), x: 330.0, y: LANE_TOP - 66.0, size: 44.0, color: colour });
+        }
+        // The on-screen drum, where the keyboard would play.
+        if !stage.auto && !stage.replay {
+            let labels = ["KA  D", "DON  F", "DON  J", "KA  K"];
+            for (i, pad) in PADS.iter().enumerate() {
+                let ka = i == 0 || i == 3;
+                let lit = stage.struck[usize::from(ka) * 2 + usize::from(i >= 2)].is_some_and(|at| at.elapsed() < DRUM_FLASH);
+                let colour = match (ka, lit) {
+                    (true, false) => rgba(0x2f8fa8cc),
+                    (true, true) => rgba(0x6fd3ecff),
+                    (false, false) => rgba(0xc0402fcc),
+                    (false, true) => rgba(0xff7d66ff),
+                };
+                out.push(Draw::Fill { rect: *pad, color: colour.into() });
+                out.push(Draw::Text { text: labels[i].into(), x: pad.x + 70.0, y: pad.y + 70.0, size: 48.0, color: gpui::white() });
             }
         }
         self.gauge_draws(s, out);
@@ -1077,11 +1143,8 @@ impl Render for Player {
         window.request_animation_frame();
 
         let paint_times = self.stats.paint.clone();
-        let wake = cx.listener(|this: &mut Self, _: &gpui::MouseDownEvent, _, _| {
-            if let Some(audio) = &this.audio {
-                audio.wake();
-            }
-        });
+        let wake = cx.listener(|this: &mut Self, event: &gpui::MouseDownEvent, _, cx| this.pointer_down(event, cx));
+        let layout = self.layout.clone();
         div()
             .size_full()
             .bg(gpui::black())
@@ -1093,7 +1156,7 @@ impl Render for Player {
                     |_, _, _| (),
                     move |bounds, _, window, cx| {
                         let start = Instant::now();
-                        paint(bounds, draws, window, cx);
+                        layout.set(paint(bounds, draws, window, cx));
                         if measuring {
                             paint_times.borrow_mut().push(start.elapsed());
                         }
@@ -1105,7 +1168,8 @@ impl Render for Player {
 }
 
 /// Paints the list into the element's bounds: the design scaled to fit, centred.
-fn paint(bounds: Bounds<Pixels>, draws: Vec<Draw>, window: &mut Window, cx: &mut App) {
+/// Returns where the design's corner is in the window and its scale, for placing a pointer.
+fn paint(bounds: Bounds<Pixels>, draws: Vec<Draw>, window: &mut Window, cx: &mut App) -> (f32, f32, f32) {
     let (width, height) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
     let scale = (width / DESIGN_W).min(height / DESIGN_H);
     let (left, top) = (f32::from(bounds.origin.x) + (width - DESIGN_W * scale) / 2.0, f32::from(bounds.origin.y) + (height - DESIGN_H * scale) / 2.0);
@@ -1137,4 +1201,5 @@ fn paint(bounds: Bounds<Pixels>, draws: Vec<Draw>, window: &mut Window, cx: &mut
             }
         }
     }
+    (left, top, scale)
 }
