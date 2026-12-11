@@ -5,13 +5,14 @@ OurTaikoView（内嵌谱面播放器，现行版本是 Unity WebGL 的 `OurTaiko
 ## 目录
 
 ```
-crates/tjaparser/    C# 代码的 Rust 包装：TJAParser（../TJAParser）和游戏的判定核心 PlaySession
-                     （../OurTaikoPlay 的 Runtime/Core）。桌面调 NativeAOT 编出的原生库，网页调页面里的
-                     .NET wasm 模块；解析、分数表、哈希、判定、分歧、魂槽都是 C# 自己算的
-（依赖）              谱面模型、轨道位置、规范文本与哈希来自 TJAParser-Rust（https://github.com/OurTaiko/TJAParser-Rust，按 tag 引用，构建时要能访问 GitHub）
-dotnet/Shared/       C# 一侧：ChartWire 把解析结果写成字节（对 wire.rs），PlayWire 是一局判定（对 play.rs）
+crates/play/         判定：游戏 PlaySession 的 Rust 重写（判定窗口、咚咔分轨、长音符、Kadon、Ad-Lib、地雷、
+                     分歧条件、真打计分、魂槽、练习起点、回放记录）。播放器用的就是它
+（依赖）              读谱用 TJAParser-Rust（https://github.com/OurTaiko/TJAParser-Rust，按 tag 引用，
+                     构建时要能访问 GitHub）：解析、谱面模型、轨道位置、规范文本与哈希、配点
+crates/tjaparser/    只给测试用：C# 的 TJAParser（../TJAParser）和游戏的 PlaySession（../OurTaikoPlay 的
+                     Runtime/Core）经 NativeAOT 原生库包装成 Rust 接口，crates/play 的测试拿它逐步对照
+dotnet/Shared/       上面那个包装的 C# 一侧：ChartWire（对 wire.rs）、PlayWire（对 play.rs）、ReplayWire
 dotnet/native/       原生库工程（crates/tjaparser/build.rs 构建）
-dotnet/wasm/         .NET wasm 工程（tools/build-web.sh 构建）
 src/                 播放器：main.rs（入口与选项）、player.rs（谱面、时钟、绘制、帧时间）、
                      skin.rs（皮肤图片）、audio.rs（桌面音频，rodio）、
                      audio_web.rs（网页音频，Web Audio）、bridge.rs（网页上与宿主页面的协议）
@@ -23,7 +24,7 @@ web/index.html       网页版的页面；web/host.html 是测试用的宿主页
 
 ## 运行
 
-需要 Rust 1.100（`rust-toolchain.toml` 已指定）、dotnet 10，以及相邻目录里的 `../TJAParser` 和 `../OurTaikoPlay` 检出（构建时只读地编译它们的源码；换别处的检出用环境变量 `TJAPARSER`、`OURTAIKOPLAY`）。皮肤不在本仓库里：默认读相邻的 `../OurTaikoPlay/Assets/OurTaiko/DefaultSkin`，也可以用环境变量 `OURTAIKO_SKIN` 指到皮肤仓库（`OTPlayNijiiroSkin`）的检出目录。
+需要 Rust 1.100（`rust-toolchain.toml` 已指定）。**播放器本身不需要 dotnet**，桌面和网页都是纯 Rust。跑测试（`cargo test`）才需要 dotnet 10 和相邻目录里的 `../TJAParser`、`../OurTaikoPlay` 检出：对照测试会只读地编译它们的源码（换别处的检出用环境变量 `TJAPARSER`、`OURTAIKOPLAY`）。皮肤不在本仓库里：默认读相邻的 `../OurTaikoPlay/Assets/OurTaiko/DefaultSkin`，也可以用环境变量 `OURTAIKO_SKIN` 指到皮肤仓库（`OTPlayNijiiroSkin`）的检出目录。
 
 ```bash
 cargo run --release -- "../OurTaikoView_Web/Assets/OurTaiko/Tests/Shared/Songs~/1 TestPulse.tja" --auto --mute
@@ -39,7 +40,7 @@ cargo run --release -- "../OurTaikoView_Web/Assets/OurTaiko/Tests/Shared/Songs~/
 ./tools/build-web.sh
 ```
 
-需要 `rustup target add wasm32-unknown-unknown` 和 dotnet 的 `wasm-tools` workload；`wasm-bindgen` 命令行按 `Cargo.lock` 的版本装进 `target/tools`。产物在 `target/web`（播放器 wasm 约 15.7 MB，gzip 后 4.8 MB；TJAParser 的 .NET 模块在 `_framework/`，约 3.6 MB，gzip 后 1.4 MB），用任意静态服务器打开，例如 `python3 -m http.server --directory target/web`。单线程构建：稳定版工具链，页面不需要跨源隔离。
+需要 `rustup target add wasm32-unknown-unknown`；`wasm-bindgen` 命令行按 `Cargo.lock` 的版本装进 `target/tools`。产物在 `target/web`：页面只加载一个 wasm（约 16.8 MB，gzip 后 5.7 MB，没过 `wasm-opt`），用任意静态服务器打开，例如 `python3 -m http.server --directory target/web`。单线程构建：稳定版工具链，页面不需要跨源隔离。
 
 页面有两种用法：
 
@@ -50,14 +51,13 @@ cargo run --release -- "../OurTaikoView_Web/Assets/OurTaiko/Tests/Shared/Songs~/
 
 还是原型：皮肤图片、鼓声和一个只有拉丁字母的字体是构建时从相邻检出目录嵌入的（不进本仓库），中日文显示成方框；背景视频、软件解码还没有。
 
-## 与 C# 解析器对照
+## 与 C# 对照
 
-```bash
-./tools/compare.sh ../OurTaikoView_Web/Assets/OurTaiko/Tests/Shared/Songs~/*.tja
-```
+读谱和判定都以 C# 为准，各有一套对照：
 
-C# 端（`tools/reference`）写出 TJAParser 自带的 640 个合成谱面和参数里给的文件，以及每块的哈希；然后包装的测试经原生库逐块解析，比较 C# 给的哈希，再用 Rust 这边的规范文本对传过来的谱面重算一次哈希，确认过界时没有丢东西。TJAParser 更新后重新构建即可，不需要改 Rust 代码；只有 `TaikoChart` 加了字段时才要同时改 `dotnet/Shared/ChartWire.cs` 和 `crates/tjaparser/src/wire.rs`。
+- **判定**（本仓库）：`cargo test -p ourtaiko-play`。生成 400 张谱面（各种音符、分歧、`#SECTION`、`#LEVELHOLD`、GOGO、`#JPOSSCROLL`、`#LANE_ALPHA`），用自动演奏、生成的击打序列、练习起点、三种倍速和回放记录，同时喂给 `crates/play` 和游戏的 C# `PlaySession`，每一步之后比较分数、连击、各判定数、魂槽、分歧路线、每个音符的去留和这一步判了什么。游戏的 `Runtime/Core` 更新后重跑；有差异就照 C# 的提交改 `crates/play`。
+- **读谱**：在 TJAParser-Rust 仓库里（它的 `compare.sh`）。本仓库的 `./tools/compare.sh` 只检查 C# 包装把谱面完整地传了过来。
 
 ## 许可
 
-GPL-3.0-or-later（与编进来的 TJAParser 相同）。
+GPL-3.0-or-later（与 TJAParser 和游戏相同）。

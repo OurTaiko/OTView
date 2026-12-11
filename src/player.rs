@@ -11,9 +11,11 @@ use gpui::{
     App, Bounds, Context, Corners, FocusHandle, Hsla, KeyDownEvent, Pixels, RenderImage, SharedString, TextAlign, TextRun, Window, canvas, div, fill, point,
     prelude::*, px, rgb, rgba, size,
 };
+use ourtaiko_play::{Judgment, Loaded, PlaySession};
+use ourtaiko_tja::TjaError;
+use ourtaiko_tja::scoring::ShinuchiScoring;
 use ourtaiko_tja::scroll::{self, MEASURE_WIDTH, ScrollClockTimeline};
 use ourtaiko_tja::{BranchRoute, ChartNote, NoteKind, TaikoChart};
-use tjaparser::{Judgment, Parsed, PlaySession, Scoring, TjaError};
 // std's Instant is not there in a browser; web-time's is std's own on every other target.
 use web_time::Instant;
 
@@ -138,7 +140,7 @@ impl Clock {
 /// A chart loaded and being played.
 struct Stage {
     chart: TaikoChart,
-    scoring: Scoring,
+    scoring: ShinuchiScoring,
     session: PlaySession,
     clocks: ScrollClockTimeline,
     title: SharedString,
@@ -147,7 +149,7 @@ struct Stage {
     /// The route every branch is played on; None judges the chart's conditions.
     route: Option<BranchRoute>,
     /// What the play is opened from again when it starts over.
-    parsed: Parsed,
+    parsed: Loaded,
     auto: bool,
     /// A recorded play is being shown: its presses strike the drum, the keys do not.
     replay: bool,
@@ -166,10 +168,10 @@ struct Stage {
 }
 
 impl Stage {
-    fn new(parsed: Parsed, route: Option<BranchRoute>, auto: bool, rate: f64) -> Result<Stage, TjaError> {
+    fn new(parsed: Loaded, route: Option<BranchRoute>, auto: bool, rate: f64) -> Result<Stage, TjaError> {
         let chart = parsed.chart.clone();
         // A recorded play follows the chart's own branch conditions, as it was played.
-        let replay = !parsed.replay.is_empty();
+        let replay = parsed.record.is_some();
         let route = if replay { None } else { route };
         let mut session = parsed.play(route, rate)?;
         // Nothing is judged this early; the play answers with what the lane shows before it starts.
@@ -219,14 +221,14 @@ impl Stage {
 
     /// The times of the bar lines on the route played: the places practice can start from.
     fn measures(&self) -> Vec<f64> {
-        let mut times: Vec<f64> = self.chart.bars.iter().filter(|bar| self.session.is_shown(bar, &self.chart)).map(|bar| bar.time).collect();
+        let mut times: Vec<f64> = self.chart.bars.iter().filter(|bar| self.session.is_shown(bar)).map(|bar| bar.time).collect();
         times.sort_by(f64::total_cmp);
         times.dedup();
         times
     }
 
     /// What a step judged, for the judgment's text and the long notes' counters.
-    fn show(&mut self, judged: &[tjaparser::Judged]) {
+    fn show(&mut self, judged: &[ourtaiko_play::Judged]) {
         for event in judged {
             if event.judgment == Judgment::Roll {
                 self.rolled = Some((event.note, Instant::now()));
@@ -262,7 +264,7 @@ pub struct Player {
     drum_volume: f32,
     /// A chart the bridge handed over whose audio is still being decoded.
     #[cfg(target_family = "wasm")]
-    loading: Option<(Parsed, bool)>,
+    loading: Option<(Loaded, bool)>,
 }
 
 impl Player {
@@ -300,7 +302,7 @@ impl Player {
     }
 
     /// Puts a chart on, at the start of its lead-in.
-    pub fn open(&mut self, chart: Parsed, auto: bool, running: bool) -> Result<(), TjaError> {
+    pub fn open(&mut self, chart: Loaded, auto: bool, running: bool) -> Result<(), TjaError> {
         self.stage = Some(Stage::new(chart, self.options.route, auto, self.options.speed)?);
         self.rewind(running);
         Ok(())
@@ -790,7 +792,7 @@ impl Player {
             }
 
             for bar in &stage.chart.bars {
-                if !bar.display || !session.is_shown(bar, &stage.chart) {
+                if !bar.display || !session.is_shown(bar) {
                     continue;
                 }
                 let (x, _) = Self::place(judge, scroll::distance(bar, time, &stage.clocks, MEASURE_WIDTH));
@@ -804,8 +806,7 @@ impl Player {
             let mut draw_from = stage.draw_from;
             while draw_from < notes.len() {
                 let (i, note) = (draw_from, &notes[draw_from]);
-                let over =
-                    if session.is_shown(note, &stage.chart) { time > note.end_time.max(note.time) + 2.0 || session.gone[i] } else { time > note.end_time };
+                let over = if session.is_shown(note) { time > note.end_time.max(note.time) + 2.0 || session.gone[i] } else { time > note.end_time };
                 if !over {
                     break;
                 }
@@ -814,12 +815,7 @@ impl Player {
             // The earliest note is on top, so they are listed from the last one back.
             let mut moji = Vec::new();
             for (i, note) in notes.iter().enumerate().skip(draw_from).rev() {
-                if session.gone[i]
-                    || !session.is_shown(note, &stage.chart)
-                    || note.is_adlib()
-                    || !scroll::appeared(note, time)
-                    || (note.is_long() && time > note.end_time)
-                {
+                if session.gone[i] || !session.is_shown(note) || note.is_adlib() || !scroll::appeared(note, time) || (note.is_long() && time > note.end_time) {
                     continue;
                 }
                 self.note_draws(&stage, note, time, judge, &mut out, &mut moji);
@@ -960,9 +956,9 @@ impl Player {
                     self.clock.set(-LEAD_IN, false);
                     bridge::emit("loading", &[("stage", "chart".into())], None);
                     // The chart by itself first, so that a record that cannot be read is told apart.
-                    let chart = tjaparser::parse_played(&chart_text, &course);
+                    let chart = ourtaiko_play::load(&chart_text, &course);
                     let chart = match (chart, replay) {
-                        (Ok(_), Some(replay)) => match tjaparser::parse_replay(&chart_text, &course, &replay) {
+                        (Ok(_), Some(replay)) => match ourtaiko_play::load_replay(&chart_text, &course, &replay) {
                             Ok(chart) => Ok(chart),
                             Err(_) => {
                                 bridge::fail("INVALID_REPLAY", "");

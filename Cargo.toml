@@ -7,14 +7,15 @@ version = "0.1.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
 publish = false
-build = "build.rs"
 
 [dependencies]
 # The chart model, the scroll and the canonical text: TJAParser-Rust, at the version of the C#
 # TJAParser the wrapper is built with. (Its own parser is not what reads the charts here: the
 # wrapper calls the C# one, which the game's judging needs anyway.)
 ourtaiko-tja = { package = "ourtaiko-tjaparser", git = "https://github.com/OurTaiko/TJAParser-Rust.git", tag = "v0.24.0" }
-tjaparser = { path = "crates/tjaparser" }
+# Reading (TJAParser-Rust) and judging, both in Rust: the player takes no .NET along. The game's
+# C# is only in crates/play's tests (through crates/tjaparser), which compare the two.
+ourtaiko-play = { path = "crates/play" }
 gpui = "0.3.0"
 image = { version = "0.25", default-features = false, features = ["png"] }
 anyhow = "1"

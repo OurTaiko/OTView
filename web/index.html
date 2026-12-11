@@ -11,24 +11,9 @@
   <body>
     <!-- gpui adds its own canvas to the body. Options are the query: ?mute&stress=5000&bench=10 -->
     <script type="module">
-      // TJAParser and the game's judging core (C#, as a .NET wasm module) are loaded first:
-      // the player calls them through the functions below. The player's own wasm downloads meanwhile.
-      const began = performance.now();
-      const player = fetch("./ourtaiko-view_bg.wasm");
-      const { dotnet } = await import("./_framework/dotnet.js");
-      const { getAssemblyExports, getConfig } = await dotnet.create();
-      const parser = (await getAssemblyExports(getConfig().mainAssemblyName)).OurTaikoView.Interop;
-      globalThis.ourtaikoTjaParse = (text, course, side, replay) => parser.Parse(text, course, side, replay);
-      globalThis.ourtaikoTjaInfo = (text) => parser.Info(text);
-      // The game's judging (PlaySession), from the same module.
-      globalThis.ourtaikoPlayOpen = (text, course, side, route, rate, start, replay) => parser.PlayOpen(text, course, side, route, rate, start, replay);
-      globalThis.ourtaikoPlaySummary = (handle) => parser.PlaySummary(handle);
-      globalThis.ourtaikoPlayAdvance = (handle, time, auto) => parser.PlayAdvance(handle, time, auto);
-      globalThis.ourtaikoPlayHit = (handle, ka, time) => parser.PlayHit(handle, ka, time);
-      globalThis.ourtaikoPlayClose = (handle) => parser.PlayClose(handle);
-      console.log(`TJAParser ready after ${Math.round(performance.now() - began)} ms`);
+      // One wasm module: the player with the chart reader and the judging in it.
       const { default: init } = await import("./ourtaiko-view.js");
-      await init({ module_or_path: player });
+      await init();
     </script>
   </body>
 </html>

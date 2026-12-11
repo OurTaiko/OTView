@@ -1,6 +1,5 @@
-//! On a native target: publishes dotnet/native (TJAParser compiled ahead of time into a shared
-//! library) and links it. In a browser the parser is a .NET wasm module the page loads
-//! (dotnet/wasm, built by tools/build-web.sh), so there is nothing to build here.
+//! On a native target: publishes dotnet/native (TJAParser and the game's PlaySession compiled
+//! ahead of time into a shared library) and links it. There is no wasm build of it.
 
 use std::path::PathBuf;
 use std::process::Command;

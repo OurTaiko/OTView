@@ -1,9 +1,10 @@
 //! OurTaiko's TJAParser, the C# library itself, called from Rust: the chart a block parses to,
 //! its 真打 points and its content hash are exactly what the game and the servers get.
 //!
-//! On the desktop the library is compiled ahead of time into a shared library (dotnet/native)
-//! and called through C entry points. In a browser it is a .NET wasm module the page loads
-//! before the player (dotnet/wasm), reached through two functions on `globalThis`.
+//! The library is compiled ahead of time into a shared library (dotnet/native) and called
+//! through C entry points. It is not part of the player, which reads and judges in Rust
+//! (TJAParser-Rust, crates/play): it is the reference crates/play's tests compare with, and
+//! exists on native targets only.
 
 mod play;
 mod wire;
@@ -173,67 +174,6 @@ mod call {
             // SAFETY: as above.
             unsafe { taken(ot_tja_info(text.as_ptr(), text.len() as i32, &mut length), length) }
         })
-    }
-}
-
-#[cfg(target_family = "wasm")]
-mod call {
-    use wasm_bindgen::prelude::*;
-
-    #[wasm_bindgen]
-    extern "C" {
-        #[wasm_bindgen(js_namespace = globalThis, js_name = ourtaikoTjaParse, catch)]
-        fn js_parse(text: &str, course: &str, side: &str, replay: &str) -> Result<Vec<u8>, JsValue>;
-        #[wasm_bindgen(js_namespace = globalThis, js_name = ourtaikoTjaInfo, catch)]
-        fn js_info(text: &str) -> Result<Vec<u8>, JsValue>;
-        #[wasm_bindgen(js_namespace = globalThis, js_name = ourtaikoPlayOpen, catch)]
-        fn js_play_open(text: &str, course: &str, side: &str, route: i32, rate: f64, start: f64, replay: &str) -> Result<Vec<u8>, JsValue>;
-        #[wasm_bindgen(js_namespace = globalThis, js_name = ourtaikoPlaySummary, catch)]
-        fn js_play_summary(handle: i32) -> Result<Vec<f64>, JsValue>;
-        #[wasm_bindgen(js_namespace = globalThis, js_name = ourtaikoPlayAdvance, catch)]
-        fn js_play_advance(handle: i32, time: f64, auto: bool) -> Result<Vec<f64>, JsValue>;
-        #[wasm_bindgen(js_namespace = globalThis, js_name = ourtaikoPlayHit, catch)]
-        fn js_play_hit(handle: i32, ka: bool, time: f64) -> Result<Vec<f64>, JsValue>;
-        #[wasm_bindgen(js_namespace = globalThis, js_name = ourtaikoPlayClose, catch)]
-        fn js_play_close(handle: i32) -> Result<(), JsValue>;
-    }
-
-    pub fn play_open(text: &str, course: &str, side: &str, route: i32, rate: f64, start: f64, replay: &str) -> Vec<u8> {
-        js_play_open(text, course, side, route, rate, start, replay).unwrap_or_else(missing)
-    }
-
-    pub fn play_summary(handle: i32) -> Vec<f64> {
-        js_play_summary(handle).unwrap_or_default()
-    }
-
-    pub fn play_advance(handle: i32, time: f64, auto: bool) -> Vec<f64> {
-        js_play_advance(handle, time, auto).unwrap_or_default()
-    }
-
-    pub fn play_hit(handle: i32, ka: bool, time: f64) -> Vec<f64> {
-        js_play_hit(handle, ka, time).unwrap_or_default()
-    }
-
-    pub fn play_close(handle: i32) {
-        let _ = js_play_close(handle);
-    }
-
-    /// An error byte and a message, as the library itself would give, when the page has not
-    /// loaded the parser.
-    fn missing(error: JsValue) -> Vec<u8> {
-        let message = format!("TJAParser is not loaded in this page: {error:?}");
-        let mut bytes = vec![4];
-        bytes.extend((message.len() as i32).to_le_bytes());
-        bytes.extend(message.as_bytes());
-        bytes
-    }
-
-    pub fn parse(text: &str, course: &str, side: &str, replay: &str) -> Vec<u8> {
-        js_parse(text, course, side, replay).unwrap_or_else(missing)
-    }
-
-    pub fn info(text: &str) -> Vec<u8> {
-        js_info(text).unwrap_or_else(missing)
     }
 }
 

@@ -153,12 +153,12 @@ fn options() -> Result<Options> {
 fn open(options: Options, cx: &mut Context<Player>) -> Result<Player> {
     let bytes = std::fs::read(&options.chart).with_context(|| format!("reading {}", options.chart.display()))?;
     let text = String::from_utf8_lossy(&bytes);
-    let wave = tjaparser::info(&text)?.wave;
+    let wave = ourtaiko_play::header(&text)?.wave;
     let chart = match &options.replay {
-        None => tjaparser::parse_played(&text, &options.course)?,
+        None => ourtaiko_play::load(&text, &options.course)?,
         Some(path) => {
             let record = std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-            tjaparser::parse_replay(&text, &options.course, &record)?
+            ourtaiko_play::load_replay(&text, &options.course, &record)?
         }
     };
     for warning in &chart.chart.warnings {
@@ -189,7 +189,7 @@ fn open(options: Options, cx: &mut Context<Player>) -> Result<Player> {
         bridge::start();
     } else {
         let text = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../OurTaikoView_Web/Assets/OurTaiko/Tests/Shared/Songs~/1 TestPulse.tja"));
-        player.open(tjaparser::parse_played(text, &course)?, auto, true)?;
+        player.open(ourtaiko_play::load(text, &course)?, auto, true)?;
     }
     Ok(player)
 }
