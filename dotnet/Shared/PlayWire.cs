@@ -9,7 +9,7 @@ namespace OurTaikoView;
 public static class PlayWire
 {
     // The numbers before the events, and the numbers of one event.
-    public const int Header = 18, EventSize = 5;
+    public const int Header = 24, EventSize = 5;
 
     sealed class Seat
     {
@@ -63,19 +63,19 @@ public static class PlayWire
     {
         if (!seats.TryGetValue(handle, out var seat)) return Array.Empty<double>();
         seat.Session.Advance(time, auto);
-        return Answer(seat, -1);
+        return Answer(seat, -1, time);
     }
 
     // A press of don or ka at a chart time (PlaySession.Hit).
     public static double[] Hit(int handle, bool ka, double time)
     {
         if (!seats.TryGetValue(handle, out var seat)) return Array.Empty<double>();
-        return Answer(seat, (int)seat.Session.Hit(ka, time));
+        return Answer(seat, (int)seat.Session.Hit(ka, time), time);
     }
 
     public static void Close(int handle) => seats.Remove(handle);
 
-    static double[] Answer(Seat seat, int hit)
+    static double[] Answer(Seat seat, int hit, double time)
     {
         var s = seat.Session;
         var answer = new double[Header + seat.Events.Count];
@@ -87,6 +87,12 @@ public static class PlayWire
         // The press's judgment (Judgment: 0 none, 1 良, 2 可, 3 不可, 4 a long-note hit); -1 for a step without one.
         answer[16] = hit;
         answer[17] = seat.Events.Count / EventSize;
+        // What the lane shows at this time: GOGO and when it last started, #LANE_ALPHA, the
+        // judge's #JPOSSCROLL shift in design pixels, and the gauge's clear line (0–1).
+        var gogo = s.GogoStateAt(time);
+        var shift = JudgeShift.At(s.Chart.JudgeMoves, time);
+        answer[18] = gogo.Active ? 1 : 0; answer[19] = gogo.StartedAt; answer[20] = s.LaneAlphaAt(time);
+        answer[21] = shift.X; answer[22] = shift.Y; answer[23] = s.ClearThreshold;
         seat.Events.CopyTo(answer, Header);
         seat.Events.Clear();
         return answer;

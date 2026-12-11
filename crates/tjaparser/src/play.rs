@@ -7,7 +7,7 @@ use ourtaiko_tja::{BranchRoute, ChartNote, TaikoChart, TjaError};
 
 use crate::call;
 
-const HEADER: usize = 18;
+const HEADER: usize = 24;
 const EVENT_SIZE: usize = 5;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,6 +60,15 @@ pub struct PlaySession {
     pub gauge_percent: i32,
     pub is_clear: bool,
     pub current_branch: BranchRoute,
+    /// GOGO at the time last advanced to, and the chart time it last started (−∞ before any).
+    pub gogo: bool,
+    pub gogo_started: f64,
+    /// #LANE_ALPHA: the lane background's opacity, 0–1.
+    pub lane_alpha: f64,
+    /// #JPOSSCROLL: where the judge is from its home, in design pixels (y down).
+    pub judge_shift: (f64, f64),
+    /// The gauge's clear line, 0–1; 0 until the play is first advanced.
+    pub clear_threshold: f64,
     /// Notes that left the lane: hit, popped or exploded. A missed note is not one.
     pub gone: Vec<bool>,
     pub long_hits: Vec<i32>,
@@ -102,6 +111,11 @@ impl PlaySession {
             gauge_percent: 0,
             is_clear: false,
             current_branch: BranchRoute::Normal,
+            gogo: false,
+            gogo_started: f64::NEG_INFINITY,
+            lane_alpha: 1.0,
+            judge_shift: (0.0, 0.0),
+            clear_threshold: 0.0,
             gone: vec![false; chart.notes.len()],
             long_hits: vec![0; chart.notes.len()],
             selected: vec![None; chart.branches.len()],
@@ -140,6 +154,11 @@ impl PlaySession {
         self.gauge_percent = answer[11] as i32;
         self.is_clear = answer[12] != 0.0;
         self.current_branch = BranchRoute::from_index((answer[14] as usize).min(2));
+        self.gogo = answer[18] != 0.0;
+        self.gogo_started = answer[19];
+        self.lane_alpha = answer[20];
+        self.judge_shift = (answer[21], answer[22]);
+        self.clear_threshold = answer[23];
         let mut judged = Vec::new();
         for event in answer[HEADER..].chunks_exact(EVENT_SIZE).take(answer[17] as usize) {
             let (index, flags) = (event[1] as usize, event[3] as u32);

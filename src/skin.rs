@@ -40,8 +40,11 @@ pub struct Picture {
 
 impl Picture {
     /// From the PNG's bytes and, for a sprite sheet, the text of the Unity `.meta` beside it.
-    pub fn decode(png: &[u8], meta: Option<&str>) -> Result<Picture> {
+    pub fn decode(png: &[u8], meta: Option<&str>, mirrored: bool) -> Result<Picture> {
         let mut data = image::load_from_memory_with_format(png, image::ImageFormat::Png)?.into_rgba8();
+        if mirrored {
+            image::imageops::flip_horizontal_in_place(&mut data);
+        }
         // gpui keeps images as BGRA.
         for pixel in data.chunks_exact_mut(4) {
             pixel.swap(0, 2);
@@ -57,6 +60,13 @@ impl Picture {
 
     pub fn sprite(&self, name: &str) -> Option<Rect> {
         self.sprites.get(name).copied()
+    }
+
+    /// One of the `count` equal cells of a sheet laid out `columns` to a row (a digit sheet is one row of ten).
+    pub fn cell(&self, index: usize, columns: usize, count: usize) -> Rect {
+        let rows = count.div_ceil(columns);
+        let (w, h) = (self.width / columns as f32, self.height / rows as f32);
+        Rect { x: (index % columns) as f32 * w, y: (index / columns) as f32 * h, w, h }
     }
 }
 
@@ -87,38 +97,78 @@ fn sprites(meta: &str, picture_height: f32) -> HashMap<String, Rect> {
     found
 }
 
-pub struct Skin {
-    pub notes: Picture,
-    pub lane: Picture,
-    pub hit_circle: Picture,
-    pub judge: [Picture; 3],
-    /// Where the drum sounds are (the desktop's; a page has them built in).
-    #[cfg_attr(target_family = "wasm", allow(dead_code))]
-    pub sounds: PathBuf,
-}
-
-/// The pictures the player draws, relative to the skin's `Graphics/game`.
-const PICTURES: [&str; 6] = [
-    "notes/notes_atlas.png",
-    "lane/lane_background.png",
-    "lane/lane_hit_circle.png",
-    "hit_effect/judge_good.png",
-    "hit_effect/judge_ok.png",
-    "hit_effect/judge_bad.png",
-];
-
 /// A file of the checked-out skin, built into the page: a stand-in until the browser build
 /// fetches the skin by URL. Nothing is copied into this repository.
 #[cfg(target_family = "wasm")]
 macro_rules! skin_file {
-    ($path:literal) => {
-        include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../OurTaikoPlay/Assets/OurTaiko/DefaultSkin/Graphics/game/", $path)).as_slice()
+    ($include:ident, $($path:expr),+) => {
+        $include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../OurTaikoPlay/Assets/OurTaiko/DefaultSkin/Graphics/game/", $($path),+))
     };
 }
+
+/// The pictures the player draws, relative to the skin's `Graphics/game`.
+macro_rules! pictures {
+    ($($path:literal),* $(,)?) => {
+        const PICTURES: &[&str] = &[$($path),*];
+        #[cfg(target_family = "wasm")]
+        const EMBEDDED: &[&[u8]] = &[$(skin_file!(include_bytes, $path).as_slice()),*];
+    };
+}
+
+pictures![
+    "notes/notes_atlas.png",
+    "notes/moji.png",
+    "lane/lane_background.png",
+    "lane/lane_hit_circle.png",
+    "lane/1p_lane_cover.png",
+    "lane/lane_score_cover.png",
+    "lane/score_number.png",
+    "lane/lane_difficulty.png",
+    "lane/drum.png",
+    "lane/drum_don.png",
+    "lane/drum_kat.png",
+    "hit_effect/judge_good.png",
+    "hit_effect/judge_ok.png",
+    "hit_effect/judge_bad.png",
+    "hit_effect/hit_effect_good.png",
+    "hit_effect/hit_effect_ok.png",
+    "combo/counter.png",
+    "combo/counter_100.png",
+    "combo/counter_gold.png",
+    "combo/combo_ja.png",
+    "combo/combo_100_ja.png",
+    "drumroll_counter/bubble.png",
+    "drumroll_counter/counter.png",
+    "balloon/bubble.png",
+    "gauge/1p_unfilled.png",
+    "gauge/1p_bar.png",
+    "gauge/bar_clear_transition.png",
+    "gauge/bar_clear_top.png",
+    "gauge/bar_clear_bottom.png",
+    "gauge/clear_ja.png",
+    "gauge/clear_dark_ja.png",
+    "gauge/tamashii.png",
+    "gauge/tamashii_dark.png",
+    "gogo_time/lane_effect.png",
+    "gogo_time/fire.png",
+];
+
+/// The pictures that are sprite sheets cut by the Unity `.meta` beside them.
+const SHEETS: [&str; 3] = ["notes/notes_atlas.png", "notes/moji.png", "lane/lane_difficulty.png"];
+/// The pictures also kept mirrored, under their name with MIRRORED after it (the drum's right half).
+const BOTH_WAYS: [&str; 2] = ["lane/drum_don.png", "lane/drum_kat.png"];
+pub const MIRRORED: &str = "#mirrored";
 
 /// The font the browser build draws its text with (Latin only), from the game's checkout.
 #[cfg(target_family = "wasm")]
 pub const WEB_FONT: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../OurTaikoPlay/Assets/OurTaiko/Fonts/DomCasualLTPro-Bold.ttf"));
+
+pub struct Skin {
+    pictures: HashMap<String, Picture>,
+    /// Where the drum sounds are (the desktop's; a page has them built in).
+    #[cfg_attr(target_family = "wasm", allow(dead_code))]
+    pub sounds: PathBuf,
+}
 
 impl Skin {
     #[cfg(not(target_family = "wasm"))]
@@ -130,35 +180,36 @@ impl Skin {
             let png = std::fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
             let mut meta = path.into_os_string();
             meta.push(".meta");
-            files.push((png, std::fs::read_to_string(meta).ok()));
+            files.push((png, if SHEETS.contains(name) { std::fs::read_to_string(meta).ok() } else { None }));
         }
         Self::decode(files.iter().map(|(png, meta)| (png.as_slice(), meta.as_deref())).collect(), dir.join("Sounds"))
     }
 
     #[cfg(target_family = "wasm")]
     pub fn load() -> Result<Skin> {
-        let atlas_meta = std::str::from_utf8(skin_file!("notes/notes_atlas.png.meta")).ok();
-        Self::decode(
-            vec![
-                (skin_file!("notes/notes_atlas.png"), atlas_meta),
-                (skin_file!("lane/lane_background.png"), None),
-                (skin_file!("lane/lane_hit_circle.png"), None),
-                (skin_file!("hit_effect/judge_good.png"), None),
-                (skin_file!("hit_effect/judge_ok.png"), None),
-                (skin_file!("hit_effect/judge_bad.png"), None),
-            ],
-            PathBuf::new(),
-        )
+        let metas = [
+            skin_file!(include_str, "notes/notes_atlas.png.meta"),
+            skin_file!(include_str, "notes/moji.png.meta"),
+            skin_file!(include_str, "lane/lane_difficulty.png.meta"),
+        ];
+        let meta = |name: &str| SHEETS.iter().position(|sheet| *sheet == name).map(|i| metas[i]);
+        Self::decode(PICTURES.iter().zip(EMBEDDED).map(|(name, png)| (*png, meta(name))).collect(), PathBuf::new())
     }
 
     /// The pictures in the order of PICTURES.
     fn decode(files: Vec<(&[u8], Option<&str>)>, sounds: PathBuf) -> Result<Skin> {
-        let mut pictures = Vec::new();
+        let mut pictures = HashMap::new();
         for ((png, meta), name) in files.into_iter().zip(PICTURES) {
-            pictures.push(Picture::decode(png, meta).with_context(|| format!("decoding {name}"))?);
+            pictures.insert(name.to_string(), Picture::decode(png, meta, false).with_context(|| format!("decoding {name}"))?);
+            if BOTH_WAYS.contains(name) {
+                pictures.insert(format!("{name}{MIRRORED}"), Picture::decode(png, None, true)?);
+            }
         }
-        let mut pictures = pictures.into_iter();
-        let mut next = || pictures.next().expect("one picture per name");
-        Ok(Skin { notes: next(), lane: next(), hit_circle: next(), judge: [next(), next(), next()], sounds })
+        Ok(Skin { pictures, sounds })
+    }
+
+    /// A picture by its path under `Graphics/game`; every one in PICTURES is there once the skin is loaded.
+    pub fn picture(&self, name: &str) -> &Picture {
+        &self.pictures[name]
     }
 }

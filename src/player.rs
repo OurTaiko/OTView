@@ -21,17 +21,30 @@ use crate::Options;
 use crate::audio::Audio;
 #[cfg(target_family = "wasm")]
 use crate::bridge;
-use crate::skin::{self, Rect, Skin};
+use crate::skin::{Picture, Rect, Skin};
 
 /// The 1920×1080 design the game is laid out in; the window shows it scaled, letterboxed.
 const DESIGN_W: f32 = 1920.0;
 const DESIGN_H: f32 = 1080.0;
-/// Nijiiro's judge circle; the lane's place and the rest of the layout are this prototype's own.
+/// The lane as the game lays it out (its NoteLane and LaneHud prefabs, NoteLaneRenderer): the
+/// lane's strip, the part of it notes and bar lines run in, and the judge's home in it.
 const JUDGE_X: f32 = 618.0;
 const LANE_TOP: f32 = 276.0;
 const LANE_HEIGHT: f32 = 264.0;
+const NOTE_LANE_HEIGHT: f32 = 216.0;
+const JUDGE_Y: f32 = LANE_TOP + 110.0;
 const LANE_LEFT: f32 = 498.0;
 const NOTE_SIZE: f32 = 192.0;
+/// A note's text is centred this far under the note (moji y 209 against the notes' 14).
+const MOJI_DROP: f32 = 209.0 - 14.0 + 24.0 - NOTE_SIZE / 2.0;
+/// The soul gauge: 50 cells of 21 px from x 738.
+const GAUGE_CELLS: i32 = 50;
+const GAUGE_CELL: f32 = 21.0;
+const GAUGE_LEFT: f32 = 738.0;
+/// How long a struck drum half stays lit, and a long note's counter stays after its last hit.
+const DRUM_FLASH: Duration = Duration::from_millis(100);
+const COUNTER_STAYS: Duration = Duration::from_millis(750);
+const NOTES: &str = "notes/notes_atlas.png";
 /// Seconds of chart time before the audio starts.
 pub const LEAD_IN: f64 = 2.0;
 /// The play is over this long after the last note (the game's SongEnd).
@@ -137,15 +150,24 @@ struct Stage {
     /// The first note that may still be drawn.
     draw_from: usize,
     judged: Option<(Judgment, Instant)>,
+    /// When each half of the drum was last struck: don left, don right, ka left, ka right.
+    struck: [Option<Instant>; 4],
+    /// The hand autoplay strikes with next.
+    right_hand: bool,
+    /// The long note last hit, and when.
+    rolled: Option<(usize, Instant)>,
 }
 
 impl Stage {
     fn new(parsed: Parsed, route: Option<BranchRoute>, auto: bool) -> Result<Stage, TjaError> {
         let chart = parsed.chart.clone();
+        let mut session = parsed.play(route, 1.0)?;
+        // Nothing is judged this early; the play answers with what the lane shows before it starts.
+        session.advance(-LEAD_IN, false);
         Ok(Stage {
             clocks: ScrollClockTimeline::new(&chart),
             title: chart.title.clone().into(),
-            session: parsed.play(route, 1.0)?,
+            session,
             scoring: parsed.scoring.clone(),
             hash: parsed.hash.clone(),
             chart,
@@ -154,6 +176,9 @@ impl Stage {
             auto,
             draw_from: 0,
             judged: None,
+            struck: [None; 4],
+            right_hand: false,
+            rolled: None,
         })
     }
 
@@ -163,8 +188,22 @@ impl Stage {
             Ok(session) => self.session = session,
             Err(error) => say!("the play could not start over: {error}"),
         }
+        self.session.advance(-LEAD_IN, false);
         self.draw_from = 0;
         self.judged = None;
+        self.struck = [None; 4];
+        self.rolled = None;
+    }
+
+    /// What a step judged, for the judgment's text and the long notes' counters.
+    fn show(&mut self, judged: &[tjaparser::Judged]) {
+        for event in judged {
+            if event.judgment == Judgment::Roll {
+                self.rolled = Some((event.note, Instant::now()));
+            } else {
+                self.judged = Some((event.judgment, Instant::now()));
+            }
+        }
     }
 
     /// The play ends END_AFTER seconds after the last note, whatever #END or the audio says.
@@ -258,7 +297,7 @@ impl Player {
         if let Some(audio) = &self.audio {
             audio.wake();
         }
-        let ka = match event.keystroke.key.as_str() {
+        let (ka, right) = match event.keystroke.key.as_str() {
             "escape" => {
                 // The desktop leaves; a page pauses, as the game's embedded player does.
                 if cfg!(target_family = "wasm") {
@@ -277,8 +316,10 @@ impl Player {
                 self.rewind(true);
                 return;
             }
-            "f" | "j" => false,
-            "d" | "k" => true,
+            "f" => (false, false),
+            "j" => (false, true),
+            "d" => (true, false),
+            "k" => (true, true),
             _ => return,
         };
         let Some(stage) = &mut self.stage else { return };
@@ -286,7 +327,9 @@ impl Player {
             return;
         }
         // The press is judged at the time its event reaches the view; gpui gives no time of its own.
-        stage.session.hit(ka, self.clock.time());
+        let (_, judged) = stage.session.hit(ka, self.clock.time());
+        stage.struck[usize::from(ka) * 2 + usize::from(right)] = Some(Instant::now());
+        stage.show(&judged);
         if let Some(audio) = &self.audio {
             audio.hit(ka);
         }
@@ -311,15 +354,17 @@ impl Player {
         if !running {
             return time;
         }
-        for event in stage.session.advance(time, stage.auto) {
-            if event.judgment != Judgment::Roll {
-                stage.judged = Some((event.judgment, Instant::now()));
-            }
-            if stage.auto
-                && !event.missed
-                && let Some(audio) = &self.audio
-            {
-                audio.hit(stage.chart.notes[event.note].is_ka());
+        let judged = stage.session.advance(time, stage.auto);
+        stage.show(&judged);
+        for event in judged {
+            if stage.auto && !event.missed {
+                // Autoplay strikes with alternate hands.
+                let ka = stage.chart.notes[event.note].is_ka();
+                stage.struck[usize::from(ka) * 2 + usize::from(stage.right_hand)] = Some(Instant::now());
+                stage.right_hand = !stage.right_hand;
+                if let Some(audio) = &self.audio {
+                    audio.hit(ka);
+                }
             }
         }
         if time > stage.end_time() {
@@ -352,27 +397,55 @@ impl Player {
         if self.options.bench.is_none() { self.rewind(false) } else { self.set_running(false) }
     }
 
-    fn sprite(&self, name: &str, x: f32, y: f32) -> Option<Draw> {
-        let source = self.skin.notes.sprite(name)?;
-        Some(self.atlas(source, Rect { x, y, w: source.w, h: source.h }))
+    /// A named sprite of a sheet at its own size.
+    fn sprite(sheet: &Picture, name: &str, x: f32, y: f32) -> Option<Draw> {
+        let source = sheet.sprite(name)?;
+        Some(Self::part(sheet, source, Rect { x, y, w: source.w, h: source.h }))
     }
 
-    fn atlas(&self, source: Rect, rect: Rect) -> Draw {
-        Draw::Sprite { image: self.skin.notes.image.clone(), image_size: (self.skin.notes.width, self.skin.notes.height), source, rect }
+    fn part(picture: &Picture, source: Rect, rect: Rect) -> Draw {
+        Draw::Sprite { image: picture.image.clone(), image_size: (picture.width, picture.height), source, rect }
     }
 
-    fn picture(picture: &skin::Picture, rect: Rect) -> Draw {
-        Draw::Sprite { image: picture.image.clone(), image_size: (picture.width, picture.height), source: picture.whole(), rect }
+    fn picture(picture: &Picture, rect: Rect) -> Draw {
+        Self::part(picture, picture.whole(), rect)
     }
 
-    /// Where a note is drawn: the judge plus its distance, on the lane's middle line.
-    fn place(distance: (f64, f64)) -> (f32, f32) {
-        (JUDGE_X + distance.0 as f32, LANE_TOP + LANE_HEIGHT / 2.0 + distance.1 as f32)
+    /// A picture of the skin at its own size.
+    fn whole(&self, name: &str, x: f32, y: f32) -> Draw {
+        let picture = self.skin.picture(name);
+        Self::picture(picture, Rect { x, y, w: picture.width, h: picture.height })
     }
 
-    fn note_draws(&self, clocks: &ScrollClockTimeline, note: &ChartNote, time: f64, out: &mut Vec<Draw>) {
-        let (x, y) = Self::place(scroll::distance(note, time, clocks, MEASURE_WIDTH));
+    /// A number in the digits of a sheet of ten: digit `i` of `n` has its left edge at `left(i, n)`.
+    fn number(&self, sheet: &str, value: i64, left: impl Fn(f32, f32) -> f32, top: f32, size: (f32, f32), out: &mut Vec<Draw>) {
+        let sheet = self.skin.picture(sheet);
+        let text = value.max(0).to_string();
+        for (i, digit) in text.bytes().enumerate() {
+            let rect = Rect { x: left(i as f32, text.len() as f32), y: top, w: size.0, h: size.1 };
+            out.push(Self::part(sheet, sheet.cell((digit - b'0') as usize, 10, 10), rect));
+        }
+    }
+
+    /// Where a note is drawn: the judge plus its distance.
+    fn place(judge: (f32, f32), distance: (f64, f64)) -> (f32, f32) {
+        (judge.0 + distance.0 as f32, judge.1 + distance.1 as f32)
+    }
+
+    /// A note's sprites into `out`, and its text (the strip under the lane) into `moji`.
+    fn note_draws(&self, stage: &Stage, note: &ChartNote, time: f64, judge: (f32, f32), out: &mut Vec<Draw>, moji: &mut Vec<Draw>) {
+        let atlas = self.skin.picture(NOTES);
+        let clocks = &stage.clocks;
+        let (x, y) = Self::place(judge, scroll::distance(note, time, clocks, MEASURE_WIDTH));
         let half = NOTE_SIZE / 2.0;
+        let mut text = |x: f32| {
+            let sheet = self.skin.picture("notes/moji.png");
+            if note.moji >= 0
+                && let Some(source) = sheet.sprite(&format!("Moji{}", note.moji))
+            {
+                moji.push(Self::part(sheet, source, Rect { x: x - source.w / 2.0, y: y + MOJI_DROP - source.h / 2.0, w: source.w, h: source.h }));
+            }
+        };
         if !note.is_long() {
             if !(-NOTE_SIZE..=DESIGN_W + NOTE_SIZE).contains(&x) {
                 return;
@@ -386,69 +459,193 @@ impl Player {
                 NoteKind::Kadon => "Note16",
                 _ => return,
             };
-            out.extend(self.sprite(name, x - half, y - half));
+            out.extend(Self::sprite(atlas, name, x - half, y - half));
+            text(x);
             return;
         }
-        let (tail_x, tail_y) = Self::place(scroll::tail_distance(note, time, clocks, MEASURE_WIDTH));
+        let (tail_x, tail_y) = Self::place(judge, scroll::tail_distance(note, time, clocks, MEASURE_WIDTH));
         if x.min(tail_x) > DESIGN_W + NOTE_SIZE || x.max(tail_x) < -NOTE_SIZE * 2.0 {
             return;
         }
         if note.is_balloon() {
             // A balloon waits at the judge while it is being hit.
-            let x = if time >= note.time { JUDGE_X } else { x };
-            out.extend(self.sprite("BalloonTail", x + half * 0.75, y - half));
-            out.extend(self.sprite(if note.kind == NoteKind::Kusudama { "Note9" } else { "Note7" }, x - half, y - half));
+            let x = if time >= note.time { judge.0 } else { x };
+            out.extend(Self::sprite(atlas, "BalloonTail", x + half * 0.75, y - half));
+            out.extend(Self::sprite(atlas, if note.kind == NoteKind::Kusudama { "Note9" } else { "Note7" }, x - half, y - half));
+            if time < note.time {
+                text(x);
+            }
             return;
         }
         let big = note.kind == NoteKind::BigRoll;
         // The body between head and tail; a roll with a vertical SCROLL is drawn level here.
-        if let Some(source) = self.skin.notes.sprite(if big { "RollBodyBig" } else { "RollBodySmall" })
+        if let Some(source) = atlas.sprite(if big { "RollBodyBig" } else { "RollBodySmall" })
             && tail_x > x
         {
-            out.push(self.atlas(source, Rect { x, y: y - half, w: tail_x - x, h: NOTE_SIZE }));
+            out.push(Self::part(atlas, source, Rect { x, y: y - half, w: tail_x - x, h: NOTE_SIZE }));
         }
-        out.extend(self.sprite(if big { "RollTailBig" } else { "RollTailSmall" }, tail_x, tail_y - half));
-        out.extend(self.sprite(if big { "Note6" } else { "Note5" }, x - half, y - half));
+        out.extend(Self::sprite(atlas, if big { "RollTailBig" } else { "RollTailSmall" }, tail_x, tail_y - half));
+        out.extend(Self::sprite(atlas, if big { "Note6" } else { "Note5" }, x - half, y - half));
+        text(x);
+    }
+
+    /// The soul gauge over the lane, as the game's SoulGaugeView lays it out: the empty cells (a
+    /// narrow picture whose three flat runs are stretched), red cells up to the clear cell, gold
+    /// ones from it, the クリア mark and 魂.
+    fn gauge_draws(&self, session: &PlaySession, out: &mut Vec<Draw>) {
+        let top = |up: f32| LANE_TOP - up;
+        let clear_cell = (session.clear_threshold * GAUGE_CELLS as f64).round() as i32;
+        let shift = (clear_cell - 30) as f32 * GAUGE_CELL;
+        // Sprite columns from..to, and how wide they are drawn; the runs keep 8 columns each, of
+        // which the middle ones are read so that the neighbours do not bleed in.
+        let empty = self.skin.picture("gauge/1p_unfilled.png");
+        let pieces = [(0.0, 18.0, 18.0), (20.0, 24.0, 597.0 + shift), (26.0, 55.0, 29.0), (57.0, 61.0, 418.0 - shift), (63.0, 65.0, 2.0), (67.0, 71.0, 136.0)];
+        let mut x = 720.0;
+        for (from, to, width) in pieces {
+            out.push(Self::part(empty, Rect { x: from, y: 0.0, w: to - from, h: empty.height }, Rect { x, y: top(72.0), w: width, h: empty.height }));
+            x += width;
+        }
+        let filled = ((session.gauge * GAUGE_CELLS as f64).floor() as i32).clamp(0, GAUGE_CELLS);
+        let cell_x = |cell: i32| GAUGE_LEFT + cell as f32 * GAUGE_CELL;
+        for cell in 0..filled.min(clear_cell - 1) {
+            out.push(self.whole("gauge/1p_bar.png", cell_x(cell), top(27.0)));
+        }
+        if session.is_clear {
+            out.push(self.whole("gauge/bar_clear_transition.png", cell_x(clear_cell - 1), top(63.0)));
+        }
+        for cell in clear_cell..filled {
+            out.push(self.whole("gauge/bar_clear_top.png", cell_x(cell), top(60.0)));
+            out.push(self.whole("gauge/bar_clear_bottom.png", cell_x(cell), top(26.0)));
+        }
+        out.push(self.whole(if session.is_clear { "gauge/clear_ja.png" } else { "gauge/clear_dark_ja.png" }, 1350.0 + shift, top(74.0)));
+        out.push(self.whole(if session.is_clear { "gauge/tamashii.png" } else { "gauge/tamashii_dark.png" }, 1790.0, top(74.0)));
+    }
+
+    /// What is drawn over the lane's left end and above it: the cover with the difficulty, the
+    /// drum, the combo and the score; the judgment; a long note's counter; the gauge.
+    fn hud_draws(&self, stage: &Stage, judge: (f32, f32), out: &mut Vec<Draw>) {
+        let s = &stage.session;
+        out.push(self.whole("lane/1p_lane_cover.png", 0.0, LANE_TOP));
+        let icons = self.skin.picture("lane/lane_difficulty.png");
+        if let Some(difficulty) = ourtaiko_tja::song_info::difficulty_of(&stage.chart.course) {
+            out.extend(Self::sprite(icons, &format!("LaneDifficulty{difficulty}"), 29.0, LANE_TOP + 70.0));
+        }
+        out.push(self.whole("lane/drum.png", 262.0, LANE_TOP - 18.0));
+        let halves = ["lane/drum_don.png", "lane/drum_don.png#mirrored", "lane/drum_kat.png", "lane/drum_kat.png#mirrored"];
+        for (half, struck) in halves.iter().zip(stage.struck) {
+            if struck.is_some_and(|at| at.elapsed() < DRUM_FLASH) {
+                out.push(self.whole(half, 262.0, LANE_TOP - 18.0));
+            }
+        }
+        // The combo on the drum, from 10: white, then another sheet from 50 and from 100.
+        if s.combo >= 10 {
+            let (sheet, caption) = match s.combo {
+                100.. => ("combo/counter_gold.png", "combo/combo_100_ja.png"),
+                50.. => ("combo/counter_100.png", "combo/combo_ja.png"),
+                _ => ("combo/counter.png", "combo/combo_ja.png"),
+            };
+            self.number(sheet, s.combo.into(), |i, n| 401.0 - n * 26.0 + i * 52.0 - 6.0, LANE_TOP + 58.0, (64.0, 80.0), out);
+            out.push(self.whole(caption, 320.0, LANE_TOP + 136.0));
+        }
+        out.push(self.whole("lane/lane_score_cover.png", 0.0, LANE_TOP + 12.0));
+        self.number("lane/score_number.png", s.score, |i, n| 255.0 - n * 30.0 + i * 30.0, LANE_TOP + 5.5, (56.0, 64.0), out);
+
+        if let Some((judgment, at)) = stage.judged
+            && at.elapsed() < Duration::from_millis(400)
+        {
+            let picture = self.skin.picture(match judgment {
+                Judgment::Good => "hit_effect/judge_good.png",
+                Judgment::Ok => "hit_effect/judge_ok.png",
+                _ => "hit_effect/judge_bad.png",
+            });
+            let rise = (at.elapsed().as_secs_f32() / 0.4).min(1.0) * 12.0;
+            let rect = Rect { x: judge.0 - picture.width / 2.0, y: judge.1 - 90.0 - picture.height - rise, w: picture.width, h: picture.height };
+            out.push(Self::picture(picture, rect));
+        }
+
+        // A drumroll's hits so far, or the hits a balloon still needs, in a bubble over the judge.
+        if let Some((index, at)) = stage.rolled
+            && at.elapsed() < COUNTER_STAYS
+        {
+            let note = &stage.chart.notes[index];
+            let hits = s.long_hits[index];
+            if note.is_balloon() {
+                if !s.gone[index] {
+                    let (dx, dy) = (judge.0 - JUDGE_X, judge.1 - JUDGE_Y);
+                    out.push(self.whole("balloon/bubble.png", 589.0 + dx, LANE_TOP - 253.0 + dy));
+                    let left = |i: f32, n: f32| 723.0 + dx - n * 32.0 + i * 64.0;
+                    self.number("drumroll_counter/counter.png", (note.balloon_hits - hits).into(), left, LANE_TOP - 180.0 + dy, (77.0, 90.0), out);
+                }
+            } else {
+                out.push(self.whole("drumroll_counter/bubble.png", 296.0, LANE_TOP - 271.0));
+                self.number("drumroll_counter/counter.png", hits.into(), |i, n| 520.0 - n * 40.0 + i * 80.0, LANE_TOP - 215.0, (96.0, 112.0), out);
+            }
+        }
+        self.gauge_draws(s, out);
     }
 
     /// Everything on screen at a chart time, back to front.
     fn draws(&mut self, time: f64) -> Vec<Draw> {
-        let mut out = Vec::with_capacity(96 + self.options.stress);
+        let mut out = Vec::with_capacity(256 + self.options.stress);
         let white: Hsla = gpui::white();
         let grey: Hsla = rgb(0xbbbbbb).into();
-        let lane_middle = LANE_TOP + LANE_HEIGHT / 2.0;
         let text = |text: String, x: f32, y: f32, size: f32, color: Hsla| Draw::Text { text: text.into(), x, y, size, color };
         out.push(Draw::Fill { rect: Rect { x: 0.0, y: 0.0, w: DESIGN_W, h: DESIGN_H }, color: rgb(0x171717).into() });
-        out.push(Self::picture(&self.skin.lane, Rect { x: LANE_LEFT, y: LANE_TOP, w: DESIGN_W - LANE_LEFT, h: LANE_HEIGHT }));
-        out.push(Draw::Fill { rect: Rect { x: 0.0, y: LANE_TOP, w: LANE_LEFT, h: LANE_HEIGHT }, color: rgb(0xe8452e).into() });
-        let circle = &self.skin.hit_circle;
-        out.push(Self::picture(circle, Rect { x: JUDGE_X - circle.width / 2.0, y: lane_middle - circle.height / 2.0, w: circle.width, h: circle.height }));
+        let lane = Rect { x: LANE_LEFT, y: LANE_TOP, w: DESIGN_W - LANE_LEFT, h: LANE_HEIGHT };
+        out.push(Self::picture(self.skin.picture("lane/lane_background.png"), lane));
 
         if let Some(mut stage) = self.stage.take() {
+            let session = &stage.session;
+            // #LANE_ALPHA thins the lane's background: what is behind it here is the flat backdrop.
+            if session.lane_alpha < 1.0 {
+                out.push(Draw::Fill { rect: lane, color: Hsla { a: 1.0 - session.lane_alpha.max(0.0) as f32, ..rgb(0x171717).into() } });
+            }
+            // #JPOSSCROLL moves the judge, and with it everything placed from it.
+            let judge = (JUDGE_X + session.judge_shift.0 as f32, JUDGE_Y + session.judge_shift.1 as f32);
+            if session.gogo {
+                let tint = self.skin.picture("gogo_time/lane_effect.png");
+                out.push(Self::picture(tint, Rect { x: 496.0, y: LANE_TOP + 109.5 - 97.5, w: 1424.0, h: 195.0 }));
+            }
+            let circle = self.skin.picture("lane/lane_hit_circle.png");
+            out.push(Self::picture(circle, Rect { x: judge.0 - circle.width / 2.0, y: judge.1 - circle.height / 2.0, w: circle.width, h: circle.height }));
+            if session.gogo {
+                // Eight cels of 33.34 ms, four to a row.
+                let fire = self.skin.picture("gogo_time/fire.png");
+                let cel = ((time - session.gogo_started).max(0.0) / 0.03334) as usize % 8;
+                out.push(Self::part(fire, fire.cell(cel, 4, 8), Rect { x: judge.0 + 8.0 - 220.0, y: judge.1 - 1.0 - 220.0, w: 440.0, h: 440.0 }));
+            }
+            if let Some((judgment @ (Judgment::Good | Judgment::Ok), at)) = stage.judged
+                && at.elapsed() < Duration::from_millis(120)
+            {
+                let flash = self.skin.picture(if judgment == Judgment::Good { "hit_effect/hit_effect_good.png" } else { "hit_effect/hit_effect_ok.png" });
+                out.push(Self::picture(flash, Rect { x: judge.0 - flash.width / 2.0, y: judge.1 - flash.height / 2.0, w: flash.width, h: flash.height }));
+            }
+
             for bar in &stage.chart.bars {
-                if !bar.display || !stage.session.is_shown(bar, &stage.chart) {
+                if !bar.display || !session.is_shown(bar, &stage.chart) {
                     continue;
                 }
-                let (x, _) = Self::place(scroll::distance(bar, time, &stage.clocks, MEASURE_WIDTH));
+                let (x, _) = Self::place(judge, scroll::distance(bar, time, &stage.clocks, MEASURE_WIDTH));
                 if (LANE_LEFT..=DESIGN_W).contains(&x) {
-                    out.push(Draw::Fill { rect: Rect { x: x - 1.5, y: LANE_TOP, w: 3.0, h: LANE_HEIGHT }, color: rgba(0xffffffcc).into() });
+                    out.push(Draw::Fill { rect: Rect { x: x - 1.5, y: LANE_TOP, w: 3.0, h: NOTE_LANE_HEIGHT }, color: rgba(0xffffffcc).into() });
                 }
             }
 
             // Notes that are over (hit, or scrolled out) leave the front of the list for good.
-            let session = &stage.session;
             let notes = &stage.chart.notes;
-            while stage.draw_from < notes.len() {
-                let (i, note) = (stage.draw_from, &notes[stage.draw_from]);
+            let mut draw_from = stage.draw_from;
+            while draw_from < notes.len() {
+                let (i, note) = (draw_from, &notes[draw_from]);
                 let over =
                     if session.is_shown(note, &stage.chart) { time > note.end_time.max(note.time) + 2.0 || session.gone[i] } else { time > note.end_time };
                 if !over {
                     break;
                 }
-                stage.draw_from += 1;
+                draw_from += 1;
             }
             // The earliest note is on top, so they are listed from the last one back.
-            for (i, note) in notes.iter().enumerate().skip(stage.draw_from).rev() {
+            let mut moji = Vec::new();
+            for (i, note) in notes.iter().enumerate().skip(draw_from).rev() {
                 if session.gone[i]
                     || !session.is_shown(note, &stage.chart)
                     || note.is_adlib()
@@ -457,49 +654,38 @@ impl Player {
                 {
                     continue;
                 }
-                self.note_draws(&stage.clocks, note, time, &mut out);
+                self.note_draws(&stage, note, time, judge, &mut out, &mut moji);
             }
+            out.append(&mut moji);
+            stage.draw_from = draw_from;
 
-            if let Some((judgment, at)) = stage.judged
-                && at.elapsed() < Duration::from_millis(400)
-            {
-                let picture = &self.skin.judge[match judgment {
-                    Judgment::Good => 0,
-                    Judgment::Ok => 1,
-                    _ => 2,
-                }];
-                let rise = (at.elapsed().as_secs_f32() / 0.4).min(1.0) * 12.0;
-                let rect = Rect { x: JUDGE_X - picture.width / 2.0, y: LANE_TOP - picture.height - rise, w: picture.width, h: picture.height };
-                out.push(Self::picture(picture, rect));
-            }
+            self.hud_draws(&stage, judge, &mut out);
 
             let s = &stage.session;
             out.push(Draw::Text { text: stage.title.clone(), x: 40.0, y: 40.0, size: 56.0, color: white });
             let mode = if stage.auto { "AUTO" } else { "F J = don   D K = ka" };
             let state = if self.clock.running() { "" } else { "   PAUSED (space)" };
             out.push(text(format!("{} ★{}   {mode}{state}", stage.chart.course, stage.chart.level), 40.0, 116.0, 36.0, grey));
-            if s.combo > 0 {
-                out.push(text(s.combo.to_string(), 180.0, lane_middle - 60.0, 96.0, white));
-            }
-            let counts = format!(
-                "{}     良 {}   可 {}   不可 {}   連打 {}   最大コンボ {}     魂 {}%",
-                s.score, s.good, s.ok, s.bad, s.rolls, s.max_combo, s.gauge_percent
-            );
+            let counts = format!("良 {}   可 {}   不可 {}   連打 {}   最大コンボ {}     魂 {}%", s.good, s.ok, s.bad, s.rolls, s.max_combo, s.gauge_percent);
             out.push(text(counts, 40.0, LANE_TOP + LANE_HEIGHT + 24.0, 40.0, white));
             self.stage = Some(stage);
         } else {
+            let circle = self.skin.picture("lane/lane_hit_circle.png");
+            out.push(Self::picture(circle, Rect { x: JUDGE_X - circle.width / 2.0, y: JUDGE_Y - circle.height / 2.0, w: circle.width, h: circle.height }));
+            out.push(self.whole("lane/1p_lane_cover.png", 0.0, LANE_TOP));
             out.push(text("Waiting for a chart".into(), 40.0, 40.0, 56.0, white));
         }
 
         // The stress test: a field of notes that all move every frame.
+        let atlas = self.skin.picture(NOTES);
         if self.options.stress > 0
-            && let Some(source) = self.skin.notes.sprite("Note1")
+            && let Some(source) = atlas.sprite("Note1")
         {
             let columns = 64;
             let seconds = self.opened.elapsed().as_secs_f64();
             for i in 0..self.options.stress {
                 let phase = (seconds * 120.0 + i as f64 * 7.0).rem_euclid(DESIGN_W as f64 + 64.0) as f32 - 64.0;
-                out.push(self.atlas(source, Rect { x: phase, y: 580.0 + ((i / columns) % 24) as f32 * 18.0, w: 64.0, h: 64.0 }));
+                out.push(Self::part(atlas, source, Rect { x: phase, y: 580.0 + ((i / columns) % 24) as f32 * 18.0, w: 64.0, h: 64.0 }));
             }
         }
 
