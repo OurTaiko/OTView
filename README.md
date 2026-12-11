@@ -8,7 +8,7 @@ OurTaikoView（内嵌谱面播放器，现行版本是 Unity WebGL 的 `OurTaiko
 crates/tjaparser/    C# 代码的 Rust 包装：TJAParser（../TJAParser）和游戏的判定核心 PlaySession
                      （../OurTaikoPlay 的 Runtime/Core）。桌面调 NativeAOT 编出的原生库，网页调页面里的
                      .NET wasm 模块；解析、分数表、哈希、判定、分歧、魂槽都是 C# 自己算的
-crates/tja/          Rust 这边的谱面模型、轨道位置（NoteScroll 的移植）、规范文本与哈希
+（依赖）              谱面模型、轨道位置、规范文本与哈希来自 TJAParser-Rust（https://github.com/OurTaiko/TJAParser-Rust，按 tag 引用，构建时要能访问 GitHub）
 dotnet/Shared/       C# 一侧：ChartWire 把解析结果写成字节（对 wire.rs），PlayWire 是一局判定（对 play.rs）
 dotnet/native/       原生库工程（crates/tjaparser/build.rs 构建）
 dotnet/wasm/         .NET wasm 工程（tools/build-web.sh 构建）

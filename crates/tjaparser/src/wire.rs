@@ -160,6 +160,8 @@ impl Reader<'_> {
             sudden_show: self.f64()?,
             sudden_move: self.f64()?,
             balloon_hits: self.i32()?,
+            // The exact scoring clock stays in C#: the scoring comes over worked out (Scoring).
+            score_duration: Default::default(),
             moji: self.i32()?,
             branch_id: self.i32()?,
             route: self.route()?,

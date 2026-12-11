@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/tja", "crates/tjaparser"]
+members = ["crates/tjaparser"]
 
 [package]
 name = "ourtaiko-view"
@@ -10,7 +10,10 @@ publish = false
 build = "build.rs"
 
 [dependencies]
-ourtaiko-tja = { path = "crates/tja" }
+# The chart model, the scroll and the canonical text: TJAParser-Rust, at the version of the C#
+# TJAParser the wrapper is built with. (Its own parser is not what reads the charts here: the
+# wrapper calls the C# one, which the game's judging needs anyway.)
+ourtaiko-tja = { package = "ourtaiko-tjaparser", git = "https://github.com/OurTaiko/TJAParser-Rust.git", tag = "v0.24.0" }
 tjaparser = { path = "crates/tjaparser" }
 gpui = "0.3.0"
 image = { version = "0.25", default-features = false, features = ["png"] }

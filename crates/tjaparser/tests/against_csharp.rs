@@ -49,6 +49,15 @@ fn info_and_scoring() {
     assert_eq!((parsed.scoring.good_points, parsed.scoring.ok_points, parsed.scoring.long_hit_points), (249880, 124940, 100));
     assert!(parsed.chart.notes.iter().all(|note| note.moji >= 0));
     assert!(tjaparser::parse(text, "Hard", "single").is_err());
+    // TJAParser-Rust, the crate the chart's types come from, reads the same block the same way:
+    // a different hash or scoring here means its version and the C# checkout's have parted.
+    let rust = ourtaiko_tja::parse(text, "Oni", "single").unwrap();
+    let scoring = ourtaiko_tja::scoring::ShinuchiScoring::of(&rust).unwrap();
+    assert_eq!(ourtaiko_tja::canonical::hash(&rust), parsed.hash);
+    assert_eq!(
+        (scoring.good_points, scoring.ok_points, scoring.kiwami_threshold),
+        (parsed.scoring.good_points, parsed.scoring.ok_points, parsed.scoring.kiwami_threshold)
+    );
 }
 
 fn session(body: &str, forced: Option<ourtaiko_tja::BranchRoute>) -> (tjaparser::Parsed, tjaparser::PlaySession) {

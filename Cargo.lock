@@ -3511,9 +3511,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "ourtaiko-tja"
-version = "0.1.0"
+name = "ourtaiko-tjaparser"
+version = "0.24.0"
+source = "git+https://github.com/OurTaiko/TJAParser-Rust.git?tag=v0.24.0#7e9c0018c2e1c599d79fcc5700f82bc83d10830c"
 dependencies = [
+ "num-bigint",
+ "num-integer",
+ "num-traits",
  "sha2 0.10.9",
 ]
 
@@ -3526,7 +3530,7 @@ dependencies = [
  "gpui_platform",
  "image",
  "js-sys",
- "ourtaiko-tja",
+ "ourtaiko-tjaparser",
  "rodio",
  "smallvec",
  "tjaparser",
@@ -4961,7 +4965,7 @@ name = "tjaparser"
 version = "0.1.0"
 dependencies = [
  "js-sys",
- "ourtaiko-tja",
+ "ourtaiko-tjaparser",
  "wasm-bindgen",
 ]
 
