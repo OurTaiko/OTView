@@ -1,0 +1,58 @@
+# OurTaikoView_Rust
+
+OurTaikoView（内嵌谱面播放器，现行版本是 Unity WebGL 的 `OurTaikoView_Web`）的 Rust 版本，界面用 [gpui](https://github.com/zed-industries/gpui)。目前是原型：读一张 TJA 和它的音频，音符按谱面时间在轨道上滚动，自动演奏或键盘敲击能判定，并统计帧时间。交接说明、功能清单和测量记录在 `OurTaikoLogs/OurTaikoView_Rust/AGENTS.md`。
+
+## 目录
+
+```
+crates/tja/          TJAParser（C#，../TJAParser）游玩路径的 Rust 移植：读行、解析、谱面模型、
+                     轨道位置、规范文本与内容哈希；命令行 `tja`（hash / canonical / check）
+src/                 播放器：main.rs（入口与选项）、player.rs（谱面、时钟、绘制、帧时间）、
+                     play.rs（判定）、skin.rs（皮肤图片）、audio.rs（桌面音频，rodio）、
+                     audio_web.rs（网页音频，Web Audio）、bridge.rs（网页上与宿主页面的协议）
+tools/reference/     C# 小程序：用 TJAParser 的源码生成它自己的合成谱库和每块的哈希
+tools/compare.sh     Rust 与 C# 逐块对照哈希
+tools/build-web.sh   构建网页版到 target/web
+web/index.html       网页版的页面；web/host.html 是测试用的宿主页
+```
+
+## 运行
+
+需要 Rust 1.100（`rust-toolchain.toml` 已指定）。皮肤不在本仓库里：默认读相邻的 `../OurTaikoPlay/Assets/OurTaiko/DefaultSkin`，也可以用环境变量 `OURTAIKO_SKIN` 指到皮肤仓库（`OTPlayNijiiroSkin`）的检出目录。
+
+```bash
+cargo run --release -- "../OurTaikoView_Web/Assets/OurTaiko/Tests/Shared/Songs~/1 TestPulse.tja" --auto --mute
+```
+
+选项：`--course Oni`、`--route n|e|m`（分歧谱固定路线）、`--auto`（自动演奏）、`--mute`（音量 0；环境变量 `OURTAIKO_TEST_MUTE=1` 相同）、`--bench 秒数`（到时退出并打印帧时间）、`--stress N`（每帧多画 N 个音符，看帧时间怎么涨）、`--background`（开窗口但不抢焦点）。键盘：F、J 咚，D、K 咔，空格暂停／继续，R 重来，Esc 退出并打印帧时间（网页上 Esc 是暂停）。
+
+构建用了 gpui 的 `runtime_shaders`（Metal 着色器在启动时编译），因此不需要 Xcode 的 Metal Toolchain 组件；装了它（`xcodebuild -downloadComponent MetalToolchain`）之后可以把 `Cargo.toml` 里的这个 feature 去掉。
+
+## 网页版
+
+```bash
+./tools/build-web.sh
+```
+
+需要 `rustup target add wasm32-unknown-unknown`；`wasm-bindgen` 命令行按 `Cargo.lock` 的版本装进 `target/tools`。产物在 `target/web`（wasm 约 15.7 MB，gzip 后 4.8 MB），用任意静态服务器打开，例如 `python3 -m http.server --directory target/web`。单线程构建：稳定版工具链，页面不需要跨源隔离。
+
+页面有两种用法：
+
+- **嵌在宿主页面里**（iframe）：等宿主页面按 OurTaikoView_Web 的 postMessage 协议发 `load`（谱面文本加音频字节），支持 `start`、`resume`、`pause`、`restart`、`getState`、`setDrumVolume`、`unload`。`target/web/host.html` 是一个测试用的宿主页：可以选本机的 TJA 和音频，也可以点「load sample」用内置谱面和合成的节拍音轨；`host.html?mute&selftest` 会静音地自己载入并播完。
+- **单独打开** `index.html`：自动演奏构建时嵌入的测试谱，没有音乐。
+
+地址里的选项：`?mute`（音量 0）、`bench=10`、`stress=5000`，单独打开时还有 `course=Oni`、`manual`。测量结果打在浏览器控制台。
+
+还是原型：皮肤图片、鼓声和一个只有拉丁字母的字体是构建时从相邻检出目录嵌入的（不进本仓库），中日文显示成方框；回放、背景视频、软件解码还没有。
+
+## 与 C# 解析器对照
+
+```bash
+./tools/compare.sh ../OurTaikoView_Web/Assets/OurTaiko/Tests/Shared/Songs~/*.tja
+```
+
+需要 dotnet（net10）。C# 端直接编译 `../TJAParser/Runtime` 的源码（不在那个仓库里生成任何文件），写出 640 个合成谱面和参数里给的文件，以及每块的哈希；Rust 端对同一批文件算哈希并逐块比较，报错和整份拒读也要一致。TJAParser 每次发版后都应重跑。
+
+## 许可
+
+GPL-3.0-or-later（解析器移植自同一许可的 TJAParser）。

@@ -1,0 +1,95 @@
+//! Sound on the desktop, through rodio: the song on a sink that is sought to the chart clock
+//! and played, and the drum sounds decoded once and mixed in on each hit. `volume` 0 (--mute)
+//! keeps the whole path running without a sound.
+
+use std::fs::File;
+use std::io::BufReader;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use anyhow::{Context, Result};
+use rodio::source::Buffered;
+use rodio::{Decoder, OutputStream, OutputStreamBuilder, Sink, Source};
+
+type Effect = Buffered<Decoder<BufReader<File>>>;
+
+pub struct Audio {
+    stream: OutputStream,
+    song: Option<(PathBuf, Sink)>,
+    don: Option<Effect>,
+    ka: Option<Effect>,
+    volume: f32,
+    playing: bool,
+}
+
+fn decode(path: &Path) -> Result<Decoder<BufReader<File>>> {
+    let file = File::open(path).with_context(|| format!("opening {}", path.display()))?;
+    Decoder::try_from(file).with_context(|| format!("decoding {}", path.display()))
+}
+
+impl Audio {
+    pub fn open(song: Option<&Path>, sounds: &Path, volume: f32) -> Result<Audio> {
+        let mut stream = OutputStreamBuilder::open_default_stream().context("opening the audio output")?;
+        stream.log_on_drop(false);
+        let song = match song {
+            None => None,
+            Some(path) => {
+                let sink = Sink::connect_new(stream.mixer());
+                sink.pause();
+                sink.set_volume(volume);
+                sink.append(decode(path)?);
+                Some((path.to_path_buf(), sink))
+            }
+        };
+        let effect = |name: &str| decode(&sounds.join(name)).map(Source::buffered).map_err(|e| eprintln!("{e:#}")).ok();
+        Ok(Audio { don: effect("don.ogg"), ka: effect("ka.ogg"), stream, song, volume, playing: false })
+    }
+
+    /// Keeps the song in step with the chart clock: playing from `time` while the clock runs
+    /// and the audio has started (time 0), silent otherwise.
+    pub fn sync(&mut self, time: f64, running: bool) {
+        let Some((path, sink)) = &self.song else { return };
+        if !running || time < 0.0 {
+            if self.playing {
+                self.stop();
+            }
+            return;
+        }
+        if self.playing {
+            return;
+        }
+        // A song played to its end has left the sink: it is put on again.
+        if sink.empty() {
+            match decode(path) {
+                Ok(source) => sink.append(source),
+                Err(error) => eprintln!("{error:#}"),
+            }
+        }
+        if let Err(error) = sink.try_seek(Duration::from_secs_f64(time)) {
+            eprintln!("seeking the song: {error}");
+        }
+        sink.play();
+        self.playing = true;
+    }
+
+    pub fn stop(&mut self) {
+        if let Some((_, sink)) = &self.song {
+            sink.pause();
+        }
+        self.playing = false;
+    }
+
+    /// The song's own position in seconds while it plays.
+    pub fn position(&self) -> Option<f64> {
+        self.song.as_ref().filter(|(_, sink)| self.playing && !sink.empty()).map(|(_, sink)| sink.get_pos().as_secs_f64())
+    }
+
+    pub fn hit(&self, ka: bool) {
+        if let Some(effect) = if ka { &self.ka } else { &self.don } {
+            self.stream.mixer().add(effect.clone().amplify(self.volume));
+        }
+    }
+
+    /// A browser's audio waits for a key or a click; the desktop's does not.
+    pub fn wake(&self) {}
+}

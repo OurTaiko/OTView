@@ -1,0 +1,20 @@
+<!-- Writes the reference results the Rust port is compared with: TJAParser's own synthetic
+     corpus (the one its golden test pins) and each file's block hashes as the C# library
+     gives them. The library's sources are compiled from the sibling checkout, read-only:
+     nothing is built inside ../TJAParser. Run by tools/compare.sh. -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TjaParser Condition="'$(TjaParser)' == ''">../../../TJAParser</TjaParser>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+    <Compile Include="$(TjaParser)/Runtime/**/*.cs" LinkBase="Runtime" />
+    <Compile Include="$(TjaParser)/dotnet~/Corpus/**/*.cs" LinkBase="Corpus" />
+  </ItemGroup>
+</Project>

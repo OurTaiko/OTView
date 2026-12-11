@@ -1,0 +1,40 @@
+[workspace]
+members = ["crates/tja"]
+
+[package]
+name = "ourtaiko-view"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[dependencies]
+ourtaiko-tja = { path = "crates/tja" }
+gpui = "0.3.0"
+image = { version = "0.25", default-features = false, features = ["png"] }
+anyhow = "1"
+smallvec = "1"
+web-time = "1.1"
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+# runtime_shaders: the Metal shaders are compiled when the app starts instead of at build time,
+# so the build does not need Xcode's optional Metal Toolchain component
+# (`xcodebuild -downloadComponent MetalToolchain`). Drop the feature once that is installed.
+gpui_platform = { version = "0.3.0", features = ["runtime_shaders"] }
+rodio = { version = "0.21", default-features = false, features = ["playback", "vorbis", "mp3", "wav"] }
+
+# The browser build is single-threaded: gpui's `multithreaded` default needs a nightly toolchain
+# and a cross-origin-isolated page.
+[target.'cfg(target_family = "wasm")'.dependencies]
+gpui_platform = { version = "0.3.0", default-features = false }
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+web-sys = { version = "0.3", features = [
+    "console", "Location", "Window", "MessageEvent", "EventTarget",
+    "AudioContext", "BaseAudioContext", "AudioContextState", "AudioBuffer", "AudioBufferSourceNode",
+    "AudioScheduledSourceNode", "AudioNode", "AudioParam", "AudioDestinationNode", "GainNode",
+] }
+
+[profile.release]
+debug = 1

@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, height=device-height, initial-scale=1.0, user-scalable=0" />
+    <title>OurTaikoView (Rust / gpui)</title>
+    <style>
+      html, body { margin: 0; height: 100%; background: #171717; overflow: hidden; }
+    </style>
+  </head>
+  <body>
+    <!-- gpui adds its own canvas to the body. Options are the query: ?stress=5000&bench=10&manual -->
+    <script type="module">
+      import init from "./ourtaiko-view.js";
+      init({ module_or_path: "./ourtaiko-view_bg.wasm" });
+    </script>
+  </body>
+</html>

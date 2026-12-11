@@ -1,0 +1,10 @@
+[package]
+name = "ourtaiko-tja"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+description = "Rust port of OurTaiko's TJAParser (the play path): parser, chart model, canonical text and content hash."
+
+[dependencies]
+sha2 = "0.10"
