@@ -14,10 +14,12 @@ fn main() {
     let project = manifest.join("../../dotnet/native");
     let parser = manifest.join("../../../TJAParser/Runtime");
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("dotnet");
-    for watched in [project.clone(), manifest.join("../../dotnet/Shared"), parser] {
+    let core = manifest.join("../../../OurTaikoPlay/Assets/OurTaiko/Runtime/Core");
+    for watched in [project.clone(), manifest.join("../../dotnet/Shared"), parser, core] {
         println!("cargo:rerun-if-changed={}", watched.display());
     }
     println!("cargo:rerun-if-env-changed=TJAPARSER");
+    println!("cargo:rerun-if-env-changed=OURTAIKOPLAY");
 
     let os = std::env::var("CARGO_CFG_TARGET_OS").unwrap();
     let arch = std::env::var("CARGO_CFG_TARGET_ARCH").unwrap();
@@ -43,6 +45,9 @@ fn main() {
     // Another checkout of TJAParser than the sibling one.
     if let Ok(parser) = std::env::var("TJAPARSER") {
         publish.arg(format!("-p:TjaParser={parser}"));
+    }
+    if let Ok(game) = std::env::var("OURTAIKOPLAY") {
+        publish.arg(format!("-p:OurTaikoPlay={game}"));
     }
     let status = publish.status().expect("dotnet is needed to build TJAParser's native library");
     assert!(status.success(), "dotnet publish of dotnet/native failed");

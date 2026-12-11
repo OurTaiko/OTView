@@ -5,14 +5,15 @@ OurTaikoView（内嵌谱面播放器，现行版本是 Unity WebGL 的 `OurTaiko
 ## 目录
 
 ```
-crates/tjaparser/    TJAParser（C#，../TJAParser）的 Rust 包装：桌面调 NativeAOT 编出的原生库，
-                     网页调页面里的 .NET wasm 模块；解析、真打分数表、内容哈希都是 C# 库自己算的
+crates/tjaparser/    C# 代码的 Rust 包装：TJAParser（../TJAParser）和游戏的判定核心 PlaySession
+                     （../OurTaikoPlay 的 Runtime/Core）。桌面调 NativeAOT 编出的原生库，网页调页面里的
+                     .NET wasm 模块；解析、分数表、哈希、判定、分歧、魂槽都是 C# 自己算的
 crates/tja/          Rust 这边的谱面模型、轨道位置（NoteScroll 的移植）、规范文本与哈希
-dotnet/Shared/       C# 一侧把解析结果写成字节（与 crates/tjaparser/src/wire.rs 成对）
+dotnet/Shared/       C# 一侧：ChartWire 把解析结果写成字节（对 wire.rs），PlayWire 是一局判定（对 play.rs）
 dotnet/native/       原生库工程（crates/tjaparser/build.rs 构建）
 dotnet/wasm/         .NET wasm 工程（tools/build-web.sh 构建）
 src/                 播放器：main.rs（入口与选项）、player.rs（谱面、时钟、绘制、帧时间）、
-                     play.rs（判定）、skin.rs（皮肤图片）、audio.rs（桌面音频，rodio）、
+                     skin.rs（皮肤图片）、audio.rs（桌面音频，rodio）、
                      audio_web.rs（网页音频，Web Audio）、bridge.rs（网页上与宿主页面的协议）
 tools/reference/     C# 小程序：用 TJAParser 的源码生成它自己的合成谱库和每块的哈希
 tools/compare.sh     包装与 C# 逐块对照哈希
@@ -22,13 +23,13 @@ web/index.html       网页版的页面；web/host.html 是测试用的宿主页
 
 ## 运行
 
-需要 Rust 1.100（`rust-toolchain.toml` 已指定）、dotnet 10，以及相邻目录里的 `../TJAParser` 检出（构建时编译它的源码；换别处的检出用环境变量 `TJAPARSER`）。皮肤不在本仓库里：默认读相邻的 `../OurTaikoPlay/Assets/OurTaiko/DefaultSkin`，也可以用环境变量 `OURTAIKO_SKIN` 指到皮肤仓库（`OTPlayNijiiroSkin`）的检出目录。
+需要 Rust 1.100（`rust-toolchain.toml` 已指定）、dotnet 10，以及相邻目录里的 `../TJAParser` 和 `../OurTaikoPlay` 检出（构建时只读地编译它们的源码；换别处的检出用环境变量 `TJAPARSER`、`OURTAIKOPLAY`）。皮肤不在本仓库里：默认读相邻的 `../OurTaikoPlay/Assets/OurTaiko/DefaultSkin`，也可以用环境变量 `OURTAIKO_SKIN` 指到皮肤仓库（`OTPlayNijiiroSkin`）的检出目录。
 
 ```bash
 cargo run --release -- "../OurTaikoView_Web/Assets/OurTaiko/Tests/Shared/Songs~/1 TestPulse.tja" --auto --mute
 ```
 
-选项：`--course Oni`、`--route n|e|m`（分歧谱固定路线）、`--auto`（自动演奏）、`--mute`（音量 0；环境变量 `OURTAIKO_TEST_MUTE=1` 相同）、`--bench 秒数`（到时退出并打印帧时间）、`--stress N`（每帧多画 N 个音符，看帧时间怎么涨）、`--background`（开窗口但不抢焦点）。键盘：F、J 咚，D、K 咔，空格暂停／继续，R 重来，Esc 退出并打印帧时间（网页上 Esc 是暂停）。
+选项：`--course Oni`、`--route n|e|m|auto`（分歧谱固定路线，默认 n；`auto` 按谱面的分歧条件）、`--auto`（自动演奏）、`--mute`（音量 0；环境变量 `OURTAIKO_TEST_MUTE=1` 相同）、`--bench 秒数`（到时退出并打印帧时间）、`--stress N`（每帧多画 N 个音符，看帧时间怎么涨）、`--background`（开窗口但不抢焦点）。键盘：F、J 咚，D、K 咔，空格暂停／继续，R 重来，Esc 退出并打印帧时间（网页上 Esc 是暂停）。
 
 构建用了 gpui 的 `runtime_shaders`（Metal 着色器在启动时编译），因此不需要 Xcode 的 Metal Toolchain 组件；装了它（`xcodebuild -downloadComponent MetalToolchain`）之后可以把 `Cargo.toml` 里的这个 feature 去掉。
 

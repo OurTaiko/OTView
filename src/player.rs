@@ -13,7 +13,7 @@ use gpui::{
 };
 use ourtaiko_tja::scroll::{self, MEASURE_WIDTH, ScrollClockTimeline};
 use ourtaiko_tja::{BranchRoute, ChartNote, NoteKind, TaikoChart};
-use tjaparser::{Parsed, Scoring};
+use tjaparser::{Judgment, Parsed, PlaySession, Scoring, TjaError};
 // std's Instant is not there in a browser; web-time's is std's own on every other target.
 use web_time::Instant;
 
@@ -21,7 +21,6 @@ use crate::Options;
 use crate::audio::Audio;
 #[cfg(target_family = "wasm")]
 use crate::bridge;
-use crate::play::{Judgment, PlaySession};
 use crate::skin::{self, Rect, Skin};
 
 /// The 1920×1080 design the game is laid out in; the window shows it scaled, letterboxed.
@@ -130,7 +129,10 @@ struct Stage {
     title: SharedString,
     /// The chart's content hash, as TJAParser gives it.
     hash: String,
-    route: BranchRoute,
+    /// The route every branch is played on; None judges the chart's conditions.
+    route: Option<BranchRoute>,
+    /// What the play is opened from again when it starts over.
+    parsed: Parsed,
     auto: bool,
     /// The first note that may still be drawn.
     draw_from: usize,
@@ -138,25 +140,29 @@ struct Stage {
 }
 
 impl Stage {
-    fn new(parsed: Parsed, route: BranchRoute, auto: bool) -> Stage {
-        let Parsed { chart, scoring, hash } = parsed;
-        Stage {
+    fn new(parsed: Parsed, route: Option<BranchRoute>, auto: bool) -> Result<Stage, TjaError> {
+        let chart = parsed.chart.clone();
+        Ok(Stage {
             clocks: ScrollClockTimeline::new(&chart),
             title: chart.title.clone().into(),
-            session: PlaySession::new(chart.clone(), scoring.clone(), route),
+            session: parsed.play(route, 1.0)?,
+            scoring: parsed.scoring.clone(),
+            hash: parsed.hash.clone(),
             chart,
-            scoring,
-            hash,
             route,
+            parsed,
             auto,
             draw_from: 0,
             judged: None,
-        }
+        })
     }
 
     /// The same chart from its start, with nothing judged.
     fn rewind(&mut self) {
-        self.session = PlaySession::new(self.chart.clone(), self.scoring.clone(), self.route);
+        match self.parsed.play(self.route, 1.0) {
+            Ok(session) => self.session = session,
+            Err(error) => say!("the play could not start over: {error}"),
+        }
         self.draw_from = 0;
         self.judged = None;
     }
@@ -221,9 +227,10 @@ impl Player {
     }
 
     /// Puts a chart on, at the start of its lead-in.
-    pub fn open(&mut self, chart: Parsed, auto: bool, running: bool) {
-        self.stage = Some(Stage::new(chart, self.options.route, auto));
+    pub fn open(&mut self, chart: Parsed, auto: bool, running: bool) -> Result<(), TjaError> {
+        self.stage = Some(Stage::new(chart, self.options.route, auto)?);
         self.rewind(running);
+        Ok(())
     }
 
     fn rewind(&mut self, running: bool) {
@@ -304,8 +311,7 @@ impl Player {
         if !running {
             return time;
         }
-        stage.session.advance(time, stage.auto);
-        for event in std::mem::take(&mut stage.session.events) {
+        for event in stage.session.advance(time, stage.auto) {
             if event.judgment != Judgment::Roll {
                 stage.judged = Some((event.judgment, Instant::now()));
             }
@@ -335,6 +341,8 @@ impl Player {
                     ("bad", s.bad.into()),
                     ("drumroll", s.rolls.into()),
                     ("maxCombo", s.max_combo.into()),
+                    ("gauge", s.gauge.into()),
+                    ("clear", s.is_clear.into()),
                     ("score", (s.score as f64).into()),
                 ],
                 None,
@@ -418,7 +426,7 @@ impl Player {
 
         if let Some(mut stage) = self.stage.take() {
             for bar in &stage.chart.bars {
-                if !bar.display || !stage.session.is_active(bar) {
+                if !bar.display || !stage.session.is_shown(bar, &stage.chart) {
                     continue;
                 }
                 let (x, _) = Self::place(scroll::distance(bar, time, &stage.clocks, MEASURE_WIDTH));
@@ -432,11 +440,8 @@ impl Player {
             let notes = &stage.chart.notes;
             while stage.draw_from < notes.len() {
                 let (i, note) = (stage.draw_from, &notes[stage.draw_from]);
-                let over = if session.is_active(note) {
-                    time > note.end_time.max(note.time) + 2.0 || (session.resolved[i] && !session.missed[i])
-                } else {
-                    time > note.end_time
-                };
+                let over =
+                    if session.is_shown(note, &stage.chart) { time > note.end_time.max(note.time) + 2.0 || session.gone[i] } else { time > note.end_time };
                 if !over {
                     break;
                 }
@@ -444,8 +449,12 @@ impl Player {
             }
             // The earliest note is on top, so they are listed from the last one back.
             for (i, note) in notes.iter().enumerate().skip(stage.draw_from).rev() {
-                let hit = session.resolved[i] && !session.missed[i];
-                if hit || !session.is_active(note) || note.is_adlib() || !scroll::appeared(note, time) || (note.is_long() && time > note.end_time) {
+                if session.gone[i]
+                    || !session.is_shown(note, &stage.chart)
+                    || note.is_adlib()
+                    || !scroll::appeared(note, time)
+                    || (note.is_long() && time > note.end_time)
+                {
                     continue;
                 }
                 self.note_draws(&stage.clocks, note, time, &mut out);
@@ -468,11 +477,14 @@ impl Player {
             out.push(Draw::Text { text: stage.title.clone(), x: 40.0, y: 40.0, size: 56.0, color: white });
             let mode = if stage.auto { "AUTO" } else { "F J = don   D K = ka" };
             let state = if self.clock.running() { "" } else { "   PAUSED (space)" };
-            out.push(text(format!("{} ★{}   {mode}{state}", s.chart.course, s.chart.level), 40.0, 116.0, 36.0, grey));
+            out.push(text(format!("{} ★{}   {mode}{state}", stage.chart.course, stage.chart.level), 40.0, 116.0, 36.0, grey));
             if s.combo > 0 {
                 out.push(text(s.combo.to_string(), 180.0, lane_middle - 60.0, 96.0, white));
             }
-            let counts = format!("{}     良 {}   可 {}   不可 {}   連打 {}   最大コンボ {}", s.score, s.good, s.ok, s.bad, s.rolls, s.max_combo);
+            let counts = format!(
+                "{}     良 {}   可 {}   不可 {}   連打 {}   最大コンボ {}     魂 {}%",
+                s.score, s.good, s.ok, s.bad, s.rolls, s.max_combo, s.gauge_percent
+            );
             out.push(text(counts, 40.0, LANE_TOP + LANE_HEIGHT + 24.0, 40.0, white));
             self.stage = Some(stage);
         } else {
@@ -518,9 +530,26 @@ impl Player {
         let stats = &self.stats;
         if let Some(stage) = &self.stage {
             let s = &stage.session;
-            say!("chart: {} [{} ★{}]  notes {}  duration {:.1} s", stage.title, s.chart.course, s.chart.level, s.chart.notes.len(), s.chart.duration);
+            say!(
+                "chart: {} [{} ★{}]  notes {}  duration {:.1} s",
+                stage.title,
+                stage.chart.course,
+                stage.chart.level,
+                stage.chart.notes.len(),
+                stage.chart.duration
+            );
             let mode = if stage.auto { "auto" } else { "keyboard" };
-            say!("play: score {} good {} ok {} bad {} rolls {} max combo {}  ({mode})", s.score, s.good, s.ok, s.bad, s.rolls, s.max_combo);
+            say!(
+                "play: score {} good {} ok {} bad {} rolls {} max combo {} gauge {}%{}  ({mode})",
+                s.score,
+                s.good,
+                s.ok,
+                s.bad,
+                s.rolls,
+                s.max_combo,
+                s.gauge_percent,
+                if s.is_clear { " clear" } else { "" }
+            );
             let points = &stage.scoring;
             say!("chart hash: {}   points: good {} ok {} kiwami {}", stage.hash, points.good_points, points.ok_points, points.kiwami_threshold);
         }
@@ -601,10 +630,10 @@ impl Player {
         {
             let (chart, auto) = self.loading.take().expect("checked above");
             match result {
-                Ok(duration) => {
-                    self.open(chart, auto, false);
-                    bridge::emit("loaded", &[("duration", duration.into())], None);
-                }
+                Ok(duration) => match self.open(chart, auto, false) {
+                    Ok(()) => bridge::emit("loaded", &[("duration", duration.into())], None),
+                    Err(error) => bridge::fail("INVALID_CHART", &error.to_string()),
+                },
                 Err(detail) => bridge::fail("AUDIO_DECODE_FAILED", &detail),
             }
         }
@@ -613,7 +642,8 @@ impl Player {
     fn emit_state(&self, request: Option<&str>) {
         let Some(stage) = &self.stage else { return };
         let s = &stage.session;
-        let route = format!("{:?}", stage.route);
+        let route = format!("{:?}", s.current_branch);
+        let forced = stage.route.map_or(wasm_bindgen::JsValue::NULL, |route| format!("{route:?}").into());
         bridge::emit(
             "state",
             &[
@@ -622,12 +652,13 @@ impl Player {
                 ("replay", false.into()),
                 ("time", self.clock.time().into()),
                 ("branch", route.as_str().into()),
-                ("forcedBranch", route.as_str().into()),
+                ("forcedBranch", forced),
                 ("menu", false.into()),
                 ("good", s.good.into()),
                 ("ok", s.ok.into()),
                 ("bad", s.bad.into()),
                 ("combo", s.combo.into()),
+                ("gauge", s.gauge.into()),
                 ("score", (s.score as f64).into()),
                 // Not ported yet: practice's measure position and speed.
                 ("position", 0.into()),

@@ -23,7 +23,6 @@ mod audio;
 mod audio;
 #[cfg(target_family = "wasm")]
 mod bridge;
-mod play;
 mod player;
 mod skin;
 
@@ -44,7 +43,8 @@ pub struct Options {
     #[cfg_attr(target_family = "wasm", allow(dead_code))]
     chart: PathBuf,
     course: String,
-    route: BranchRoute,
+    /// The route every branch is played on, as practice does; None judges the chart's conditions.
+    route: Option<BranchRoute>,
     auto: bool,
     volume: f32,
     /// Quit after this many seconds and print the frame times.
@@ -60,7 +60,7 @@ fn options() -> Result<Options> {
     let mut options = Options {
         chart: PathBuf::new(),
         course: "Oni".into(),
-        route: BranchRoute::Normal,
+        route: Some(BranchRoute::Normal),
         auto: false,
         volume: if std::env::var_os("OURTAIKO_TEST_MUTE").is_some_and(|v| v == "1") { 0.0 } else { 1.0 },
         bench: None,
@@ -74,9 +74,10 @@ fn options() -> Result<Options> {
             "--course" => options.course = value("--course")?,
             "--route" => {
                 options.route = match value("--route")?.to_lowercase().as_str() {
-                    "n" | "normal" => BranchRoute::Normal,
-                    "e" | "expert" => BranchRoute::Expert,
-                    "m" | "master" => BranchRoute::Master,
+                    "n" | "normal" => Some(BranchRoute::Normal),
+                    "e" | "expert" => Some(BranchRoute::Expert),
+                    "m" | "master" => Some(BranchRoute::Master),
+                    "auto" => None,
                     other => bail!("unknown route '{other}'"),
                 }
             }
@@ -90,7 +91,7 @@ fn options() -> Result<Options> {
         }
     }
     if options.chart.as_os_str().is_empty() {
-        bail!("usage: ourtaiko-view <chart.tja> [--course Oni] [--route n|e|m] [--auto] [--mute] [--bench SECONDS] [--stress N] [--background]");
+        bail!("usage: ourtaiko-view <chart.tja> [--course Oni] [--route n|e|m|auto] [--auto] [--mute] [--bench SECONDS] [--stress N] [--background]");
     }
     Ok(options)
 }
@@ -99,8 +100,16 @@ fn options() -> Result<Options> {
 /// page opened on its own (no host page): `course=Oni` and `manual`.
 #[cfg(target_family = "wasm")]
 fn options() -> Result<Options> {
-    let mut options =
-        Options { chart: PathBuf::new(), course: "Oni".into(), route: BranchRoute::Normal, auto: true, volume: 1.0, bench: None, background: false, stress: 0 };
+    let mut options = Options {
+        chart: PathBuf::new(),
+        course: "Oni".into(),
+        route: Some(BranchRoute::Normal),
+        auto: true,
+        volume: 1.0,
+        bench: None,
+        background: false,
+        stress: 0,
+    };
     let query = web_sys::window().and_then(|window| window.location().search().ok()).unwrap_or_default();
     for pair in query.trim_start_matches('?').split('&') {
         let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
@@ -134,7 +143,7 @@ fn open(options: Options, cx: &mut Context<Player>) -> Result<Player> {
     let audio = Audio::open(song.as_deref(), &skin.sounds, options.volume).map_err(|e| say!("no sound: {e:#}")).ok();
     let auto = options.auto;
     let mut player = Player::new(options, skin, audio, cx);
-    player.open(chart, auto, true);
+    player.open(chart, auto, true)?;
     Ok(player)
 }
 
@@ -151,7 +160,7 @@ fn open(options: Options, cx: &mut Context<Player>) -> Result<Player> {
         bridge::start();
     } else {
         let text = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../OurTaikoView_Web/Assets/OurTaiko/Tests/Shared/Songs~/1 TestPulse.tja"));
-        player.open(tjaparser::parse_played(text, &course)?, auto, true);
+        player.open(tjaparser::parse_played(text, &course)?, auto, true)?;
     }
     Ok(player)
 }

@@ -15,7 +15,7 @@ fn corpus_blocks_match() {
     let (mut hashes, mut errors) = (0, 0);
     for line in expected.lines() {
         let fields: Vec<&str> = line.split('\t').collect();
-        let [file, course, side, want] = fields[..] else { panic!("unexpected line {line}") };
+        let [file, course, side, want] = fields[..] else { panic!("unexpected line {line:?}") };
         if want == "refused" {
             continue;
         }
@@ -49,4 +49,74 @@ fn info_and_scoring() {
     assert_eq!((parsed.scoring.good_points, parsed.scoring.ok_points, parsed.scoring.long_hit_points), (249880, 124940, 100));
     assert!(parsed.chart.notes.iter().all(|note| note.moji >= 0));
     assert!(tjaparser::parse(text, "Hard", "single").is_err());
+}
+
+fn session(body: &str, forced: Option<ourtaiko_tja::BranchRoute>) -> (tjaparser::Parsed, tjaparser::PlaySession) {
+    let text = format!("BPM:120\nCOURSE:Oni\nLEVEL:8\nBALLOON:4\n#START\n{body}\n#END\n");
+    let parsed = tjaparser::parse(&text, "Oni", "single").unwrap();
+    let play = tjaparser::PlaySession::open(&text, "Oni", "single", &parsed.chart, forced, 1.0).unwrap();
+    (parsed, play)
+}
+
+#[test]
+fn autoplay_hits_everything_good() {
+    use ourtaiko_tja::BranchRoute;
+    let (parsed, mut s) = session("1212,\n5008,\n7008,", Some(BranchRoute::Normal));
+    let judged = s.advance(100.0, true);
+    assert_eq!((s.good, s.ok, s.bad, s.max_combo), (4, 0, 0, 4));
+    // A drumroll of 1.5 s at 30 a second, the first hit on its start; then the balloon's 4.
+    assert_eq!((s.long_hits[4], s.long_hits[5], s.rolls), (46, 4, 50));
+    assert_eq!(s.score, 4 * parsed.scoring.good_points as i64 + 5000);
+    assert_eq!(judged.len(), 54);
+    // The four notes and the popped balloon left the lane; the drumroll just ended.
+    assert_eq!(s.gone, [true, true, true, true, false, true]);
+    assert!(s.gauge > 0.0);
+}
+
+#[test]
+fn presses_are_judged_by_window_and_colour() {
+    use tjaparser::Judgment;
+    // Notes at 0, 0.5, 1.0 and 1.5 s: don, ka, don, ka.
+    let (_, mut s) = session("1212,", None);
+    assert_eq!(s.hit(false, 0.02).0, Some(Judgment::Good));
+    // The wrong colour near the ka is an empty hit; the right one, 60 ms late, is 可.
+    assert_eq!(s.hit(false, 0.5).0, None);
+    assert_eq!(s.hit(true, 0.56).0, Some(Judgment::Ok));
+    // 100 ms early is 不可 and breaks the combo.
+    assert_eq!(s.hit(false, 0.9).0, Some(Judgment::Bad));
+    assert_eq!(s.combo, 0);
+    // Nobody hits the last one: it is missed once its window has passed, and scrolls on.
+    let judged = s.advance(2.0, false);
+    assert_eq!((s.good, s.ok, s.bad), (1, 1, 2));
+    assert!(judged.last().unwrap().missed && !s.gone[3]);
+}
+
+#[test]
+fn branches_follow_the_chart_or_a_fixed_route() {
+    use ourtaiko_tja::BranchRoute;
+    // Two measures all 良 by autoplay reach the Master route of `p,50,80`; a fixed route ignores it.
+    let body = "1111,\n1111,\n#BRANCHSTART p,50,80\n#N\n1,\n#E\n2,\n#M\n3,\n#BRANCHEND\n1,";
+    let (parsed, mut judged) = session(body, None);
+    judged.advance(100.0, true);
+    let shown: Vec<_> = parsed.chart.notes.iter().filter(|n| n.branch_id >= 0 && judged.is_shown(n, &parsed.chart)).map(|n| n.route).collect();
+    assert_eq!(shown, [BranchRoute::Master]);
+    assert_eq!(judged.good, 10);
+    let (parsed, mut fixed) = session(body, Some(BranchRoute::Expert));
+    fixed.advance(100.0, true);
+    let shown: Vec<_> = parsed.chart.notes.iter().filter(|n| n.branch_id >= 0 && fixed.is_shown(n, &parsed.chart)).map(|n| n.route).collect();
+    assert_eq!(shown, [BranchRoute::Expert]);
+}
+
+#[test]
+fn kadon_adlib_and_mine_are_the_games() {
+    use tjaparser::Judgment;
+    // At 0, 0.5, 1.0 s: a Kadon (G), an Ad-Lib (F), a mine (C); then a don at 1.5 s.
+    let (_, mut s) = session("GFC1,", None);
+    // The Kadon needs both colours: the first waits, the other within 50 ms completes it.
+    assert_eq!(s.hit(false, 0.0).0, None);
+    assert_eq!(s.hit(true, 0.02).0, Some(Judgment::Good));
+    // An Ad-Lib hit is a bonus, counted apart; a mine hit shows 不可 but is not one.
+    assert_eq!(s.hit(false, 0.5).0, Some(Judgment::Good));
+    assert_eq!(s.hit(false, 1.0).0, Some(Judgment::Bad));
+    assert_eq!((s.good, s.adlib_good, s.mines_hit, s.bad, s.combo), (1, 1, 1, 0, 0));
 }

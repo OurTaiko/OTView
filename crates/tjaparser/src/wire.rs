@@ -25,6 +25,11 @@ pub struct Parsed {
     pub scoring: Scoring,
     /// The content hash (`v2:` + SHA-256 of the canonical text).
     pub hash: String,
+    /// The course and side the block was asked for by, to open a play of it.
+    pub course: String,
+    pub side: String,
+    /// The file's text, which a play is opened from.
+    pub source: String,
 }
 
 /// One `#START` block of a file.
@@ -236,7 +241,7 @@ impl Reader<'_> {
             judgeable_notes: self.i32()?,
             route_notes: [self.i32()?, self.i32()?, self.i32()?],
         };
-        Ok(Parsed { chart, scoring, hash: self.text()? })
+        Ok(Parsed { chart, scoring, hash: self.text()?, course: String::new(), side: String::new(), source: String::new() })
     }
 
     fn info(&mut self) -> Read<Info> {

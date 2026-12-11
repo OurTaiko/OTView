@@ -26,4 +26,28 @@ public static unsafe class Exports
 
     [UnmanagedCallersOnly(EntryPoint = "ot_tja_free")]
     public static void Free(byte* buffer) => NativeMemory.Free(buffer);
+
+    static double* Give(double[] numbers, int* length)
+    {
+        var buffer = (double*)NativeMemory.Alloc((nuint)Math.Max(1, numbers.Length) * sizeof(double));
+        numbers.CopyTo(new Span<double>(buffer, numbers.Length));
+        *length = numbers.Length;
+        return buffer;
+    }
+
+    [UnmanagedCallersOnly(EntryPoint = "ot_play_open")]
+    public static byte* PlayOpen(byte* text, int textLength, byte* course, int courseLength, byte* side, int sideLength, int route, double rate, int* length)
+        => Give(PlayWire.Open(Utf8(text, textLength), Utf8(course, courseLength), Utf8(side, sideLength), route, rate), length);
+
+    [UnmanagedCallersOnly(EntryPoint = "ot_play_advance")]
+    public static double* PlayAdvance(int handle, double time, int auto, int* length) => Give(PlayWire.Advance(handle, time, auto != 0), length);
+
+    [UnmanagedCallersOnly(EntryPoint = "ot_play_hit")]
+    public static double* PlayHit(int handle, int ka, double time, int* length) => Give(PlayWire.Hit(handle, ka != 0, time), length);
+
+    [UnmanagedCallersOnly(EntryPoint = "ot_play_close")]
+    public static void PlayClose(int handle) => PlayWire.Close(handle);
+
+    [UnmanagedCallersOnly(EntryPoint = "ot_numbers_free")]
+    public static void FreeNumbers(double* buffer) => NativeMemory.Free(buffer);
 }

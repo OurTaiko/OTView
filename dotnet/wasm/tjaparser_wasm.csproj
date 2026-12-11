@@ -14,11 +14,22 @@
     <PublishTrimmed>true</PublishTrimmed>
     <TrimMode>full</TrimMode>
     <TjaParser Condition="'$(TjaParser)' == ''">../../../TJAParser</TjaParser>
+    <!-- The game's checkout: its judging core (PlaySession and what it needs) is compiled from there. -->
+    <OurTaikoPlay Condition="'$(OurTaikoPlay)' == ''">../../../OurTaikoPlay</OurTaikoPlay>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="Interop.cs" />
     <Compile Include="../Shared/**/*.cs" LinkBase="Shared" />
     <Compile Include="$(TjaParser)/Runtime/**/*.cs" LinkBase="Runtime" />
+    <Compile Include="$(OurTaikoPlay)/Assets/OurTaiko/Runtime/Core/PlaySession.cs" LinkBase="Core" />
+    <Compile Include="$(OurTaikoPlay)/Assets/OurTaiko/Runtime/Core/ShinuchiScore.cs" LinkBase="Core" />
+    <Compile Include="$(OurTaikoPlay)/Assets/OurTaiko/Runtime/Core/SoulGauge.cs" LinkBase="Core" />
+    <Compile Include="$(OurTaikoPlay)/Assets/OurTaiko/Runtime/Core/SoulGaugeRules.cs" LinkBase="Core" />
+    <Compile Include="$(OurTaikoPlay)/Assets/OurTaiko/Runtime/Core/BranchConditions.cs" LinkBase="Core" />
+    <Compile Include="$(OurTaikoPlay)/Assets/OurTaiko/Runtime/Core/Kusudama.cs" LinkBase="Core" />
+    <Compile Include="$(OurTaikoPlay)/Assets/OurTaiko/Runtime/Core/NoteExpression.cs" LinkBase="Core" />
+    <Compile Include="$(OurTaikoPlay)/Assets/OurTaiko/Runtime/Core/TimingStatistics.cs" LinkBase="Core" />
+    <Compile Include="$(OurTaikoPlay)/Assets/OurTaiko/Runtime/Core/PlaySettings.cs" LinkBase="Core" />
   </ItemGroup>
 </Project>
