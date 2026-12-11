@@ -136,6 +136,12 @@ impl Audio {
         }
     }
 
+    /// Another playback rate, from the next time the song is put in step.
+    pub fn set_rate(&mut self, rate: f64) {
+        self.stop();
+        self.rate = rate;
+    }
+
     pub fn stop(&mut self) {
         if let Some((node, ..)) = self.playing.take() {
             #[allow(deprecated)]

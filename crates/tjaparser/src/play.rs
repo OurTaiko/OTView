@@ -80,8 +80,16 @@ impl PlaySession {
     /// Opens a play of the block `text` has for `course` on `side`, as parsed into `chart`.
     /// With `forced` every branch is played on that route, as practice does; without, the
     /// chart's conditions are judged (a branch lacking #E or #M is then refused, as in the game).
-    pub fn open(text: &str, course: &str, side: &str, chart: &TaikoChart, forced: Option<BranchRoute>, rate: f64) -> Result<PlaySession, TjaError> {
-        let answer = call::play_open(text, course, side, forced.map_or(-1, |route| route as i32), rate);
+    pub fn open(
+        text: &str,
+        course: &str,
+        side: &str,
+        chart: &TaikoChart,
+        forced: Option<BranchRoute>,
+        rate: f64,
+        start: Option<f64>,
+    ) -> Result<PlaySession, TjaError> {
+        let answer = call::play_open(text, course, side, forced.map_or(-1, |route| route as i32), rate, start.unwrap_or(f64::NAN));
         let handle = match answer.split_first() {
             Some((0, rest)) if rest.len() >= 8 => i32::from_le_bytes(rest[4..8].try_into().unwrap()),
             Some((status, rest)) if rest.len() >= 4 => {

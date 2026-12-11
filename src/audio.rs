@@ -75,6 +75,15 @@ impl Audio {
         self.playing = true;
     }
 
+    /// Another playback rate, from the next time the song is put in step.
+    pub fn set_rate(&mut self, rate: f64) {
+        self.stop();
+        self.rate = rate;
+        if let Some((_, sink)) = &self.song {
+            sink.set_speed(rate as f32);
+        }
+    }
+
     pub fn stop(&mut self) {
         if let Some((_, sink)) = &self.song {
             sink.pause();

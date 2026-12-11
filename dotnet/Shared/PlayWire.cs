@@ -22,16 +22,19 @@ public static class PlayWire
     static int next = 1;
 
     // Opens a play of a block. `route` 0–2 plays every branch on that route, as practice does;
-    // -1 judges the chart's own conditions. `rate` is the playback rate. The answer is a status
+    // -1 judges the chart's own conditions. `rate` is the playback rate. `start` is the chart
+    // time a practice attempt starts from (PlaySession.PracticeAt: nothing before it is judged);
+    // NaN is a play from the beginning. The answer is a status
     // byte as ChartWire's, then the handle (i32), or the error's message.
-    public static byte[] Open(string text, string course, string side, int route, double rate)
+    public static byte[] Open(string text, string course, string side, int route, double rate, double start)
     {
         var stream = new MemoryStream();
         var w = new BinaryWriter(stream, Encoding.UTF8);
         try
         {
             var chart = TjaParser.Parse(text, course, side);
-            var session = new PlaySession(chart, 0, route < 0 ? (BranchRoute?)null : (BranchRoute)route, rate);
+            var forced = route < 0 ? (BranchRoute?)null : (BranchRoute)route;
+            var session = double.IsNaN(start) ? new PlaySession(chart, 0, forced, rate) : PlaySession.PracticeAt(chart, start, null, forced, rate);
             var seat = new Seat { Session = session };
             session.Judged += (index, judgment) =>
             {

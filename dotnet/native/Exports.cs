@@ -36,8 +36,9 @@ public static unsafe class Exports
     }
 
     [UnmanagedCallersOnly(EntryPoint = "ot_play_open")]
-    public static byte* PlayOpen(byte* text, int textLength, byte* course, int courseLength, byte* side, int sideLength, int route, double rate, int* length)
-        => Give(PlayWire.Open(Utf8(text, textLength), Utf8(course, courseLength), Utf8(side, sideLength), route, rate), length);
+    public static byte* PlayOpen(byte* text, int textLength, byte* course, int courseLength, byte* side, int sideLength, int route, double rate, double start,
+        int* length)
+        => Give(PlayWire.Open(Utf8(text, textLength), Utf8(course, courseLength), Utf8(side, sideLength), route, rate, start), length);
 
     [UnmanagedCallersOnly(EntryPoint = "ot_play_advance")]
     public static double* PlayAdvance(int handle, double time, int auto, int* length) => Give(PlayWire.Advance(handle, time, auto != 0), length);

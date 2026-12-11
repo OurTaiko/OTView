@@ -29,7 +29,7 @@ web/index.html       网页版的页面；web/host.html 是测试用的宿主页
 cargo run --release -- "../OurTaikoView_Web/Assets/OurTaiko/Tests/Shared/Songs~/1 TestPulse.tja" --auto --mute
 ```
 
-选项：`--course Oni`、`--route n|e|m|auto`（分歧谱固定路线，默认 n；`auto` 按谱面的分歧条件）、`--auto`（自动演奏）、`--mute`（音量 0；环境变量 `OURTAIKO_TEST_MUTE=1` 相同）、`--speed 0.1..3`（倍速，歌曲跟着变速变调，判定窗口按现实毫秒）、`--bench 秒数`（到时退出并打印帧时间）、`--stress N`（每帧多画 N 个音符，看帧时间怎么涨）、`--background`（开窗口但不抢焦点）。键盘：F、J 咚，D、K 咔，空格暂停／继续，R 重来，Esc 退出并打印帧时间（网页上 Esc 是暂停）。
+选项：`--course Oni`、`--route n|e|m|auto`（分歧谱固定路线，默认 n；`auto` 按谱面的分歧条件）、`--auto`（自动演奏）、`--mute`（音量 0；环境变量 `OURTAIKO_TEST_MUTE=1` 相同）、`--speed 0.1..3`（倍速，歌曲跟着变速变调，判定窗口按现实毫秒）、`--bench 秒数`（到时退出并打印帧时间）、`--stress N`（每帧多画 N 个音符，看帧时间怎么涨）、`--background`（开窗口但不抢焦点）。键盘：F、J 咚，D、K 咔，空格暂停／继续，R 重来（从练习选的小节，没选就从头），暂停时 ← → 选小节、↑ ↓ 调速度（每次 0.1）、1 2 3 选分歧路线，再按空格从所选小节开始（前面留 2 秒），Esc 退出并打印帧时间（网页上 Esc 是暂停）。
 
 构建用了 gpui 的 `runtime_shaders`（Metal 着色器在启动时编译），因此不需要 Xcode 的 Metal Toolchain 组件；装了它（`xcodebuild -downloadComponent MetalToolchain`）之后可以把 `Cargo.toml` 里的这个 feature 去掉。
 

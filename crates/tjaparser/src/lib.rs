@@ -84,6 +84,7 @@ mod call {
             side_length: i32,
             route: i32,
             rate: f64,
+            start: f64,
             length: *mut i32,
         ) -> *mut u8;
         fn ot_play_advance(handle: i32, time: f64, auto: i32, length: *mut i32) -> *mut f64;
@@ -99,13 +100,13 @@ mod call {
         numbers
     }
 
-    pub fn play_open(text: &str, course: &str, side: &str, route: i32, rate: f64) -> Vec<u8> {
+    pub fn play_open(text: &str, course: &str, side: &str, route: i32, rate: f64, start: f64) -> Vec<u8> {
         guarded(|| {
             let mut length = 0;
             // SAFETY: each pointer is passed with its own length, and the library copies what it reads.
             unsafe {
                 let (t, c, s) = (text, course, side);
-                let buffer = ot_play_open(t.as_ptr(), t.len() as i32, c.as_ptr(), c.len() as i32, s.as_ptr(), s.len() as i32, route, rate, &mut length);
+                let buffer = ot_play_open(t.as_ptr(), t.len() as i32, c.as_ptr(), c.len() as i32, s.as_ptr(), s.len() as i32, route, rate, start, &mut length);
                 taken(buffer, length)
             }
         })
@@ -173,7 +174,7 @@ mod call {
         #[wasm_bindgen(js_namespace = globalThis, js_name = ourtaikoTjaInfo, catch)]
         fn js_info(text: &str) -> Result<Vec<u8>, JsValue>;
         #[wasm_bindgen(js_namespace = globalThis, js_name = ourtaikoPlayOpen, catch)]
-        fn js_play_open(text: &str, course: &str, side: &str, route: i32, rate: f64) -> Result<Vec<u8>, JsValue>;
+        fn js_play_open(text: &str, course: &str, side: &str, route: i32, rate: f64, start: f64) -> Result<Vec<u8>, JsValue>;
         #[wasm_bindgen(js_namespace = globalThis, js_name = ourtaikoPlayAdvance, catch)]
         fn js_play_advance(handle: i32, time: f64, auto: bool) -> Result<Vec<f64>, JsValue>;
         #[wasm_bindgen(js_namespace = globalThis, js_name = ourtaikoPlayHit, catch)]
@@ -182,8 +183,8 @@ mod call {
         fn js_play_close(handle: i32) -> Result<(), JsValue>;
     }
 
-    pub fn play_open(text: &str, course: &str, side: &str, route: i32, rate: f64) -> Vec<u8> {
-        js_play_open(text, course, side, route, rate).unwrap_or_else(missing)
+    pub fn play_open(text: &str, course: &str, side: &str, route: i32, rate: f64, start: f64) -> Vec<u8> {
+        js_play_open(text, course, side, route, rate, start).unwrap_or_else(missing)
     }
 
     pub fn play_advance(handle: i32, time: f64, auto: bool) -> Vec<f64> {
@@ -244,6 +245,12 @@ impl Parsed {
     /// Opens a play of the block: on a fixed route as practice does, or by the chart's own
     /// branch conditions without one. `rate` is the playback rate.
     pub fn play(&self, forced: Option<ourtaiko_tja::BranchRoute>, rate: f64) -> Result<PlaySession, TjaError> {
-        PlaySession::open(&self.source, &self.course, &self.side, &self.chart, forced, rate)
+        PlaySession::open(&self.source, &self.course, &self.side, &self.chart, forced, rate, None)
+    }
+
+    /// A practice attempt from a chart time (the game's `PlaySession.PracticeAt`): nothing before
+    /// it is judged or counted, and a drumroll it falls in counts from there.
+    pub fn practice(&self, start: f64, forced: Option<ourtaiko_tja::BranchRoute>, rate: f64) -> Result<PlaySession, TjaError> {
+        PlaySession::open(&self.source, &self.course, &self.side, &self.chart, forced, rate, Some(start))
     }
 }

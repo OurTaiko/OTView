@@ -14,7 +14,7 @@ public static partial class Interop
     public static byte[] Info(string text) => ChartWire.Info(text);
 
     [JSExport]
-    public static byte[] PlayOpen(string text, string course, string side, int route, double rate) => PlayWire.Open(text, course, side, route, rate);
+    public static byte[] PlayOpen(string text, string course, string side, int route, double rate, double start) => PlayWire.Open(text, course, side, route, rate, start);
 
     [JSExport]
     public static double[] PlayAdvance(int handle, double time, bool auto) => PlayWire.Advance(handle, time, auto);

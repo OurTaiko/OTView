@@ -54,7 +54,7 @@ fn info_and_scoring() {
 fn session(body: &str, forced: Option<ourtaiko_tja::BranchRoute>) -> (tjaparser::Parsed, tjaparser::PlaySession) {
     let text = format!("BPM:120\nCOURSE:Oni\nLEVEL:8\nBALLOON:4\n#START\n{body}\n#END\n");
     let parsed = tjaparser::parse(&text, "Oni", "single").unwrap();
-    let play = tjaparser::PlaySession::open(&text, "Oni", "single", &parsed.chart, forced, 1.0).unwrap();
+    let play = tjaparser::PlaySession::open(&text, "Oni", "single", &parsed.chart, forced, 1.0, None).unwrap();
     (parsed, play)
 }
 
@@ -71,6 +71,23 @@ fn autoplay_hits_everything_good() {
     // The four notes and the popped balloon left the lane; the drumroll just ended.
     assert_eq!(s.gone, [true, true, true, true, false, true]);
     assert!(s.gauge > 0.0);
+}
+
+#[test]
+fn practice_starts_from_a_time() {
+    use ourtaiko_tja::BranchRoute;
+    // Notes at 0, 0.5, 1.0, 1.5 s, then a drumroll from 2.0 to 3.5 s.
+    let text = "BPM:120\nCOURSE:Oni\nLEVEL:8\n#START\n1212,\n5008,\n#END\n";
+    let parsed = tjaparser::parse(text, "Oni", "single").unwrap();
+    // From 1.0 s the first two notes are not judged, and autoplay hits the rest.
+    let mut s = parsed.practice(1.0, Some(BranchRoute::Normal), 1.0).unwrap();
+    s.advance(100.0, true);
+    assert_eq!((s.good, s.bad, s.max_combo, s.long_hits[4]), (2, 0, 2, 46));
+    // From the middle of the drumroll, only what is left of it counts.
+    let mut s = parsed.practice(2.75, Some(BranchRoute::Normal), 1.0).unwrap();
+    s.advance(100.0, true);
+    assert_eq!((s.good, s.bad), (0, 0));
+    assert!((20..=24).contains(&s.rolls), "{}", s.rolls);
 }
 
 #[test]

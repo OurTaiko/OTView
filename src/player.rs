@@ -150,6 +150,8 @@ struct Stage {
     parsed: Parsed,
     auto: bool,
     rate: f64,
+    /// Where the attempt starts from, in chart seconds: the chart's beginning, or the measure practice chose.
+    start: Option<f64>,
     /// The first note that may still be drawn.
     draw_from: usize,
     judged: Option<(Judgment, Instant)>,
@@ -178,6 +180,7 @@ impl Stage {
             parsed,
             auto,
             rate,
+            start: None,
             draw_from: 0,
             judged: None,
             struck: [None; 4],
@@ -188,15 +191,27 @@ impl Stage {
 
     /// The same chart from its start, with nothing judged.
     fn rewind(&mut self) {
-        match self.parsed.play(self.route, self.rate) {
+        let session = match self.start {
+            Some(start) => self.parsed.practice(start, self.route, self.rate),
+            None => self.parsed.play(self.route, self.rate),
+        };
+        match session {
             Ok(session) => self.session = session,
             Err(error) => say!("the play could not start over: {error}"),
         }
-        self.session.advance(-LEAD_IN, false);
+        self.session.advance(self.start.unwrap_or(0.0).min(0.0) - LEAD_IN, false);
         self.draw_from = 0;
         self.judged = None;
         self.struck = [None; 4];
         self.rolled = None;
+    }
+
+    /// The times of the bar lines on the route played: the places practice can start from.
+    fn measures(&self) -> Vec<f64> {
+        let mut times: Vec<f64> = self.chart.bars.iter().filter(|bar| self.session.is_shown(bar, &self.chart)).map(|bar| bar.time).collect();
+        times.sort_by(f64::total_cmp);
+        times.dedup();
+        times
     }
 
     /// What a step judged, for the judgment's text and the long notes' counters.
@@ -229,6 +244,8 @@ pub struct Player {
     /// The song's position less the chart clock, in seconds, as last read.
     drift: Option<f64>,
     reported: bool,
+    /// While paused: the measure the arrow keys moved to, which the play then starts from.
+    browsing: bool,
     /// The hit sounds' volume, 0–100, as the bridge's setDrumVolume sets it.
     #[cfg(target_family = "wasm")]
     drum_volume: f32,
@@ -263,6 +280,7 @@ impl Player {
             refresh: None,
             drift: None,
             reported: false,
+            browsing: false,
             #[cfg(target_family = "wasm")]
             drum_volume: 100.0,
             #[cfg(target_family = "wasm")]
@@ -277,15 +295,69 @@ impl Player {
         Ok(())
     }
 
+    /// The attempt from its start again: the chart's beginning, or the measure practice chose,
+    /// with at least LEAD_IN seconds of real time before it whatever the speed.
     fn rewind(&mut self, running: bool) {
+        let mut from = -LEAD_IN;
         if let Some(stage) = &mut self.stage {
             stage.rewind();
+            if let Some(start) = stage.start {
+                from = start - LEAD_IN * stage.rate;
+            }
         }
         if let Some(audio) = &mut self.audio {
             audio.stop();
         }
-        self.clock.set(-LEAD_IN, running);
+        self.clock.set(from, running);
         self.drift = None;
+        self.browsing = false;
+    }
+
+    /// Practice, while paused: the lane shows another measure, which the play will start from.
+    fn browse(&mut self, step: isize) {
+        let Some(stage) = &mut self.stage else { return };
+        let measures = stage.measures();
+        if measures.is_empty() {
+            return;
+        }
+        let here = if self.browsing { stage.start.unwrap_or(0.0) } else { self.clock.time() };
+        // The measure being shown: the last one at or before the time on screen.
+        let current = measures.iter().rposition(|time| *time <= here + 1e-6).unwrap_or(0) as isize;
+        // The first press back from the middle of a measure goes to that measure's own start.
+        let stay = !self.browsing && step < 0 && here > measures[current as usize] + 1e-3;
+        let next = (current + if stay { 0 } else { step }).clamp(0, measures.len() as isize - 1) as usize;
+        stage.start = Some(measures[next]);
+        stage.rewind();
+        if let Some(audio) = &mut self.audio {
+            audio.stop();
+        }
+        self.clock.set(measures[next], false);
+        self.drift = None;
+        self.browsing = true;
+    }
+
+    /// Practice, while paused: another speed (0.1–3) or another fixed route for the next start.
+    fn retune(&mut self, speed: f64, route: Option<BranchRoute>) {
+        let Some(stage) = &mut self.stage else { return };
+        let speed = ((stage.rate + speed) * 10.0).round().clamp(1.0, 30.0) / 10.0;
+        stage.rate = speed;
+        self.options.speed = speed;
+        self.clock.rate = speed;
+        if let Some(route) = route {
+            stage.route = Some(route);
+            self.options.route = Some(route);
+        }
+        if let Some(audio) = &mut self.audio {
+            audio.set_rate(speed);
+        }
+        // The lane is drawn anew where it stands, as the start of the next attempt.
+        if self.browsing {
+            if let Some(stage) = &mut self.stage {
+                stage.rewind();
+            }
+        } else {
+            self.browse(0);
+        }
     }
 
     fn set_running(&mut self, running: bool) {
@@ -313,8 +385,30 @@ impl Player {
                 }
                 return;
             }
+            // (Not Enter: in a browser one press of it started the play and paused it at once, as if it came twice.)
             "space" if !event.is_held => {
-                self.set_running(!self.clock.running());
+                // After the arrow keys chose a measure, the play starts from it, with its lead-in.
+                if self.browsing {
+                    self.rewind(true)
+                } else {
+                    self.set_running(!self.clock.running())
+                }
+                return;
+            }
+            // Practice, while paused: the measure, the speed and the route of the next attempt.
+            key @ ("left" | "right" | "up" | "down" | "1" | "2" | "3") => {
+                if self.options.bench.is_none() && !self.clock.running() {
+                    match key {
+                        "left" => self.browse(-1),
+                        "right" => self.browse(1),
+                        "up" => self.retune(0.1, None),
+                        "down" => self.retune(-0.1, None),
+                        "1" => self.retune(0.0, Some(BranchRoute::Normal)),
+                        "2" => self.retune(0.0, Some(BranchRoute::Expert)),
+                        _ => self.retune(0.0, Some(BranchRoute::Master)),
+                    }
+                    cx.notify();
+                }
                 return;
             }
             "r" if !event.is_held => {
@@ -399,7 +493,15 @@ impl Player {
             );
         }
         // A measured run stays where it ended, so its counts are the ones reported.
-        if self.options.bench.is_none() { self.rewind(false) } else { self.set_running(false) }
+        if self.options.bench.is_some() {
+            self.set_running(false);
+            return;
+        }
+        // Back to the chart's first measure, whatever measure practice started from.
+        if let Some(stage) = &mut self.stage {
+            stage.start = None;
+        }
+        self.rewind(false);
     }
 
     /// A named sprite of a sheet at its own size.
@@ -690,8 +792,13 @@ impl Player {
             let s = &stage.session;
             out.push(Draw::Text { text: stage.title.clone(), x: 40.0, y: 40.0, size: 56.0, color: white });
             let mode = if stage.auto { "AUTO" } else { "F J = don   D K = ka" };
-            let state = if self.clock.running() { "" } else { "   PAUSED (space)" };
-            let speed = if stage.rate == 1.0 { String::new() } else { format!("   x{}", stage.rate) };
+            let state = if self.clock.running() { "" } else { "   PAUSED (space)     ← → measure   ↑ ↓ speed   1 2 3 route" };
+            let mut speed = if stage.rate == 1.0 { String::new() } else { format!("   x{}", stage.rate) };
+            if let Some(start) = stage.start {
+                let measures = stage.measures();
+                let at = measures.iter().rposition(|time| *time <= start + 1e-6).map_or(1, |i| i + 1);
+                speed += &format!("   from measure {at}/{}", measures.len());
+            }
             out.push(text(format!("{} ★{}   {mode}{speed}{state}", stage.chart.course, stage.chart.level), 40.0, 116.0, 36.0, grey));
             let counts = format!("良 {}   可 {}   不可 {}   連打 {}   最大コンボ {}     魂 {}%", s.good, s.ok, s.bad, s.rolls, s.max_combo, s.gauge_percent);
             out.push(text(counts, 40.0, LANE_TOP + LANE_HEIGHT + 24.0, 40.0, white));
@@ -873,10 +980,10 @@ impl Player {
                 ("combo", s.combo.into()),
                 ("gauge", s.gauge.into()),
                 ("score", (s.score as f64).into()),
-                // Not ported yet: practice's measure position.
-                ("position", 0.into()),
+                // The measure (from 0) practice starts from. `first` is not ported.
+                ("position", stage.start.map_or(0, |start| stage.measures().iter().rposition(|time| *time <= start + 1e-6).unwrap_or(0) as u32).into()),
                 ("first", 0.into()),
-                ("speed", self.options.speed.into()),
+                ("speed", stage.rate.into()),
                 ("drumVolume", self.drum_volume.round().into()),
                 ("movie", false.into()),
                 ("moviePosition", (-1).into()),
