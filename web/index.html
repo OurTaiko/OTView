@@ -9,10 +9,20 @@
     </style>
   </head>
   <body>
-    <!-- gpui adds its own canvas to the body. Options are the query: ?stress=5000&bench=10&manual -->
+    <!-- gpui adds its own canvas to the body. Options are the query: ?mute&stress=5000&bench=10 -->
     <script type="module">
-      import init from "./ourtaiko-view.js";
-      init({ module_or_path: "./ourtaiko-view_bg.wasm" });
+      // TJAParser itself (C#, as a .NET wasm module) is loaded first: the player calls it
+      // through these two functions. The player's own wasm downloads meanwhile.
+      const began = performance.now();
+      const player = fetch("./ourtaiko-view_bg.wasm");
+      const { dotnet } = await import("./_framework/dotnet.js");
+      const { getAssemblyExports, getConfig } = await dotnet.create();
+      const parser = (await getAssemblyExports(getConfig().mainAssemblyName)).OurTaikoView.Interop;
+      globalThis.ourtaikoTjaParse = (text, course, side) => parser.Parse(text, course, side);
+      globalThis.ourtaikoTjaInfo = (text) => parser.Info(text);
+      console.log(`TJAParser ready after ${Math.round(performance.now() - began)} ms`);
+      const { default: init } = await import("./ourtaiko-view.js");
+      await init({ module_or_path: player });
     </script>
   </body>
 </html>

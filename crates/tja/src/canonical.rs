@@ -5,10 +5,7 @@
 use sha2::{Digest, Sha256};
 
 use crate::chart::*;
-use crate::lines::{self, TjaLine};
 use crate::number::{format_r, round_digits};
-use crate::parser::{self, TjaError};
-use crate::song_info::{self, COURSE_NAMES};
 
 pub const VERSION: i32 = 2;
 
@@ -208,34 +205,4 @@ pub fn hash_of_canonical(canonical: &str) -> String {
 
 pub fn hash(chart: &TaikoChart) -> String {
     hash_of_canonical(&write(chart))
-}
-
-/// One block of a file with its content hash, or the parser's message.
-#[derive(Clone, Debug)]
-pub struct BlockHash {
-    pub course: &'static str,
-    pub side: &'static str,
-    pub level: i32,
-    pub is_branching: bool,
-    pub result: Result<String, String>,
-}
-
-/// Every block the game can list, each parsed as the game plays it (C# `ChartHash.OfFile`).
-pub fn hash_file(text: &str) -> Result<Vec<BlockHash>, TjaError> {
-    if text.trim().is_empty() {
-        return Err(TjaError::Format("The TJA chart is empty.".into()));
-    }
-    let lines: Vec<TjaLine> = lines::read(text);
-    let info = song_info::read(&lines)?;
-    Ok(info
-        .blocks
-        .iter()
-        .map(|block| BlockHash {
-            course: COURSE_NAMES[block.difficulty],
-            side: block.side,
-            level: block.level,
-            is_branching: block.is_branching,
-            result: parser::parse_lines(text, &lines, &block.course, block.side).map(|chart| hash(&chart)).map_err(|e| e.to_string()),
-        })
-        .collect())
 }

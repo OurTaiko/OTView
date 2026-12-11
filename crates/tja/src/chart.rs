@@ -97,6 +97,8 @@ pub struct ChartNote {
     pub sudden_show: f64,
     pub sudden_move: f64,
     pub balloon_hits: i32,
+    /// Frame of the text drawn under the note (TJAParser `NoteMoji`); -1 for none.
+    pub moji: i32,
     pub branch_id: i32,
     pub route: BranchRoute,
     pub display: bool,

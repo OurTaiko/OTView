@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/tja"]
+members = ["crates/tja", "crates/tjaparser"]
 
 [package]
 name = "ourtaiko-view"
@@ -7,9 +7,11 @@ version = "0.1.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
 publish = false
+build = "build.rs"
 
 [dependencies]
 ourtaiko-tja = { path = "crates/tja" }
+tjaparser = { path = "crates/tjaparser" }
 gpui = "0.3.0"
 image = { version = "0.25", default-features = false, features = ["png"] }
 anyhow = "1"

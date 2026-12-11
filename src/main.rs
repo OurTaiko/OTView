@@ -119,12 +119,11 @@ fn options() -> Result<Options> {
 /// The desktop's player: the chart named on the command line with the song beside it, started.
 #[cfg(not(target_family = "wasm"))]
 fn open(options: Options, cx: &mut Context<Player>) -> Result<Player> {
-    use ourtaiko_tja::{lines, song_info};
     let bytes = std::fs::read(&options.chart).with_context(|| format!("reading {}", options.chart.display()))?;
     let text = String::from_utf8_lossy(&bytes);
-    let wave = song_info::read(&lines::read(&text))?.wave;
-    let chart = ourtaiko_tja::parse(&text, &options.course, "single")?;
-    for warning in &chart.warnings {
+    let wave = tjaparser::info(&text)?.wave;
+    let chart = tjaparser::parse_played(&text, &options.course)?;
+    for warning in &chart.chart.warnings {
         say!("chart: {warning}");
     }
     let song = options.chart.parent().map(|dir| dir.join(&wave)).filter(|path| !wave.is_empty() && path.is_file());
@@ -152,7 +151,7 @@ fn open(options: Options, cx: &mut Context<Player>) -> Result<Player> {
         bridge::start();
     } else {
         let text = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../OurTaikoView_Web/Assets/OurTaiko/Tests/Shared/Songs~/1 TestPulse.tja"));
-        player.open(ourtaiko_tja::parse(text, &course, "single")?, auto, true);
+        player.open(tjaparser::parse_played(text, &course)?, auto, true);
     }
     Ok(player)
 }

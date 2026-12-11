@@ -1,0 +1,25 @@
+<!-- TJAParser as a native library (.NET NativeAOT) for the desktop player. The library's
+     sources are compiled from the sibling checkout, read-only. Built by crates/tjaparser/build.rs:
+     dotnet publish -c Release -r <rid>. -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <AssemblyName>tjaparser_native</AssemblyName>
+    <PublishAot>true</PublishAot>
+    <NativeLib>Shared</NativeLib>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <StackTraceSupport>false</StackTraceSupport>
+    <OptimizationPreference>Speed</OptimizationPreference>
+    <TjaParser Condition="'$(TjaParser)' == ''">../../../TJAParser</TjaParser>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Exports.cs" />
+    <Compile Include="../Shared/**/*.cs" LinkBase="Shared" />
+    <Compile Include="$(TjaParser)/Runtime/**/*.cs" LinkBase="Runtime" />
+  </ItemGroup>
+</Project>

@@ -2,11 +2,12 @@
 //!
 //! Ported as written: the judge windows, which note a press goes to (the front of its colour's
 //! lane, yielding to the next once past 可), missed notes, long-note hits and autoplay's pacing.
-//! Not ported yet: branch conditions (a fixed route is played, as in practice), score and soul
-//! gauge, the Kadon's two colours (either colour hits it once), Ad-Libs and mines (they pass
+//! The score adds up TJAParser's 真打 points. Not ported yet: branch conditions (a fixed route is
+//! played, as in practice), the soul gauge, the Kadon's two colours (either colour hits it once), Ad-Libs and mines (they pass
 //! unjudged), kusudama sharing, the judge offset, practice starts and the playback rate.
 
 use ourtaiko_tja::{BranchRoute, ChartNote, TaikoChart};
+use tjaparser::Scoring;
 
 pub const GOOD_WINDOW: f64 = 0.0250250015258789;
 pub const OK_WINDOW: f64 = 0.0750750045776367;
@@ -33,6 +34,7 @@ pub struct Judged {
 
 pub struct PlaySession {
     pub chart: TaikoChart,
+    scoring: Scoring,
     route: BranchRoute,
     good_window: f64,
     ok_window: f64,
@@ -47,6 +49,8 @@ pub struct PlaySession {
     pub ok: u32,
     pub bad: u32,
     pub rolls: u32,
+    /// 良 and 可 at the chart's points, and every long-note hit.
+    pub score: i64,
     pub combo: u32,
     pub max_combo: u32,
     /// What happened since the caller last took them.
@@ -54,7 +58,7 @@ pub struct PlaySession {
 }
 
 impl PlaySession {
-    pub fn new(chart: TaikoChart, route: BranchRoute) -> Self {
+    pub fn new(chart: TaikoChart, scoring: Scoring, route: BranchRoute) -> Self {
         // The course's own windows: かんたん and ふつう are wider.
         let (good_window, ok_window, bad_window) = if chart.course == "Easy" || chart.course == "Normal" {
             (0.0417083358764648, 0.108441665649414, 0.125125)
@@ -64,6 +68,7 @@ impl PlaySession {
         let count = chart.notes.len();
         PlaySession {
             chart,
+            scoring,
             route,
             good_window,
             ok_window,
@@ -77,6 +82,7 @@ impl PlaySession {
             ok: 0,
             bad: 0,
             rolls: 0,
+            score: 0,
             combo: 0,
             max_combo: 0,
             events: Vec::new(),
@@ -194,6 +200,7 @@ impl PlaySession {
     fn hit_long(&mut self, i: usize) {
         self.long_hits[i] += 1;
         self.rolls += 1;
+        self.score += self.scoring.long_hit_points as i64;
         let note = &self.chart.notes[i];
         if note.is_balloon() && self.long_hits[i] == note.balloon_hits {
             self.resolved[i] = true;
@@ -211,9 +218,11 @@ impl PlaySession {
             }
             _ => {
                 if result == Judgment::Good {
-                    self.good += 1
+                    self.good += 1;
+                    self.score += self.scoring.good_points as i64;
                 } else {
-                    self.ok += 1
+                    self.ok += 1;
+                    self.score += self.scoring.ok_points as i64;
                 }
                 self.combo += 1;
                 self.max_combo = self.max_combo.max(self.combo);
@@ -245,7 +254,8 @@ mod tests {
 
     fn session(body: &str) -> PlaySession {
         let text = format!("BPM:120\nCOURSE:Oni\nBALLOON:4\n#START\n{body}\n#END\n");
-        PlaySession::new(ourtaiko_tja::parse(&text, "Oni", "single").unwrap(), BranchRoute::Normal)
+        let parsed = tjaparser::parse(&text, "Oni", "single").unwrap();
+        PlaySession::new(parsed.chart, parsed.scoring, BranchRoute::Normal)
     }
 
     #[test]
@@ -253,6 +263,8 @@ mod tests {
         let mut s = session("1212,\n5008,\n7008,");
         s.advance(100.0, true);
         assert_eq!((s.good, s.ok, s.bad, s.max_combo), (4, 0, 0, 4));
+        // Four 良 at the chart's points and 100 for each of the 46 + 4 long-note hits.
+        assert_eq!(s.score, 4 * s.scoring.good_points as i64 + 5000);
         // A drumroll of 1.5 s at 30 a second, the first hit on its start; then the balloon's 4.
         assert_eq!(s.long_hits[4], 46);
         assert_eq!(s.long_hits[5], 4);

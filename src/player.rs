@@ -13,6 +13,7 @@ use gpui::{
 };
 use ourtaiko_tja::scroll::{self, MEASURE_WIDTH, ScrollClockTimeline};
 use ourtaiko_tja::{BranchRoute, ChartNote, NoteKind, TaikoChart};
+use tjaparser::{Parsed, Scoring};
 // std's Instant is not there in a browser; web-time's is std's own on every other target.
 use web_time::Instant;
 
@@ -123,9 +124,12 @@ impl Clock {
 /// A chart loaded and being played.
 struct Stage {
     chart: TaikoChart,
+    scoring: Scoring,
     session: PlaySession,
     clocks: ScrollClockTimeline,
     title: SharedString,
+    /// The chart's content hash, as TJAParser gives it.
+    hash: String,
     route: BranchRoute,
     auto: bool,
     /// The first note that may still be drawn.
@@ -134,12 +138,15 @@ struct Stage {
 }
 
 impl Stage {
-    fn new(chart: TaikoChart, route: BranchRoute, auto: bool) -> Stage {
+    fn new(parsed: Parsed, route: BranchRoute, auto: bool) -> Stage {
+        let Parsed { chart, scoring, hash } = parsed;
         Stage {
             clocks: ScrollClockTimeline::new(&chart),
             title: chart.title.clone().into(),
-            session: PlaySession::new(chart.clone(), route),
+            session: PlaySession::new(chart.clone(), scoring.clone(), route),
             chart,
+            scoring,
+            hash,
             route,
             auto,
             draw_from: 0,
@@ -149,7 +156,7 @@ impl Stage {
 
     /// The same chart from its start, with nothing judged.
     fn rewind(&mut self) {
-        self.session = PlaySession::new(self.chart.clone(), self.route);
+        self.session = PlaySession::new(self.chart.clone(), self.scoring.clone(), self.route);
         self.draw_from = 0;
         self.judged = None;
     }
@@ -178,7 +185,7 @@ pub struct Player {
     drum_volume: f32,
     /// A chart the bridge handed over whose audio is still being decoded.
     #[cfg(target_family = "wasm")]
-    loading: Option<(TaikoChart, bool)>,
+    loading: Option<(Parsed, bool)>,
 }
 
 impl Player {
@@ -214,7 +221,7 @@ impl Player {
     }
 
     /// Puts a chart on, at the start of its lead-in.
-    pub fn open(&mut self, chart: TaikoChart, auto: bool, running: bool) {
+    pub fn open(&mut self, chart: Parsed, auto: bool, running: bool) {
         self.stage = Some(Stage::new(chart, self.options.route, auto));
         self.rewind(running);
     }
@@ -328,8 +335,7 @@ impl Player {
                     ("bad", s.bad.into()),
                     ("drumroll", s.rolls.into()),
                     ("maxCombo", s.max_combo.into()),
-                    // The score is not ported yet.
-                    ("score", 0.into()),
+                    ("score", (s.score as f64).into()),
                 ],
                 None,
             );
@@ -466,7 +472,7 @@ impl Player {
             if s.combo > 0 {
                 out.push(text(s.combo.to_string(), 180.0, lane_middle - 60.0, 96.0, white));
             }
-            let counts = format!("良 {}   可 {}   不可 {}   連打 {}   最大コンボ {}", s.good, s.ok, s.bad, s.rolls, s.max_combo);
+            let counts = format!("{}     良 {}   可 {}   不可 {}   連打 {}   最大コンボ {}", s.score, s.good, s.ok, s.bad, s.rolls, s.max_combo);
             out.push(text(counts, 40.0, LANE_TOP + LANE_HEIGHT + 24.0, 40.0, white));
             self.stage = Some(stage);
         } else {
@@ -514,7 +520,9 @@ impl Player {
             let s = &stage.session;
             say!("chart: {} [{} ★{}]  notes {}  duration {:.1} s", stage.title, s.chart.course, s.chart.level, s.chart.notes.len(), s.chart.duration);
             let mode = if stage.auto { "auto" } else { "keyboard" };
-            say!("play: good {} ok {} bad {} rolls {} max combo {}  ({mode})", s.good, s.ok, s.bad, s.rolls, s.max_combo);
+            say!("play: score {} good {} ok {} bad {} rolls {} max combo {}  ({mode})", s.score, s.good, s.ok, s.bad, s.rolls, s.max_combo);
+            let points = &stage.scoring;
+            say!("chart hash: {}   points: good {} ok {} kiwami {}", stage.hash, points.good_points, points.ok_points, points.kiwami_threshold);
         }
         let refresh = self.refresh.map_or("unknown".into(), |d| format!("{:.2} ms ({:.0} Hz)", d.as_secs_f64() * 1000.0, 1.0 / d.as_secs_f64()));
         say!("display refresh: {refresh}");
@@ -550,12 +558,7 @@ impl Player {
                     self.loading = None;
                     self.clock.set(-LEAD_IN, false);
                     bridge::emit("loading", &[("stage", "chart".into())], None);
-                    // The block the 1P seat plays: single where the course has one, else P1 (the game's SeatBlocks).
-                    let single = ourtaiko_tja::song_info::read(&ourtaiko_tja::lines::read(&chart_text)).is_ok_and(|info| {
-                        let wanted = ourtaiko_tja::song_info::difficulty_of(&course);
-                        info.blocks.iter().any(|block| Some(block.difficulty) == wanted && block.side == "single")
-                    });
-                    let chart = ourtaiko_tja::parse(&chart_text, &course, if single { "single" } else { "p1" });
+                    let chart = tjaparser::parse_played(&chart_text, &course);
                     match (chart, &mut self.audio) {
                         (Err(error), _) => bridge::fail("INVALID_CHART", &error.to_string()),
                         (Ok(_), None) => bridge::fail("AUDIO_UNAVAILABLE", ""),
@@ -625,8 +628,8 @@ impl Player {
                 ("ok", s.ok.into()),
                 ("bad", s.bad.into()),
                 ("combo", s.combo.into()),
-                // Not ported yet: the score, and practice's measure position and speed.
-                ("score", 0.into()),
+                ("score", (s.score as f64).into()),
+                // Not ported yet: practice's measure position and speed.
                 ("position", 0.into()),
                 ("first", 0.into()),
                 ("speed", 1.into()),
