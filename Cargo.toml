@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/tjaparser"]
+members = ["crates/play", "crates/tjaparser"]
 
 [package]
 name = "ourtaiko-view"

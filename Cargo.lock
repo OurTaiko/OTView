@@ -3511,6 +3511,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "ourtaiko-play"
+version = "0.1.0"
+dependencies = [
+ "ourtaiko-tjaparser",
+ "serde_json",
+ "tjaparser",
+]
+
+[[package]]
 name = "ourtaiko-tjaparser"
 version = "0.24.0"
 source = "git+https://github.com/OurTaiko/TJAParser-Rust.git?tag=v0.24.0#7e9c0018c2e1c599d79fcc5700f82bc83d10830c"
