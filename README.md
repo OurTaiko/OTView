@@ -43,12 +43,12 @@ cargo run --release -- "../OurTaikoView_Web/Assets/OurTaiko/Tests/Shared/Songs~/
 
 页面有两种用法：
 
-- **嵌在宿主页面里**（iframe）：等宿主页面按 OurTaikoView_Web 的 postMessage 协议发 `load`（谱面文本加音频字节），支持 `start`、`resume`、`pause`、`restart`、`getState`、`setDrumVolume`、`unload`。`target/web/host.html` 是一个测试用的宿主页：可以选本机的 TJA 和音频，也可以点「load sample」用内置谱面和合成的节拍音轨；`host.html?mute&selftest` 会静音地自己载入并播完。
+- **嵌在宿主页面里**（iframe）：等宿主页面按 OurTaikoView_Web 的 postMessage 协议发 `load`（谱面文本加音频字节），支持 `start`、`resume`、`pause`、`restart`、`getState`、`setDrumVolume`、`unload`，以及回放（`load` 带 `replay: true` 和 `replayData`）。`target/web/host.html` 是一个测试用的宿主页：可以选本机的 TJA 和音频，也可以点「load sample」用内置谱面和合成的节拍音轨；`host.html?mute&selftest` 会静音地自己载入并播完。
 - **单独打开** `index.html`：自动演奏构建时嵌入的测试谱，没有音乐。
 
 地址里的选项：`?mute`（音量 0）、`bench=10`、`stress=5000`、`speed=1.5`、`route=n|e|m|auto`（`host.html` 会把后两个传给播放器），单独打开时还有 `course=Oni`、`manual`。测量结果打在浏览器控制台。
 
-还是原型：皮肤图片、鼓声和一个只有拉丁字母的字体是构建时从相邻检出目录嵌入的（不进本仓库），中日文显示成方框；回放、背景视频、软件解码还没有。
+还是原型：皮肤图片、鼓声和一个只有拉丁字母的字体是构建时从相邻检出目录嵌入的（不进本仓库），中日文显示成方框；背景视频、软件解码还没有。
 
 ## 与 C# 解析器对照
 
