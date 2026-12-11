@@ -42,6 +42,17 @@ pub struct Judged {
     pub exploded: bool,
 }
 
+/// The timing of a play's judged presses: how many, how many early and late, and their mean
+/// and standard deviation in ms (negative is early; None without a press, the deviation below two).
+#[derive(Clone, Copy, Debug)]
+pub struct Summary {
+    pub hits: u32,
+    pub early: u32,
+    pub late: u32,
+    pub mean_ms: Option<f64>,
+    pub deviation_ms: Option<f64>,
+}
+
 pub struct PlaySession {
     handle: i32,
     forced: Option<BranchRoute>,
@@ -72,6 +83,8 @@ pub struct PlaySession {
     /// Notes that left the lane: hit, popped or exploded. A missed note is not one.
     pub gone: Vec<bool>,
     pub long_hits: Vec<i32>,
+    /// A recorded play's presses judged since they were last taken: ka, and the right hand.
+    pub presses: Vec<(bool, bool)>,
     /// The route decided for each branch, once it is.
     selected: Vec<Option<BranchRoute>>,
 }
@@ -88,15 +101,16 @@ impl PlaySession {
         forced: Option<BranchRoute>,
         rate: f64,
         start: Option<f64>,
+        replay: &str,
     ) -> Result<PlaySession, TjaError> {
-        let answer = call::play_open(text, course, side, forced.map_or(-1, |route| route as i32), rate, start.unwrap_or(f64::NAN));
+        let answer = call::play_open(text, course, side, forced.map_or(-1, |route| route as i32), rate, start.unwrap_or(f64::NAN), replay);
         let handle = match answer.split_first() {
             Some((0, rest)) if rest.len() >= 8 => i32::from_le_bytes(rest[4..8].try_into().unwrap()),
             Some((status, rest)) if rest.len() >= 4 => {
                 let message = String::from_utf8_lossy(&rest[4..]).into_owned();
                 return Err(match status {
                     2 => TjaError::NotSupported(message),
-                    3 => TjaError::Argument(message),
+                    3 | 5 => TjaError::Argument(message),
                     _ => TjaError::Format(message),
                 });
             }
@@ -126,6 +140,7 @@ impl PlaySession {
             clear_threshold: 0.0,
             gone: vec![false; chart.notes.len()],
             long_hits: vec![0; chart.notes.len()],
+            presses: Vec::new(),
             selected: vec![None; chart.branches.len()],
         })
     }
@@ -170,6 +185,12 @@ impl PlaySession {
         let mut judged = Vec::new();
         for event in answer[HEADER..].chunks_exact(EVENT_SIZE).take(answer[17] as usize) {
             let (index, flags) = (event[1] as usize, event[3] as u32);
+            if event[0] == 2.0 {
+                // The press's type: 0 left ka, 1 left don, 2 right don, 3 right ka.
+                let kind = event[1] as i32;
+                self.presses.push((kind == 0 || kind == 3, kind >= 2));
+                continue;
+            }
             if event[0] == 1.0 {
                 if let Some(selected) = self.selected.get_mut(index) {
                     *selected = Some(BranchRoute::from_index((event[2] as usize).min(2)));
@@ -187,6 +208,14 @@ impl PlaySession {
             judged.push(Judged { note: index, judgment, missed, exploded });
         }
         (Judgment::from_code(answer[16]), judged)
+    }
+
+    /// How early or late the judged presses were, as OurTaikoView_Web reports a finished replay.
+    pub fn summary(&self) -> Summary {
+        let numbers = call::play_summary(self.handle);
+        let at = |i: usize| numbers.get(i).copied().unwrap_or(f64::NAN);
+        let known = |value: f64| (!value.is_nan()).then_some(value);
+        Summary { hits: at(0).max(0.0) as u32, early: at(1).max(0.0) as u32, late: at(2).max(0.0) as u32, mean_ms: known(at(3)), deviation_ms: known(at(4)) }
     }
 
     /// Whether a note is drawn: outside any branch, on its branch's decided route, or before

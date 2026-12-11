@@ -2,9 +2,9 @@
 //! template): the parent posts `{channel: 'ourtaiko-view', type, requestId, payload}` and gets
 //! the same shape back. Commands wait in a queue the player empties each frame.
 //!
-//! Taken: hello, load (chartText, audioBytes, audioType, course, practice, autoPlay), unload,
-//! start, resume, pause, restart, getState, setDrumVolume. Not yet: replay (refused with
-//! REPLAY_UNSUPPORTED), the background movie (movieBytes is ignored), and software decoding
+//! Taken: hello, load (chartText, audioBytes, audioType, course, practice, autoPlay, replay, replayData), unload,
+//! start, resume, pause, restart, getState, setDrumVolume, and replay (replayData; `finished`
+//! then carries `replay` with the record judged again). Not yet: the background movie (movieBytes is ignored), and software decoding
 //! (audioDecode 'software' is refused, as an unknown value is).
 
 use std::cell::RefCell;
@@ -22,6 +22,8 @@ pub enum Command {
         audio: ArrayBuffer,
         course: String,
         auto: bool,
+        /// The recorded play to show (the game's Online.PlayRecord as JSON text), in replay mode.
+        replay: Option<String>,
     },
     Unload,
     /// start and resume; each of these carries the request it answers an error to.
@@ -122,9 +124,15 @@ fn receive(event: MessageEvent) {
             if payload.is_undefined() || payload.is_null() || (!practice && !auto) || (replay && (!practice || auto)) {
                 return refuse("INVALID_MODE");
             }
-            if replay {
-                return refuse("REPLAY_UNSUPPORTED");
-            }
+            // A replay needs its record; whether it can be read is found when the chart is.
+            let replay = if replay {
+                match field(&payload, "replayData").as_string().filter(|data| data.len() <= 8 * 1024 * 1024) {
+                    Some(data) => Some(data),
+                    None => return refuse("INVALID_REPLAY"),
+                }
+            } else {
+                None
+            };
             let Some(chart_text) = chart_text else { return refuse("INVALID_RESOURCE") };
             if chart_text.len() > 4 * 1024 * 1024 {
                 return refuse("CHART_TOO_LARGE");
@@ -134,7 +142,7 @@ fn receive(event: MessageEvent) {
             }
             REQUEST.with_borrow_mut(|current| *current = request);
             let course = field(&payload, "course").as_string().unwrap_or_else(|| "Oni".into());
-            push(Command::Load { chart_text, audio, course, auto });
+            push(Command::Load { chart_text, audio, course, auto, replay });
         }
         "unload" => push(Command::Unload),
         "start" | "resume" => push(Command::Play(request)),

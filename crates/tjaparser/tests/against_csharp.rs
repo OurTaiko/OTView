@@ -54,7 +54,7 @@ fn info_and_scoring() {
 fn session(body: &str, forced: Option<ourtaiko_tja::BranchRoute>) -> (tjaparser::Parsed, tjaparser::PlaySession) {
     let text = format!("BPM:120\nCOURSE:Oni\nLEVEL:8\nBALLOON:4\n#START\n{body}\n#END\n");
     let parsed = tjaparser::parse(&text, "Oni", "single").unwrap();
-    let play = tjaparser::PlaySession::open(&text, "Oni", "single", &parsed.chart, forced, 1.0, None).unwrap();
+    let play = tjaparser::PlaySession::open(&text, "Oni", "single", &parsed.chart, forced, 1.0, None, "").unwrap();
     (parsed, play)
 }
 
@@ -88,6 +88,34 @@ fn practice_starts_from_a_time() {
     s.advance(100.0, true);
     assert_eq!((s.good, s.bad), (0, 0));
     assert!((20..=24).contains(&s.rolls), "{}", s.rolls);
+}
+
+#[test]
+fn a_recorded_play_is_judged_again() {
+    // Notes at 0, 0.5, 1.0, 1.5 s: don, ka, don, ka. The record: 5 ms late, 30 ms early (可),
+    // the wrong colour, nothing for the last.
+    let text = "BPM:120\nCOURSE:Oni\nLEVEL:8\n#START\n1212,\n#END\n";
+    let record = r#"{"version":1,"audio_offset_ms":0,"visual_offset_ms":0,"inputs":[[5,1],[470,3],[1000,0]]}"#;
+    let parsed = tjaparser::parse_replay(text, "Oni", record).unwrap();
+    let mut s = parsed.play(None, 1.0).unwrap();
+    s.advance(0.4, true);
+    assert_eq!((s.good, s.ok, s.presses.as_slice()), (1, 0, [(false, false)].as_slice()));
+    s.advance(100.0, true);
+    assert_eq!((s.good, s.ok, s.bad, s.presses.len()), (1, 1, 2, 3));
+    let timing = s.summary();
+    assert_eq!((timing.hits, timing.early, timing.late, timing.mean_ms), (2, 1, 1, Some(-12.5)));
+    // Version 2 with あべこべ: the colours are swapped, so the same presses miss the first two.
+    let inverse = r#"{"version":2,"audio_offset_ms":0,"visual_offset_ms":0,"inputs":[[5,1],[470,3]],
+        "options":{"speed":20,"inverse":true,"display":false,"random":0,"flipped":[]}}"#;
+    let parsed = tjaparser::parse_replay(text, "Oni", inverse).unwrap();
+    assert_eq!(parsed.chart.notes[0].kind, ourtaiko_tja::NoteKind::Ka);
+    assert_eq!(parsed.chart.notes[0].scroll_x, 2.0);
+    let mut s = parsed.play(None, 1.0).unwrap();
+    s.advance(100.0, false);
+    assert_eq!((s.good, s.ok, s.bad), (0, 0, 4));
+    // What the game refuses is refused: a missing field, a type out of range.
+    assert!(tjaparser::parse_replay(text, "Oni", r#"{"version":1,"inputs":[]}"#).is_err());
+    assert!(tjaparser::parse_replay(text, "Oni", r#"{"version":1,"audio_offset_ms":0,"visual_offset_ms":0,"inputs":[[5,4]]}"#).is_err());
 }
 
 #[test]

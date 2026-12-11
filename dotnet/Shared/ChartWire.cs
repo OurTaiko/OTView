@@ -13,14 +13,24 @@ public static class ChartWire
 
     // The first byte: 0 and the chart, or the kind of error and its message.
     const byte Ok = 0, Format = 1, NotSupported = 2, Argument = 3, Other = 4;
+    // A recorded play that cannot be read.
+    public const byte Replay = 5;
 
-    public static byte[] Parse(string text, string course, string side)
+    // `replay` is empty, or a recorded play's JSON: the chart then comes as that play had it
+    // (its options applied, ReplayRecord.Apply).
+    public static byte[] Parse(string text, string course, string side, string replay)
     {
         var stream = new MemoryStream();
         var w = new BinaryWriter(stream, Encoding.UTF8);
         try
         {
             var chart = TjaParser.Parse(text, course, side);
+            if (replay.Length > 0)
+            {
+                var record = ReplayRecord.Read(replay);
+                if (record == null) { w.Write(Replay); Text(w, "The recorded play cannot be read."); w.Flush(); return stream.ToArray(); }
+                record.Apply(chart);
+            }
             w.Write(Ok);
             w.Write(Version);
             Chart(w, chart);

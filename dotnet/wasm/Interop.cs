@@ -8,13 +8,17 @@ public static partial class Interop
     public static void Main() { }
 
     [JSExport]
-    public static byte[] Parse(string text, string course, string side) => ChartWire.Parse(text, course, side);
+    public static byte[] Parse(string text, string course, string side, string replay) => ChartWire.Parse(text, course, side, replay);
 
     [JSExport]
     public static byte[] Info(string text) => ChartWire.Info(text);
 
     [JSExport]
-    public static byte[] PlayOpen(string text, string course, string side, int route, double rate, double start) => PlayWire.Open(text, course, side, route, rate, start);
+    public static byte[] PlayOpen(string text, string course, string side, int route, double rate, double start, string replay)
+        => PlayWire.Open(text, course, side, route, rate, start, replay);
+
+    [JSExport]
+    public static double[] PlaySummary(int handle) => PlayWire.Summary(handle);
 
     [JSExport]
     public static double[] PlayAdvance(int handle, double time, bool auto) => PlayWire.Advance(handle, time, auto);

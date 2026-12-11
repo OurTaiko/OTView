@@ -14,8 +14,11 @@ public static class PlayWire
     sealed class Seat
     {
         public PlaySession Session;
-        // kind (0 a note judged or a long note hit, 1 a branch decided), then four numbers.
+        // kind (0 a note judged or a long note hit, 1 a branch decided, 2 a recorded press with its type), then four numbers.
         public readonly List<double> Events = new List<double>();
+        // A recorded play being shown: its presses, and the next one to judge.
+        public ReplayRecord Record;
+        public int Next;
     }
 
     static readonly Dictionary<int, Seat> seats = new Dictionary<int, Seat>();
@@ -24,9 +27,12 @@ public static class PlayWire
     // Opens a play of a block. `route` 0–2 plays every branch on that route, as practice does;
     // -1 judges the chart's own conditions. `rate` is the playback rate. `start` is the chart
     // time a practice attempt starts from (PlaySession.PracticeAt: nothing before it is judged);
-    // NaN is a play from the beginning. The answer is a status
+    // NaN is a play from the beginning. `replay` is empty, or a recorded play's JSON: the chart
+    // is then as that play had it, the branches follow the chart's conditions whatever `route`
+    // says, and Advance judges the record's presses as it reaches them (the game's ReplayFeed),
+    // from the play's beginning whatever `start` says. The answer is a status
     // byte as ChartWire's, then the handle (i32), or the error's message.
-    public static byte[] Open(string text, string course, string side, int route, double rate, double start)
+    public static byte[] Open(string text, string course, string side, int route, double rate, double start, string replay)
     {
         var stream = new MemoryStream();
         var w = new BinaryWriter(stream, Encoding.UTF8);
@@ -34,8 +40,16 @@ public static class PlayWire
         {
             var chart = TjaParser.Parse(text, course, side);
             var forced = route < 0 ? (BranchRoute?)null : (BranchRoute)route;
-            var session = double.IsNaN(start) ? new PlaySession(chart, 0, forced, rate) : PlaySession.PracticeAt(chart, start, null, forced, rate);
-            var seat = new Seat { Session = session };
+            ReplayRecord record = null;
+            if (replay.Length > 0)
+            {
+                record = ReplayRecord.Read(replay);
+                if (record == null) { w.Write(ChartWire.Replay); var refused = Encoding.UTF8.GetBytes("The recorded play cannot be read."); w.Write(refused.Length); w.Write(refused); w.Flush(); return stream.ToArray(); }
+                record.Apply(chart);
+            }
+            var session = record != null ? new PlaySession(chart, 0, null, rate)
+                : double.IsNaN(start) ? new PlaySession(chart, 0, forced, rate) : PlaySession.PracticeAt(chart, start, null, forced, rate);
+            var seat = new Seat { Session = session, Record = record };
             session.Judged += (index, judgment) =>
             {
                 seat.Events.Add(0); seat.Events.Add(index); seat.Events.Add((int)judgment);
@@ -65,7 +79,14 @@ public static class PlayWire
     public static double[] Advance(int handle, double time, bool auto)
     {
         if (!seats.TryGetValue(handle, out var seat)) return Array.Empty<double>();
-        seat.Session.Advance(time, auto);
+        // A recorded play's presses due by now, each judged at its own time, in the record's order.
+        while (seat.Record != null && seat.Next < seat.Record.Inputs.Count && seat.Record.Inputs[seat.Next].Ms / 1000 <= time)
+        {
+            var (ms, type) = seat.Record.Inputs[seat.Next++];
+            seat.Session.Hit(ReplayRecord.IsKa(type), ms / 1000);
+            seat.Events.Add(2); seat.Events.Add(type); seat.Events.Add(0); seat.Events.Add(0); seat.Events.Add(0);
+        }
+        seat.Session.Advance(time, auto && seat.Record == null);
         return Answer(seat, -1, time);
     }
 
@@ -77,6 +98,24 @@ public static class PlayWire
     }
 
     public static void Close(int handle) => seats.Remove(handle);
+
+    // How early or late the play's judged presses were (ms; negative is early), as OurTaikoView_Web
+    // reports a finished replay: presses, early ones, late ones, the mean and the standard
+    // deviation (NaN without a press, and for the deviation below two).
+    public static double[] Summary(int handle)
+    {
+        if (!seats.TryGetValue(handle, out var seat)) return Array.Empty<double>();
+        int early = 0, late = 0, count = 0;
+        double mean = 0, m2 = 0;
+        foreach (var hit in seat.Session.HitTimings)
+        {
+            if (hit.OffsetMs < 0) early++; else if (hit.OffsetMs > 0) late++;
+            double delta = hit.OffsetMs - mean;
+            mean += delta / ++count;
+            m2 += delta * (hit.OffsetMs - mean);
+        }
+        return new[] { count, early, late, count > 0 ? Math.Round(mean, 2) : double.NaN, count > 1 ? Math.Round(Math.Sqrt(Math.Max(0, m2 / count)), 2) : double.NaN };
+    }
 
     static double[] Answer(Seat seat, int hit, double time)
     {

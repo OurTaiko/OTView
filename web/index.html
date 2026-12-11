@@ -18,10 +18,11 @@
       const { dotnet } = await import("./_framework/dotnet.js");
       const { getAssemblyExports, getConfig } = await dotnet.create();
       const parser = (await getAssemblyExports(getConfig().mainAssemblyName)).OurTaikoView.Interop;
-      globalThis.ourtaikoTjaParse = (text, course, side) => parser.Parse(text, course, side);
+      globalThis.ourtaikoTjaParse = (text, course, side, replay) => parser.Parse(text, course, side, replay);
       globalThis.ourtaikoTjaInfo = (text) => parser.Info(text);
       // The game's judging (PlaySession), from the same module.
-      globalThis.ourtaikoPlayOpen = (text, course, side, route, rate, start) => parser.PlayOpen(text, course, side, route, rate, start);
+      globalThis.ourtaikoPlayOpen = (text, course, side, route, rate, start, replay) => parser.PlayOpen(text, course, side, route, rate, start, replay);
+      globalThis.ourtaikoPlaySummary = (handle) => parser.PlaySummary(handle);
       globalThis.ourtaikoPlayAdvance = (handle, time, auto) => parser.PlayAdvance(handle, time, auto);
       globalThis.ourtaikoPlayHit = (handle, ka, time) => parser.PlayHit(handle, ka, time);
       globalThis.ourtaikoPlayClose = (handle) => parser.PlayClose(handle);

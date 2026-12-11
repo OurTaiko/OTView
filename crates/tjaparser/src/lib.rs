@@ -9,7 +9,7 @@ mod play;
 mod wire;
 
 pub use ourtaiko_tja::TjaError;
-pub use play::{Judged, Judgment, PlaySession};
+pub use play::{Judged, Judgment, PlaySession, Summary};
 pub use wire::{Block, Info, Parsed, Scoring};
 
 #[cfg(not(target_family = "wasm"))]
@@ -71,6 +71,8 @@ mod call {
             course_length: i32,
             side: *const u8,
             side_length: i32,
+            replay: *const u8,
+            replay_length: i32,
             length: *mut i32,
         ) -> *mut u8;
         fn ot_tja_info(text: *const u8, text_length: i32, length: *mut i32) -> *mut u8;
@@ -85,8 +87,11 @@ mod call {
             route: i32,
             rate: f64,
             start: f64,
+            replay: *const u8,
+            replay_length: i32,
             length: *mut i32,
         ) -> *mut u8;
+        fn ot_play_summary(handle: i32, length: *mut i32) -> *mut f64;
         fn ot_play_advance(handle: i32, time: f64, auto: i32, length: *mut i32) -> *mut f64;
         fn ot_play_hit(handle: i32, ka: i32, time: f64, length: *mut i32) -> *mut f64;
         fn ot_play_close(handle: i32);
@@ -100,13 +105,13 @@ mod call {
         numbers
     }
 
-    pub fn play_open(text: &str, course: &str, side: &str, route: i32, rate: f64, start: f64) -> Vec<u8> {
+    pub fn play_open(text: &str, course: &str, side: &str, route: i32, rate: f64, start: f64, replay: &str) -> Vec<u8> {
         guarded(|| {
             let mut length = 0;
             // SAFETY: each pointer is passed with its own length, and the library copies what it reads.
             unsafe {
-                let (t, c, s) = (text, course, side);
-                let buffer = ot_play_open(t.as_ptr(), t.len() as i32, c.as_ptr(), c.len() as i32, s.as_ptr(), s.len() as i32, route, rate, start, &mut length);
+                let (t, c, s) = ((text.as_ptr(), text.len() as i32), (course.as_ptr(), course.len() as i32), (side.as_ptr(), side.len() as i32));
+                let buffer = ot_play_open(t.0, t.1, c.0, c.1, s.0, s.1, route, rate, start, replay.as_ptr(), replay.len() as i32, &mut length);
                 taken(buffer, length)
             }
         })
@@ -128,6 +133,14 @@ mod call {
         })
     }
 
+    pub fn play_summary(handle: i32) -> Vec<f64> {
+        guarded(|| {
+            let mut length = 0;
+            // SAFETY: as above.
+            unsafe { numbers(ot_play_summary(handle, &mut length), length) }
+        })
+    }
+
     pub fn play_close(handle: i32) {
         guarded(|| {
             // SAFETY: closing a handle twice, or one never opened, does nothing.
@@ -142,13 +155,13 @@ mod call {
         bytes
     }
 
-    pub fn parse(text: &str, course: &str, side: &str) -> Vec<u8> {
+    pub fn parse(text: &str, course: &str, side: &str, replay: &str) -> Vec<u8> {
         guarded(|| {
             let mut length = 0;
             // SAFETY: each pointer is passed with its own length, and the library copies what it reads.
             unsafe {
-                let buffer =
-                    ot_tja_parse(text.as_ptr(), text.len() as i32, course.as_ptr(), course.len() as i32, side.as_ptr(), side.len() as i32, &mut length);
+                let (t, c, s) = ((text.as_ptr(), text.len() as i32), (course.as_ptr(), course.len() as i32), (side.as_ptr(), side.len() as i32));
+                let buffer = ot_tja_parse(t.0, t.1, c.0, c.1, s.0, s.1, replay.as_ptr(), replay.len() as i32, &mut length);
                 taken(buffer, length)
             }
         })
@@ -170,11 +183,13 @@ mod call {
     #[wasm_bindgen]
     extern "C" {
         #[wasm_bindgen(js_namespace = globalThis, js_name = ourtaikoTjaParse, catch)]
-        fn js_parse(text: &str, course: &str, side: &str) -> Result<Vec<u8>, JsValue>;
+        fn js_parse(text: &str, course: &str, side: &str, replay: &str) -> Result<Vec<u8>, JsValue>;
         #[wasm_bindgen(js_namespace = globalThis, js_name = ourtaikoTjaInfo, catch)]
         fn js_info(text: &str) -> Result<Vec<u8>, JsValue>;
         #[wasm_bindgen(js_namespace = globalThis, js_name = ourtaikoPlayOpen, catch)]
-        fn js_play_open(text: &str, course: &str, side: &str, route: i32, rate: f64, start: f64) -> Result<Vec<u8>, JsValue>;
+        fn js_play_open(text: &str, course: &str, side: &str, route: i32, rate: f64, start: f64, replay: &str) -> Result<Vec<u8>, JsValue>;
+        #[wasm_bindgen(js_namespace = globalThis, js_name = ourtaikoPlaySummary, catch)]
+        fn js_play_summary(handle: i32) -> Result<Vec<f64>, JsValue>;
         #[wasm_bindgen(js_namespace = globalThis, js_name = ourtaikoPlayAdvance, catch)]
         fn js_play_advance(handle: i32, time: f64, auto: bool) -> Result<Vec<f64>, JsValue>;
         #[wasm_bindgen(js_namespace = globalThis, js_name = ourtaikoPlayHit, catch)]
@@ -183,8 +198,12 @@ mod call {
         fn js_play_close(handle: i32) -> Result<(), JsValue>;
     }
 
-    pub fn play_open(text: &str, course: &str, side: &str, route: i32, rate: f64, start: f64) -> Vec<u8> {
-        js_play_open(text, course, side, route, rate, start).unwrap_or_else(missing)
+    pub fn play_open(text: &str, course: &str, side: &str, route: i32, rate: f64, start: f64, replay: &str) -> Vec<u8> {
+        js_play_open(text, course, side, route, rate, start, replay).unwrap_or_else(missing)
+    }
+
+    pub fn play_summary(handle: i32) -> Vec<f64> {
+        js_play_summary(handle).unwrap_or_default()
     }
 
     pub fn play_advance(handle: i32, time: f64, auto: bool) -> Vec<f64> {
@@ -209,8 +228,8 @@ mod call {
         bytes
     }
 
-    pub fn parse(text: &str, course: &str, side: &str) -> Vec<u8> {
-        js_parse(text, course, side).unwrap_or_else(missing)
+    pub fn parse(text: &str, course: &str, side: &str, replay: &str) -> Vec<u8> {
+        js_parse(text, course, side, replay).unwrap_or_else(missing)
     }
 
     pub fn info(text: &str) -> Vec<u8> {
@@ -220,7 +239,12 @@ mod call {
 
 /// Parses the block of a course (`Oni`, `3`, `Ura`…) on a side (`single`, `p1`, `p2`).
 pub fn parse(text: &str, course: &str, side: &str) -> Result<Parsed, TjaError> {
-    let mut parsed = wire::read_chart(&call::parse(text, course, side))?;
+    parse_with(text, course, side, "")
+}
+
+fn parse_with(text: &str, course: &str, side: &str, replay: &str) -> Result<Parsed, TjaError> {
+    let mut parsed = wire::read_chart(&call::parse(text, course, side, replay))?;
+    parsed.replay = replay.to_string();
     parsed.course = course.to_string();
     parsed.side = side.to_string();
     parsed.source = text.to_string();
@@ -235,22 +259,37 @@ pub fn info(text: &str) -> Result<Info, TjaError> {
 /// Parses the block of a course that the 1P seat plays: the single one where the course has
 /// it, else the P1 one (the game's SeatBlocks, as OurTaikoView_Web's bridge reads a chart).
 pub fn parse_played(text: &str, course: &str) -> Result<Parsed, TjaError> {
+    parse_with(text, course, played_side(text, course)?, "")
+}
+
+/// The block `parse_played` reads, as a recorded play had it (the game's `Online.PlayRecord` as
+/// JSON, version 1 or 2): its options applied to the chart. A play opened from it shows the
+/// record: its presses judged as the play reaches them, the branches by the chart's conditions.
+/// A record that cannot be read is an `Argument` error.
+pub fn parse_replay(text: &str, course: &str, replay: &str) -> Result<Parsed, TjaError> {
+    if replay.trim().is_empty() {
+        return Err(TjaError::Argument("The recorded play cannot be read.".into()));
+    }
+    parse_with(text, course, played_side(text, course)?, replay)
+}
+
+fn played_side(text: &str, course: &str) -> Result<&'static str, TjaError> {
     let wanted = ourtaiko_tja::song_info::difficulty_of(course).map(|difficulty| difficulty as i32);
     let blocks = info(text)?.blocks;
     let has = |side: &str| blocks.iter().any(|block| Some(block.difficulty) == wanted && block.side == side);
-    parse(text, course, if !has("single") && has("p1") { "p1" } else { "single" })
+    Ok(if !has("single") && has("p1") { "p1" } else { "single" })
 }
 
 impl Parsed {
     /// Opens a play of the block: on a fixed route as practice does, or by the chart's own
     /// branch conditions without one. `rate` is the playback rate.
     pub fn play(&self, forced: Option<ourtaiko_tja::BranchRoute>, rate: f64) -> Result<PlaySession, TjaError> {
-        PlaySession::open(&self.source, &self.course, &self.side, &self.chart, forced, rate, None)
+        PlaySession::open(&self.source, &self.course, &self.side, &self.chart, forced, rate, None, &self.replay)
     }
 
     /// A practice attempt from a chart time (the game's `PlaySession.PracticeAt`): nothing before
     /// it is judged or counted, and a drumroll it falls in counts from there.
     pub fn practice(&self, start: f64, forced: Option<ourtaiko_tja::BranchRoute>, rate: f64) -> Result<PlaySession, TjaError> {
-        PlaySession::open(&self.source, &self.course, &self.side, &self.chart, forced, rate, Some(start))
+        PlaySession::open(&self.source, &self.course, &self.side, &self.chart, forced, rate, Some(start), &self.replay)
     }
 }

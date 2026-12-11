@@ -149,6 +149,8 @@ struct Stage {
     /// What the play is opened from again when it starts over.
     parsed: Parsed,
     auto: bool,
+    /// A recorded play is being shown: its presses strike the drum, the keys do not.
+    replay: bool,
     rate: f64,
     /// Where the attempt starts from, in chart seconds: the chart's beginning, or the measure practice chose.
     start: Option<f64>,
@@ -166,6 +168,9 @@ struct Stage {
 impl Stage {
     fn new(parsed: Parsed, route: Option<BranchRoute>, auto: bool, rate: f64) -> Result<Stage, TjaError> {
         let chart = parsed.chart.clone();
+        // A recorded play follows the chart's own branch conditions, as it was played.
+        let replay = !parsed.replay.is_empty();
+        let route = if replay { None } else { route };
         let mut session = parsed.play(route, rate)?;
         // Nothing is judged this early; the play answers with what the lane shows before it starts.
         session.advance(-LEAD_IN, false);
@@ -178,7 +183,8 @@ impl Stage {
             chart,
             route,
             parsed,
-            auto,
+            auto: auto && !replay,
+            replay,
             rate,
             start: None,
             draw_from: 0,
@@ -190,7 +196,7 @@ impl Stage {
     }
 
     /// The same chart from its start, with nothing judged.
-    fn rewind(&mut self) {
+    fn rewind(&mut self, paused_at_start: bool) {
         let session = match self.start {
             Some(start) => self.parsed.practice(start, self.route, self.rate),
             None => self.parsed.play(self.route, self.rate),
@@ -199,7 +205,12 @@ impl Stage {
             Ok(session) => self.session = session,
             Err(error) => say!("the play could not start over: {error}"),
         }
-        self.session.advance(self.start.unwrap_or(0.0).min(0.0) - LEAD_IN, false);
+        // Up to where the lead-in starts, or to the measure itself while it is only being looked
+        // at: nothing for a play from the beginning; a recorded play shown from a measure is
+        // judged up to there, without sounds or effects.
+        let lead_in = if paused_at_start { 0.0 } else { LEAD_IN * self.rate };
+        self.session.advance(self.start.map_or(-LEAD_IN, |start| start - lead_in), false);
+        self.session.presses.clear();
         self.draw_from = 0;
         self.judged = None;
         self.struck = [None; 4];
@@ -300,7 +311,7 @@ impl Player {
     fn rewind(&mut self, running: bool) {
         let mut from = -LEAD_IN;
         if let Some(stage) = &mut self.stage {
-            stage.rewind();
+            stage.rewind(false);
             if let Some(start) = stage.start {
                 from = start - LEAD_IN * stage.rate;
             }
@@ -327,7 +338,7 @@ impl Player {
         let stay = !self.browsing && step < 0 && here > measures[current as usize] + 1e-3;
         let next = (current + if stay { 0 } else { step }).clamp(0, measures.len() as isize - 1) as usize;
         stage.start = Some(measures[next]);
-        stage.rewind();
+        stage.rewind(true);
         if let Some(audio) = &mut self.audio {
             audio.stop();
         }
@@ -343,7 +354,7 @@ impl Player {
         stage.rate = speed;
         self.options.speed = speed;
         self.clock.rate = speed;
-        if let Some(route) = route {
+        if let Some(route) = route.filter(|_| !stage.replay) {
             stage.route = Some(route);
             self.options.route = Some(route);
         }
@@ -353,7 +364,7 @@ impl Player {
         // The lane is drawn anew where it stands, as the start of the next attempt.
         if self.browsing {
             if let Some(stage) = &mut self.stage {
-                stage.rewind();
+                stage.rewind(true);
             }
         } else {
             self.browse(0);
@@ -422,7 +433,7 @@ impl Player {
             _ => return,
         };
         let Some(stage) = &mut self.stage else { return };
-        if event.is_held || stage.auto || !self.clock.running() {
+        if event.is_held || stage.auto || stage.replay || !self.clock.running() {
             return;
         }
         // The press is judged at the time its event reaches the view; gpui gives no time of its own.
@@ -455,6 +466,13 @@ impl Player {
         }
         let judged = stage.session.advance(time, stage.auto);
         stage.show(&judged);
+        // A recorded play's presses, as they are judged.
+        for (ka, right) in std::mem::take(&mut stage.session.presses) {
+            stage.struck[usize::from(ka) * 2 + usize::from(right)] = Some(Instant::now());
+            if let Some(audio) = &self.audio {
+                audio.hit(ka);
+            }
+        }
         for event in judged {
             if stage.auto && !event.missed {
                 // Autoplay strikes with alternate hands.
@@ -475,7 +493,29 @@ impl Player {
     /// The play reached its end: back to the start, paused, as the game's embedded player does.
     fn finish(&mut self) {
         #[cfg(target_family = "wasm")]
-        if let Some(stage) = &self.stage {
+        if let Some(stage) = self.stage.as_ref().filter(|stage| stage.replay) {
+            // A replay played to its end: the record judged again, for the page to set beside the stored score.
+            let (s, timing) = (&stage.session, stage.session.summary());
+            let summary = js_sys::Object::new();
+            let number = |value: Option<f64>| value.map_or(wasm_bindgen::JsValue::NULL, Into::into);
+            let fields: [(&str, wasm_bindgen::JsValue); 10] = [
+                ("score", (s.score as f64).into()),
+                ("good", s.good.into()),
+                ("ok", s.ok.into()),
+                ("bad", s.bad.into()),
+                ("drumroll", s.rolls.into()),
+                ("maxCombo", s.max_combo.into()),
+                ("hits", timing.hits.into()),
+                ("early", timing.early.into()),
+                ("late", timing.late.into()),
+                ("meanMs", number(timing.mean_ms)),
+            ];
+            for (key, value) in fields {
+                let _ = js_sys::Reflect::set(&summary, &key.into(), &value);
+            }
+            let _ = js_sys::Reflect::set(&summary, &"deviationMs".into(), &number(timing.deviation_ms));
+            bridge::emit("finished", &[("replay", summary.into())], None);
+        } else if let Some(stage) = &self.stage {
             let s = &stage.session;
             bridge::emit(
                 "finished",
@@ -791,7 +831,13 @@ impl Player {
 
             let s = &stage.session;
             out.push(Draw::Text { text: stage.title.clone(), x: 40.0, y: 40.0, size: 56.0, color: white });
-            let mode = if stage.auto { "AUTO" } else { "F J = don   D K = ka" };
+            let mode = if stage.replay {
+                "REPLAY"
+            } else if stage.auto {
+                "AUTO"
+            } else {
+                "F J = don   D K = ka"
+            };
             let state = if self.clock.running() { "" } else { "   PAUSED (space)     ← → measure   ↑ ↓ speed   1 2 3 route" };
             let mut speed = if stage.rate == 1.0 { String::new() } else { format!("   x{}", stage.rate) };
             if let Some(start) = stage.start {
@@ -858,7 +904,13 @@ impl Player {
                 stage.chart.notes.len(),
                 stage.chart.duration
             );
-            let mode = if stage.auto { "auto" } else { "keyboard" };
+            let mode = if stage.replay {
+                "replay"
+            } else if stage.auto {
+                "auto"
+            } else {
+                "keyboard"
+            };
             say!(
                 "play: score {} good {} ok {} bad {} rolls {} max combo {} gauge {}%{}  ({mode})",
                 s.score,
@@ -902,12 +954,23 @@ impl Player {
     fn commands(&mut self) {
         for command in bridge::take() {
             match command {
-                bridge::Command::Load { chart_text, audio, course, auto } => {
+                bridge::Command::Load { chart_text, audio, course, auto, replay } => {
                     self.stage = None;
                     self.loading = None;
                     self.clock.set(-LEAD_IN, false);
                     bridge::emit("loading", &[("stage", "chart".into())], None);
+                    // The chart by itself first, so that a record that cannot be read is told apart.
                     let chart = tjaparser::parse_played(&chart_text, &course);
+                    let chart = match (chart, replay) {
+                        (Ok(_), Some(replay)) => match tjaparser::parse_replay(&chart_text, &course, &replay) {
+                            Ok(chart) => Ok(chart),
+                            Err(_) => {
+                                bridge::fail("INVALID_REPLAY", "");
+                                continue;
+                            }
+                        },
+                        (chart, _) => chart,
+                    };
                     match (chart, &mut self.audio) {
                         (Err(error), _) => bridge::fail("INVALID_CHART", &error.to_string()),
                         (Ok(_), None) => bridge::fail("AUDIO_UNAVAILABLE", ""),
@@ -969,7 +1032,7 @@ impl Player {
             &[
                 ("paused", (!self.clock.running()).into()),
                 ("autoPlay", stage.auto.into()),
-                ("replay", false.into()),
+                ("replay", stage.replay.into()),
                 ("time", self.clock.time().into()),
                 ("branch", route.as_str().into()),
                 ("forcedBranch", forced),

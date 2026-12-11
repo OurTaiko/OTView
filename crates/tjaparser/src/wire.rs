@@ -30,6 +30,8 @@ pub struct Parsed {
     pub side: String,
     /// The file's text, which a play is opened from.
     pub source: String,
+    /// The recorded play (its JSON) the chart was read for and a play of it shows; empty without one.
+    pub replay: String,
 }
 
 /// One `#START` block of a file.
@@ -123,7 +125,8 @@ impl Reader<'_> {
             let message = self.text()?;
             return Err(match status {
                 2 => TjaError::NotSupported(message),
-                3 => TjaError::Argument(message),
+                // 5: a recorded play that cannot be read.
+                3 | 5 => TjaError::Argument(message),
                 _ => TjaError::Format(message),
             });
         }
@@ -241,7 +244,7 @@ impl Reader<'_> {
             judgeable_notes: self.i32()?,
             route_notes: [self.i32()?, self.i32()?, self.i32()?],
         };
-        Ok(Parsed { chart, scoring, hash: self.text()?, course: String::new(), side: String::new(), source: String::new() })
+        Ok(Parsed { chart, scoring, hash: self.text()?, course: String::new(), side: String::new(), source: String::new(), replay: String::new() })
     }
 
     fn info(&mut self) -> Read<Info> {

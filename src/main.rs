@@ -42,6 +42,9 @@ pub struct Options {
     /// The TJA file (the desktop's; a page gets its chart from the host page).
     #[cfg_attr(target_family = "wasm", allow(dead_code))]
     chart: PathBuf,
+    /// A recorded play to show (the game's play record as JSON), the desktop's `--replay`.
+    #[cfg_attr(target_family = "wasm", allow(dead_code))]
+    replay: Option<PathBuf>,
     course: String,
     /// The route every branch is played on, as practice does; None judges the chart's conditions.
     route: Option<BranchRoute>,
@@ -61,6 +64,7 @@ pub struct Options {
 fn options() -> Result<Options> {
     let mut options = Options {
         chart: PathBuf::new(),
+        replay: None,
         course: "Oni".into(),
         route: Some(BranchRoute::Normal),
         auto: false,
@@ -85,6 +89,7 @@ fn options() -> Result<Options> {
                 }
             }
             "--auto" => options.auto = true,
+            "--replay" => options.replay = Some(value("--replay")?.into()),
             "--mute" => options.volume = 0.0,
             "--background" => options.background = true,
             "--bench" => options.bench = Some(value("--bench")?.parse().context("--bench takes seconds")?),
@@ -96,7 +101,7 @@ fn options() -> Result<Options> {
     }
     if options.chart.as_os_str().is_empty() {
         bail!(
-            "usage: ourtaiko-view <chart.tja> [--course Oni] [--route n|e|m|auto] [--auto] [--mute] [--speed 0.1..3] [--bench SECONDS] [--stress N] [--background]"
+            "usage: ourtaiko-view <chart.tja> [--course Oni] [--route n|e|m|auto] [--auto] [--replay record.json] [--mute] [--speed 0.1..3] [--bench SECONDS] [--stress N] [--background]"
         );
     }
     Ok(options)
@@ -109,6 +114,7 @@ fn options() -> Result<Options> {
 fn options() -> Result<Options> {
     let mut options = Options {
         chart: PathBuf::new(),
+        replay: None,
         course: "Oni".into(),
         route: Some(BranchRoute::Normal),
         auto: true,
@@ -148,7 +154,13 @@ fn open(options: Options, cx: &mut Context<Player>) -> Result<Player> {
     let bytes = std::fs::read(&options.chart).with_context(|| format!("reading {}", options.chart.display()))?;
     let text = String::from_utf8_lossy(&bytes);
     let wave = tjaparser::info(&text)?.wave;
-    let chart = tjaparser::parse_played(&text, &options.course)?;
+    let chart = match &options.replay {
+        None => tjaparser::parse_played(&text, &options.course)?,
+        Some(path) => {
+            let record = std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+            tjaparser::parse_replay(&text, &options.course, &record)?
+        }
+    };
     for warning in &chart.chart.warnings {
         say!("chart: {warning}");
     }
