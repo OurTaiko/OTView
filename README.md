@@ -44,6 +44,7 @@ cargo run --release -- "../OurTaikoView_Web/Assets/OurTaiko/Tests/Shared/Songs~/
 
 页面有两种用法：
 
+- **触屏与鼠标**（手动模式）：和游戏的触屏鼓一样，画面底部半个鼓，鼓内是咚，鼓外任何地方都是咔，以画面中线分左右。手指一落下就判，可以两指同时按。单独打开页面时右上角有 PLAY／PAUSE 按钮。
 - **嵌在宿主页面里**（iframe）：等宿主页面按 OurTaikoView_Web 的 postMessage 协议发 `load`（谱面文本加音频字节），支持 `start`、`resume`、`pause`、`restart`、`getState`、`setDrumVolume`、`unload`，以及回放（`load` 带 `replay: true` 和 `replayData`）。`target/web/host.html` 是一个测试用的宿主页：可以选本机的 TJA 和音频，也可以点「load sample」用内置谱面和合成的节拍音轨；`host.html?mute&selftest` 会静音地自己载入并播完。
 - **单独打开** `index.html`：自动演奏构建时嵌入的测试谱，没有音乐。
 

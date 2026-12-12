@@ -23,6 +23,7 @@ use crate::Options;
 use crate::audio::Audio;
 #[cfg(target_family = "wasm")]
 use crate::bridge;
+use crate::effects::{ARC_SECONDS, Effects, arc, curve, stretch};
 use crate::skin::{Picture, Rect, Skin};
 
 /// The 1920×1080 design the game is laid out in; the window shows it scaled, letterboxed.
@@ -44,16 +45,15 @@ const GAUGE_CELLS: i32 = 50;
 const GAUGE_CELL: f32 = 21.0;
 const GAUGE_LEFT: f32 = 738.0;
 /// How long a struck drum half stays lit, and a long note's counter stays after its last hit.
-const DRUM_FLASH: Duration = Duration::from_millis(100);
+const DRUM_FLASH: Duration = Duration::from_millis(120);
 const COUNTER_STAYS: Duration = Duration::from_millis(750);
 const NOTES: &str = "notes/notes_atlas.png";
-/// The on-screen drum for touch and mouse: ka, don, don, ka from the left.
-const PADS: [Rect; 4] = [
-    Rect { x: 330.0, y: 650.0, w: 300.0, h: 200.0 },
-    Rect { x: 650.0, y: 650.0, w: 300.0, h: 200.0 },
-    Rect { x: 970.0, y: 650.0, w: 300.0, h: 200.0 },
-    Rect { x: 1290.0, y: 650.0, w: 300.0, h: 200.0 },
-];
+/// The on-screen drum for touch and mouse (the game's DrumPad): half a drum at the bottom edge.
+/// Inside its ellipse is don and everywhere else ka, left and right of the middle.
+const PAD_RADII: (f32, f32) = (0.262 * DESIGN_W, 0.242 * DESIGN_W);
+const PAD: &str = "../global/overlay/touch_drum.png";
+/// Starts and pauses the play: a phone has no space bar. A host page has controls of its own.
+const BUTTON: Rect = Rect { x: 1740.0, y: 104.0, w: 150.0, h: 76.0 };
 /// Seconds of chart time before the audio starts.
 pub const LEAD_IN: f64 = 2.0;
 /// The play is over this long after the last note (the game's SongEnd).
@@ -64,8 +64,24 @@ const RESYNC: f64 = 0.1;
 /// One thing to draw, in design units.
 enum Draw {
     Fill { rect: Rect, color: Hsla },
-    Sprite { image: Arc<RenderImage>, image_size: (f32, f32), source: Rect, rect: Rect },
+    Sprite { image: Arc<RenderImage>, image_size: (f32, f32), source: Rect, rect: Rect, alpha: f32 },
     Text { text: SharedString, x: f32, y: f32, size: f32, color: Hsla },
+}
+
+impl Draw {
+    /// The same picture drawn this opaque, in place of as it is.
+    fn faded(mut self, opacity: f32) -> Draw {
+        if let Draw::Sprite { alpha, .. } = &mut self {
+            *alpha = opacity;
+        }
+        self
+    }
+
+    /// gpui gives a picture no opacity of its own, only an element's: what is drawn this opaque
+    /// goes into an element for it (in steps, so that few are needed).
+    fn layer(&self) -> u8 {
+        if let Draw::Sprite { alpha, .. } = self { (alpha * 32.0).round().clamp(0.0, 32.0) as u8 } else { 32 }
+    }
 }
 
 #[derive(Default)]
@@ -174,6 +190,9 @@ struct Stage {
     right_hand: bool,
     /// The long note last hit, and when.
     rolled: Option<(usize, Instant)>,
+    effects: Effects,
+    /// Whether the rim was struck last: a roll's flying notes take its colour.
+    last_ka: bool,
 }
 
 impl Stage {
@@ -186,6 +205,8 @@ impl Stage {
         // Nothing is judged this early; the play answers with what the lane shows before it starts.
         session.advance(-LEAD_IN, false);
         Ok(Stage {
+            effects: Effects::at_rest(&session),
+            last_ka: false,
             clocks: ScrollClockTimeline::new(&chart),
             title: chart.title.clone().into(),
             session,
@@ -228,6 +249,7 @@ impl Stage {
         self.timing = None;
         self.struck = [None; 4];
         self.rolled = None;
+        self.effects = Effects::at_rest(&self.session);
     }
 
     /// The times of the bar lines on the route played: the places practice can start from.
@@ -238,12 +260,14 @@ impl Stage {
         times
     }
 
-    /// What a step judged, for the judgment's text and the long notes' counters.
-    fn show(&mut self, judged: &[ourtaiko_play::Judged]) {
+    /// What a step judged, for the judgment's text, the long notes' counters and the effects.
+    fn show(&mut self, judged: &[ourtaiko_play::Judged], time: f64) {
         for event in judged {
+            self.effects.judge(event, &self.chart, &self.session, time, self.last_ka);
             if event.judgment == Judgment::Roll {
                 self.rolled = Some((event.note, Instant::now()));
-            } else {
+            } else if !event.missed {
+                // (A note nobody hit says nothing.)
                 self.judged = Some((event.judgment, Instant::now()));
             }
             // Chart milliseconds over the rate are the milliseconds the player was off by.
@@ -251,6 +275,7 @@ impl Stage {
                 self.timing = Some((offset / self.rate, Instant::now()));
             }
         }
+        self.effects.follow(&self.session, time);
     }
 
     /// The play ends END_AFTER seconds after the last note, whatever #END or the audio says.
@@ -418,12 +443,7 @@ impl Player {
             }
             // (Not Enter: in a browser one press of it started the play and paused it at once, as if it came twice.)
             "space" if !event.is_held => {
-                // After the arrow keys chose a measure, the play starts from it, with its lead-in.
-                if self.browsing {
-                    self.rewind(true)
-                } else {
-                    self.set_running(!self.clock.running())
-                }
+                self.toggle();
                 return;
             }
             // Practice, while paused: the measure, the speed and the route of the next attempt.
@@ -466,29 +486,54 @@ impl Player {
         if stage.auto || stage.replay || !self.clock.running() {
             return;
         }
-        let (_, judged) = stage.session.hit(ka, self.clock.time());
+        let time = self.clock.time();
+        let (_, judged) = stage.session.hit(ka, time);
+        stage.last_ka = ka;
         stage.struck[usize::from(ka) * 2 + usize::from(right)] = Some(Instant::now());
-        stage.show(&judged);
+        stage.show(&judged, time);
         if let Some(audio) = &self.audio {
             audio.hit(ka);
         }
     }
 
-    /// A click or a touch: on a pad of the on-screen drum it is a press.
     fn pointer_down(&mut self, event: &gpui::MouseDownEvent, cx: &mut Context<Self>) {
+        self.press_at(event.position.x.into(), event.position.y.into(), cx);
+    }
+
+    pub fn wake_audio(&self) {
         if let Some(audio) = &self.audio {
             audio.wake();
         }
+    }
+
+    /// Whether the page shows its own start and pause button.
+    fn has_button(&self) -> bool {
+        #[cfg(target_family = "wasm")]
+        return !bridge::embedded();
+        #[cfg(not(target_family = "wasm"))]
+        self.options.bench.is_none()
+    }
+
+    /// A click or a finger at a place in the window: the button, or a press of the drum.
+    pub fn press_at(&mut self, x: f32, y: f32, cx: &mut Context<Self>) {
+        self.wake_audio();
         let (left, top, scale) = self.layout.get();
         if scale <= 0.0 {
             return;
         }
-        let (x, y) = ((f32::from(event.position.x) - left) / scale, (f32::from(event.position.y) - top) / scale);
-        if let Some(pad) = PADS.iter().position(|pad| (pad.x..pad.x + pad.w).contains(&x) && (pad.y..pad.y + pad.h).contains(&y)) {
-            // Ka, don, don, ka from the left: the rims outside, the faces inside.
-            self.strike(pad == 0 || pad == 3, pad >= 2);
-            cx.notify();
+        let (x, y) = ((x - left) / scale, (y - top) / scale);
+        if self.has_button() && (BUTTON.x..BUTTON.x + BUTTON.w).contains(&x) && (BUTTON.y..BUTTON.y + BUTTON.h).contains(&y) {
+            self.toggle();
+        } else {
+            let (dx, dy) = ((x - DESIGN_W / 2.0) / PAD_RADII.0, (DESIGN_H - y) / PAD_RADII.1);
+            self.strike(dx * dx + dy * dy > 1.0, dx >= 0.0);
         }
+        cx.notify();
+    }
+
+    /// Pauses, or plays on; after the arrow keys chose a measure, the play starts from it, with its lead-in.
+    fn toggle(&mut self) {
+        if self.browsing { self.rewind(true) } else { self.set_running(!self.clock.running()) }
     }
 
     /// One frame of the play: the song kept in step, the notes judged, the end noticed.
@@ -510,14 +555,15 @@ impl Player {
             return time;
         }
         let judged = stage.session.advance(time, stage.auto);
-        stage.show(&judged);
         // A recorded play's presses, as they are judged.
         for (ka, right) in std::mem::take(&mut stage.session.presses) {
+            stage.last_ka = ka;
             stage.struck[usize::from(ka) * 2 + usize::from(right)] = Some(Instant::now());
             if let Some(audio) = &self.audio {
                 audio.hit(ka);
             }
         }
+        stage.show(&judged, time);
         for event in judged {
             if stage.auto && !event.missed {
                 // Autoplay strikes with alternate hands.
@@ -596,7 +642,7 @@ impl Player {
     }
 
     fn part(picture: &Picture, source: Rect, rect: Rect) -> Draw {
-        Draw::Sprite { image: picture.image.clone(), image_size: (picture.width, picture.height), source, rect }
+        Draw::Sprite { image: picture.image.clone(), image_size: (picture.width, picture.height), source, rect, alpha: 1.0 }
     }
 
     fn picture(picture: &Picture, rect: Rect) -> Draw {
@@ -610,12 +656,12 @@ impl Player {
     }
 
     /// A number in the digits of a sheet of ten: digit `i` of `n` has its left edge at `left(i, n)`.
-    fn number(&self, sheet: &str, value: i64, left: impl Fn(f32, f32) -> f32, top: f32, size: (f32, f32), out: &mut Vec<Draw>) {
+    fn number(&self, sheet: &str, value: i64, left: impl Fn(f32, f32) -> f32, top: f32, size: (f32, f32), alpha: f32, out: &mut Vec<Draw>) {
         let sheet = self.skin.picture(sheet);
         let text = value.max(0).to_string();
         for (i, digit) in text.bytes().enumerate() {
             let rect = Rect { x: left(i as f32, text.len() as f32), y: top, w: size.0, h: size.1 };
-            out.push(Self::part(sheet, sheet.cell((digit - b'0') as usize, 10, 10), rect));
+            out.push(Self::part(sheet, sheet.cell((digit - b'0') as usize, 10, 10), rect).faded(alpha));
         }
     }
 
@@ -710,12 +756,13 @@ impl Player {
             out.push(self.whole("gauge/bar_clear_bottom.png", cell_x(cell), top(26.0)));
         }
         // The cell dividers: full height from the clear cell on, only their lower part before it.
-        // (The game draws them at 0.68 opacity; here they are opaque.)
         let tick = self.skin.picture("gauge/tick.png");
         for cell in 0..=GAUGE_CELLS {
             let cut = if cell >= clear_cell { 0.0 } else { 33.0 };
             let source = Rect { x: 0.0, y: cut, w: tick.width, h: tick.height - cut };
-            out.push(Self::part(tick, source, Rect { x: 732.0 + cell as f32 * GAUGE_CELL, y: top(60.0) + cut, w: tick.width, h: tick.height - cut }));
+            out.push(
+                Self::part(tick, source, Rect { x: 732.0 + cell as f32 * GAUGE_CELL, y: top(60.0) + cut, w: tick.width, h: tick.height - cut }).faded(0.68),
+            );
         }
         out.push(self.whole(if session.is_clear { "gauge/clear_ja.png" } else { "gauge/clear_dark_ja.png" }, 1350.0 + shift, top(74.0)));
         out.push(self.whole(if session.is_clear { "gauge/tamashii.png" } else { "gauge/tamashii_dark.png" }, 1790.0, top(74.0)));
@@ -723,7 +770,7 @@ impl Player {
 
     /// What is drawn over the lane's left end and above it: the cover with the difficulty, the
     /// drum, the combo and the score; the judgment; a long note's counter; the gauge.
-    fn hud_draws(&self, stage: &Stage, judge: (f32, f32), out: &mut Vec<Draw>) {
+    fn hud_draws(&self, stage: &Stage, time: f64, judge: (f32, f32), out: &mut Vec<Draw>) {
         let s = &stage.session;
         out.push(self.whole("lane/1p_lane_cover.png", 0.0, LANE_TOP));
         let icons = self.skin.picture("lane/lane_difficulty.png");
@@ -744,22 +791,37 @@ impl Player {
                 50.. => ("combo/counter_100.png", "combo/combo_ja.png"),
                 _ => ("combo/counter.png", "combo/combo_ja.png"),
             };
-            self.number(sheet, s.combo.into(), |i, n| 401.0 - n * 26.0 + i * 52.0 - 6.0, LANE_TOP + 58.0, (64.0, 80.0), out);
+            // A changed number's digits grow upwards and settle.
+            let grown = since(stage.effects.combo_changed).map_or(0.0, stretch);
+            self.number(sheet, s.combo.into(), |i, n| 401.0 - n * 26.0 + i * 52.0 - 6.0, LANE_TOP + 58.0 - grown, (64.0, 80.0 + grown), 1.0, out);
             out.push(self.whole(caption, 320.0, LANE_TOP + 136.0));
         }
         out.push(self.whole("lane/lane_score_cover.png", 0.0, LANE_TOP + 12.0));
-        self.number("lane/score_number.png", s.score, |i, n| 255.0 - n * 30.0 + i * 30.0, LANE_TOP + 5.5, (56.0, 64.0), out);
+        let grown = since(stage.effects.score_changed).map_or(0.0, stretch);
+        let digit = |i: f32, n: f32| 255.0 - n * 30.0 + i * 30.0;
+        self.number("lane/score_number.png", s.score, digit, LANE_TOP + 5.5 - grown, (56.0, 64.0 + grown), 1.0, out);
+        // The points just added, over the score: in from the right, then up and out (ScoreAddition.anim).
+        for (points, at) in &stage.effects.additions {
+            let t = at.elapsed().as_secs_f32();
+            let alpha = curve(&[(0.0, 0.0), (0.05, 1.0), (0.3667, 1.0), (0.4467, 0.0)], t);
+            let across = curve(&[(0.0, 30.0), (0.08, 0.0)], t);
+            let up = curve(&[(0.2794, -58.5), (0.3454, -61.5), (0.3667, -61.5), (0.4467, -76.5)], t);
+            self.number("lane/score_number.png", *points, |i, n| digit(i, n) + across, LANE_TOP + 5.5 + up, (56.0, 64.0), alpha, out);
+        }
 
         if let Some((judgment, at)) = stage.judged
-            && at.elapsed() < Duration::from_millis(400)
+            && at.elapsed() < Duration::from_millis(250)
         {
             let picture = self.skin.picture(match judgment {
                 Judgment::Good => "hit_effect/judge_good.png",
                 Judgment::Ok => "hit_effect/judge_ok.png",
                 _ => "hit_effect/judge_bad.png",
             });
-            let rise = (at.elapsed().as_secs_f32() / 0.4).min(1.0) * 12.0;
-            let rect = Rect { x: judge.0 - picture.width / 2.0, y: judge.1 - 90.0 - picture.height - rise, w: picture.width, h: picture.height };
+            // Standing on the judge's frame, it stretches upwards as the numbers do (a 40th of
+            // the stretch on an 80 px picture) and fades (JudgmentFade.anim).
+            let t = at.elapsed().as_secs_f32();
+            let height = picture.height * (1.0 + stretch(t) / 80.0);
+            let rect = Rect { x: judge.0 - picture.width / 2.0, y: judge.1 - 90.0 - height, w: picture.width, h: height };
             out.push(Self::picture(picture, rect));
         }
 
@@ -774,11 +836,11 @@ impl Player {
                     let (dx, dy) = (judge.0 - JUDGE_X, judge.1 - JUDGE_Y);
                     out.push(self.whole("balloon/bubble.png", 589.0 + dx, LANE_TOP - 253.0 + dy));
                     let left = |i: f32, n: f32| 723.0 + dx - n * 32.0 + i * 64.0;
-                    self.number("drumroll_counter/counter.png", (note.balloon_hits - hits).into(), left, LANE_TOP - 180.0 + dy, (77.0, 90.0), out);
+                    self.number("drumroll_counter/counter.png", (note.balloon_hits - hits).into(), left, LANE_TOP - 180.0 + dy, (77.0, 90.0), 1.0, out);
                 }
             } else {
                 out.push(self.whole("drumroll_counter/bubble.png", 296.0, LANE_TOP - 271.0));
-                self.number("drumroll_counter/counter.png", hits.into(), |i, n| 520.0 - n * 40.0 + i * 80.0, LANE_TOP - 215.0, (96.0, 112.0), out);
+                self.number("drumroll_counter/counter.png", hits.into(), |i, n| 520.0 - n * 40.0 + i * 80.0, LANE_TOP - 215.0, (96.0, 112.0), 1.0, out);
             }
         }
         // How early or late the last press was, by the drum (the game's TimingFeedback).
@@ -788,23 +850,51 @@ impl Player {
             let colour: Hsla = if offset < 0.0 { rgb(0x5bb8ff).into() } else { rgb(0xff7a5b).into() };
             out.push(Draw::Text { text: format!("{offset:+.0} ms").into(), x: 330.0, y: LANE_TOP - 66.0, size: 44.0, color: colour });
         }
-        // The on-screen drum, where the keyboard would play.
+        // Over the drum, whether a branch went to a better route or a worse one.
+        if let Some((before, at)) = stage.effects.branch_changed
+            && (0.0..1.392).contains(&(time - at))
+        {
+            let t = (time - at) as f32;
+            let badge = self.skin.picture(if s.current_branch as u8 > before as u8 { "branch/level_up.png" } else { "branch/level_down.png" });
+            let scale = curve(&[(0.0, 1.0), (0.116, 1.2), (0.232, 1.0)], t);
+            let alpha = curve(&[(0.0, 0.0), (0.116, 1.0), (1.276, 1.0), (1.392, 0.0)], t);
+            let (w, h) = (264.0 * scale, 84.0 * scale);
+            out.push(Self::picture(badge, Rect { x: 376.5 - w / 2.0, y: LANE_TOP - 42.0 - h / 2.0, w, h }).faded(alpha));
+        }
+        // The on-screen drum, where the keyboard would play: pressed, it gives a little (DrumSqueeze.anim).
         if !stage.auto && !stage.replay {
-            let labels = ["KA  D", "DON  F", "DON  J", "KA  K"];
-            for (i, pad) in PADS.iter().enumerate() {
-                let ka = i == 0 || i == 3;
-                let lit = stage.struck[usize::from(ka) * 2 + usize::from(i >= 2)].is_some_and(|at| at.elapsed() < DRUM_FLASH);
-                let colour = match (ka, lit) {
-                    (true, false) => rgba(0x2f8fa8cc),
-                    (true, true) => rgba(0x6fd3ecff),
-                    (false, false) => rgba(0xc0402fcc),
-                    (false, true) => rgba(0xff7d66ff),
-                };
-                out.push(Draw::Fill { rect: *pad, color: colour.into() });
-                out.push(Draw::Text { text: labels[i].into(), x: pad.x + 70.0, y: pad.y + 70.0, size: 48.0, color: gpui::white() });
-            }
+            let pressed = stage.struck.iter().flatten().map(|at| at.elapsed().as_secs_f32()).fold(1.0, f32::min);
+            let scale = curve(&[(0.0, 1.0), (0.07, 0.95), (0.14, 1.0)], pressed);
+            let (w, h) = (DESIGN_W * scale, DESIGN_H * scale);
+            out.push(Self::picture(self.skin.picture(PAD), Rect { x: (DESIGN_W - w) / 2.0, y: DESIGN_H - h, w, h }));
         }
         self.gauge_draws(s, out);
+        // Hit notes on their way to the soul, later ones on top, and the burst where one landed
+        // (GaugeHitEffect.anim: yellow, orange, red while it grows and fades).
+        let atlas = self.skin.picture(NOTES);
+        let half = NOTE_SIZE / 2.0;
+        for note in &stage.effects.flying {
+            let (x, y) = arc(((time - note.start) / ARC_SECONDS).clamp(0.0, 1.0), note.shift);
+            out.extend(Self::sprite(atlas, note.sprite, x - half, LANE_TOP + y - half));
+        }
+        if let Some((sprite, at)) = stage.effects.landed
+            && (0.0..0.383).contains(&(time - at))
+        {
+            let t = (time - at) as f32;
+            let alpha = curve(&[(0.3, 1.0), (0.383, 0.0)], t);
+            let sheet = self.skin.picture(match t {
+                t if t < 0.1167 => "gauge/hit_effect.png#yellow",
+                t if t < 0.1547 => "gauge/hit_effect.png#orange",
+                _ => "gauge/hit_effect.png#red",
+            });
+            let side = curve(&[(0.1167, 185.6), (0.3827, 348.0)], t);
+            let (x, y) = (1834.0, LANE_TOP - 30.0);
+            out.push(
+                Self::part(sheet, sheet.cell(((t / 0.0333) as usize).min(2), 3, 3), Rect { x: x - side / 2.0, y: y - side / 2.0, w: side, h: side })
+                    .faded(alpha),
+            );
+            out.extend(Self::sprite(atlas, sprite, x - half, y - half).map(|draw| draw.faded(alpha)));
+        }
     }
 
     /// Everything on screen at a chart time, back to front.
@@ -826,21 +916,44 @@ impl Player {
             // A chart with branches shows the route played: its lane colour (none on the normal
             // route) and its label at the lane's right end.
             if !stage.chart.branches.is_empty() {
-                let (label, colour) = match session.current_branch {
-                    BranchRoute::Normal => ("branch/normal.png", None),
-                    BranchRoute::Expert => ("branch/expert.png", Some("branch/expert_bg.png")),
-                    BranchRoute::Master => ("branch/master.png", Some("branch/master_bg.png")),
+                let label = |route| match route {
+                    BranchRoute::Normal => "branch/normal.png",
+                    BranchRoute::Expert => "branch/expert.png",
+                    BranchRoute::Master => "branch/master.png",
                 };
+                let colour = match session.current_branch {
+                    BranchRoute::Normal => None,
+                    BranchRoute::Expert => Some("branch/expert_bg.png"),
+                    BranchRoute::Master => Some("branch/master_bg.png"),
+                };
+                let home = Rect { x: 1606.5, y: LANE_TOP + 64.5, w: 264.0, h: 84.0 };
+                // A change of route (BranchChange.anim): a nudge, then the old label slides out as
+                // the new one comes in, down for a better route and up for a worse one.
+                let change = stage.effects.branch_changed.filter(|(_, at)| (0.0..1.392).contains(&(time - at)));
+                let t = change.map_or(f32::MAX, |(_, at)| (time - at) as f32);
                 if let Some(colour) = colour {
-                    out.push(Self::picture(self.skin.picture(colour), Rect { x: LANE_LEFT, y: LANE_TOP + 7.0, w: DESIGN_W - LANE_LEFT, h: 200.0 }));
+                    let alpha = curve(&[(0.1, 0.0), (0.1665, 0.5)], t);
+                    out.push(
+                        Self::picture(self.skin.picture(colour), Rect { x: LANE_LEFT, y: LANE_TOP + 7.0, w: DESIGN_W - LANE_LEFT, h: 200.0 }).faded(alpha),
+                    );
                 }
-                out.push(Self::picture(self.skin.picture(label), Rect { x: 1606.5, y: LANE_TOP + 64.5, w: 264.0, h: 84.0 }));
+                let arriving = curve(&[(0.1, 0.0), (0.233, 1.0)], t);
+                let mut towards = 1.0;
+                if let Some((before, _)) = change {
+                    towards = if session.current_branch as u8 > before as u8 { 1.0 } else { -1.0 };
+                    let offset = curve(&[(0.0, 0.0), (0.1, 30.0), (0.233, -75.0)], t) * towards;
+                    out.push(Self::picture(self.skin.picture(label(before)), Rect { y: home.y + offset, ..home }).faded(1.0 - arriving));
+                }
+                let offset = curve(&[(0.1, 105.0), (0.233, 0.0)], t) * towards;
+                out.push(Self::picture(self.skin.picture(label(session.current_branch)), Rect { y: home.y + offset, ..home }).faded(arriving));
             }
             // #JPOSSCROLL moves the judge, and with it everything placed from it.
             let judge = (JUDGE_X + session.judge_shift.0 as f32, JUDGE_Y + session.judge_shift.1 as f32);
             if session.gogo {
                 let tint = self.skin.picture("gogo_time/lane_effect.png");
-                out.push(Self::picture(tint, Rect { x: 496.0, y: LANE_TOP + 109.5 - 97.5, w: 1424.0, h: 195.0 }));
+                // It opens from its middle line (GogoEntry.anim).
+                let height = 195.0 * curve(&[(0.0, 0.0), (0.1334, 1.0)], (time - session.gogo_started) as f32);
+                out.push(Self::picture(tint, Rect { x: 496.0, y: LANE_TOP + 109.5 - height / 2.0, w: 1424.0, h: height }));
             }
             let circle = self.skin.picture("lane/lane_hit_circle.png");
             out.push(Self::picture(circle, Rect { x: judge.0 - circle.width / 2.0, y: judge.1 - circle.height / 2.0, w: circle.width, h: circle.height }));
@@ -848,13 +961,25 @@ impl Player {
                 // Eight cels of 33.34 ms, four to a row.
                 let fire = self.skin.picture("gogo_time/fire.png");
                 let cel = ((time - session.gogo_started).max(0.0) / 0.03334) as usize % 8;
-                out.push(Self::part(fire, fire.cell(cel, 4, 8), Rect { x: judge.0 + 8.0 - 220.0, y: judge.1 - 1.0 - 220.0, w: 440.0, h: 440.0 }));
+                // It flares up large and settles at 1.351 of its size (GogoEntry.anim, GogoFire.anim).
+                let side = 440.0 * curve(&[(0.0667, 3.474), (0.3334, 1.351)], (time - session.gogo_started) as f32);
+                let rect = Rect { x: judge.0 + 8.0 - side / 2.0, y: judge.1 + 1.0 - side / 2.0, w: side, h: side };
+                out.push(Self::part(fire, fire.cell(cel, 4, 8), rect).faded(0.699));
             }
-            if let Some((judgment @ (Judgment::Good | Judgment::Ok), at)) = stage.judged
-                && at.elapsed() < Duration::from_millis(120)
-            {
-                let flash = self.skin.picture(if judgment == Judgment::Good { "hit_effect/hit_effect_good.png" } else { "hit_effect/hit_effect_ok.png" });
-                out.push(Self::picture(flash, Rect { x: judge.0 - flash.width / 2.0, y: judge.1 - flash.height / 2.0, w: flash.width, h: flash.height }));
+            // The face of the last hit, under the notes (HitFace.anim).
+            let hit = stage.effects.hit.as_ref().map(|hit| (hit, (time - hit.start) as f32)).filter(|(_, t)| (0.0..0.35).contains(t));
+            if let Some((hit, t)) = hit {
+                let flash = self.skin.picture(match (hit.good, hit.big) {
+                    (true, false) => "hit_effect/hit_effect_good.png",
+                    (true, true) => "hit_effect/hit_effect_good_big.png",
+                    (false, false) => "hit_effect/hit_effect_ok.png",
+                    (false, true) => "hit_effect/hit_effect_ok_big.png",
+                });
+                let alpha = curve(&[(0.0, 0.5), (0.0667, 1.0), (0.2833, 1.0), (0.35, 0.5)], t);
+                out.push(
+                    Self::picture(flash, Rect { x: judge.0 - flash.width / 2.0, y: judge.1 - flash.height / 2.0, w: flash.width, h: flash.height })
+                        .faded(alpha),
+                );
             }
 
             for bar in &stage.chart.bars {
@@ -887,9 +1012,22 @@ impl Player {
                 self.note_draws(&stage, note, time, judge, &mut out, &mut moji);
             }
             out.append(&mut moji);
+            if let Some((hit, t)) = hit.filter(|(_, t)| *t < 0.2) {
+                // The ring over the notes, four cels (HitRing*.anim; the game adds its light, here it covers).
+                let sheet = self.skin.picture(match (hit.good, hit.big) {
+                    (true, false) => "hit_effect/outer_good.png",
+                    (true, true) => "hit_effect/outer_good_big.png",
+                    (false, false) => "hit_effect/outer_ok.png",
+                    (false, true) => "hit_effect/outer_ok_big.png",
+                });
+                let cel = [0.0545, 0.0727, 0.0909].iter().filter(|at| t >= **at).count();
+                let source = sheet.cell(cel, 4, 4);
+                let rect = Rect { x: judge.0 - source.w / 2.0, y: judge.1 - source.h / 2.0, w: source.w, h: source.h };
+                out.push(Self::part(sheet, source, rect).faded(curve(&[(0.1667, 1.0), (0.2, 0.0)], t)));
+            }
             stage.draw_from = draw_from;
 
-            self.hud_draws(&stage, judge, &mut out);
+            self.hud_draws(&stage, time, judge, &mut out);
 
             let s = &stage.session;
             out.push(Draw::Text { text: stage.title.clone(), x: 40.0, y: 40.0, size: 56.0, color: white });
@@ -931,8 +1069,18 @@ impl Player {
             }
         }
 
+        if self.stage.is_some() && self.has_button() {
+            out.push(Draw::Fill { rect: BUTTON, color: rgba(0xffffff26).into() });
+            let label = if self.clock.running() { "PAUSE" } else { "PLAY" };
+            out.push(text(label.into(), BUTTON.x + 26.0, BUTTON.y + 14.0, 40.0, white));
+        }
+        // A browser holds the sound until the user does something on the page.
+        if self.clock.running() && self.audio.as_ref().is_some_and(Audio::waiting) {
+            out.push(text("Tap or press a key for sound".into(), 1060.0, 116.0, 36.0, rgb(0xffd45b).into()));
+        }
+
         let drift = self.drift.map(|drift| format!("   audio − clock {:+.1} ms", drift * 1000.0)).unwrap_or_default();
-        out.push(text(format!("t {time:8.3} s{drift}"), 40.0, DESIGN_H - 150.0, 32.0, rgb(0x9a9a9a).into()));
+        out.push(text(format!("t {time:8.3} s{drift}"), 1060.0, 66.0, 24.0, rgb(0x9a9a9a).into()));
         let interval = self.stats.interval.recent();
         out.push(text(
             format!(
@@ -943,9 +1091,9 @@ impl Player {
                 self.stats.paint.borrow().recent(),
                 self.stats.draws
             ),
-            40.0,
-            DESIGN_H - 100.0,
-            32.0,
+            1060.0,
+            36.0,
+            24.0,
             rgb(0x7ddc7d).into(),
         ));
         out
@@ -1142,6 +1290,22 @@ impl Render for Player {
 
         window.request_animation_frame();
 
+        // Neighbours drawn equally opaque share an element.
+        let mut layers: Vec<(f32, Vec<Draw>)> = Vec::new();
+        let mut current = None;
+        for draw in draws {
+            let layer = draw.layer();
+            if layer == 0 {
+                continue;
+            }
+            if current.replace(layer) != Some(layer) {
+                layers.push((f32::from(layer) / 32.0, Vec::new()));
+            }
+            layers.last_mut().expect("pushed above").1.push(draw);
+        }
+        let last = layers.len().saturating_sub(1);
+        let spent = Rc::new(std::cell::Cell::new(Duration::ZERO));
+
         let paint_times = self.stats.paint.clone();
         let wake = cx.listener(|this: &mut Self, event: &gpui::MouseDownEvent, _, cx| this.pointer_down(event, cx));
         let layout = self.layout.clone();
@@ -1151,20 +1315,27 @@ impl Render for Player {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key_down))
             .on_mouse_down(gpui::MouseButton::Left, wake)
-            .child(
-                canvas(
+            .children(layers.into_iter().enumerate().map(|(i, (opacity, draws))| {
+                let (layout, paint_times, spent) = (layout.clone(), paint_times.clone(), spent.clone());
+                let layer = canvas(
                     |_, _, _| (),
                     move |bounds, _, window, cx| {
                         let start = Instant::now();
                         layout.set(paint(bounds, draws, window, cx));
-                        if measuring {
-                            paint_times.borrow_mut().push(start.elapsed());
+                        spent.set(spent.get() + start.elapsed());
+                        if measuring && i == last {
+                            paint_times.borrow_mut().push(spent.get());
                         }
                     },
-                )
-                .size_full(),
-            )
+                );
+                div().absolute().size_full().opacity(opacity).child(layer.size_full())
+            }))
     }
+}
+
+/// Seconds since something happened, if it has.
+fn since(at: Option<Instant>) -> Option<f32> {
+    at.map(|at| at.elapsed().as_secs_f32())
 }
 
 /// Paints the list into the element's bounds: the design scaled to fit, centred.
@@ -1182,7 +1353,7 @@ fn paint(bounds: Bounds<Pixels>, draws: Vec<Draw>, window: &mut Window, cx: &mut
     for draw in draws {
         match draw {
             Draw::Fill { rect, color } => window.paint_quad(fill(to_bounds(rect), color)),
-            Draw::Sprite { image, image_size, source, rect } => {
+            Draw::Sprite { image, image_size, source, rect, .. } => {
                 // paint_image draws the part of the image inside `bounds`: the whole picture is
                 // placed so that the sprite's rectangle falls on the target.
                 let (sx, sy) = (rect.w / source.w, rect.h / source.h);

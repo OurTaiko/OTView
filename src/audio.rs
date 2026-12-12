@@ -105,4 +105,8 @@ impl Audio {
 
     /// A browser's audio waits for a key or a click; the desktop's does not.
     pub fn wake(&self) {}
+
+    pub fn waiting(&self) -> bool {
+        false
+    }
 }

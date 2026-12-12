@@ -23,8 +23,11 @@ mod audio;
 mod audio;
 #[cfg(target_family = "wasm")]
 mod bridge;
+mod effects;
 mod player;
 mod skin;
+#[cfg(target_family = "wasm")]
+mod touch;
 
 use std::path::PathBuf;
 
@@ -212,14 +215,17 @@ fn run(app: gpui::Application, options: Options) {
             ..Default::default()
         };
         cx.open_window(window, |window, cx| {
-            cx.new(|cx| {
+            let player = cx.new(|cx| {
                 let player = open(options, cx).unwrap_or_else(|error| {
                     say!("{error:#}");
                     std::process::exit(1);
                 });
                 window.focus(&player.focus, cx);
                 player
-            })
+            });
+            #[cfg(target_family = "wasm")]
+            touch::listen(player.downgrade(), cx.to_async());
+            player
         })
         .detach_and_log_err(cx);
         if activate {

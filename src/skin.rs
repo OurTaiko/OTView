@@ -40,13 +40,18 @@ pub struct Picture {
 
 impl Picture {
     /// From the PNG's bytes and, for a sprite sheet, the text of the Unity `.meta` beside it.
-    pub fn decode(png: &[u8], meta: Option<&str>, mirrored: bool) -> Result<Picture> {
+    pub fn decode(png: &[u8], meta: Option<&str>, mirrored: bool, tint: Option<[u32; 3]>) -> Result<Picture> {
         let mut data = image::load_from_memory_with_format(png, image::ImageFormat::Png)?.into_rgba8();
         if mirrored {
             image::imageops::flip_horizontal_in_place(&mut data);
         }
         // gpui keeps images as BGRA.
         for pixel in data.chunks_exact_mut(4) {
+            if let Some(tint) = tint {
+                for (value, tint) in pixel.iter_mut().zip(tint) {
+                    *value = (u32::from(*value) * tint / 255) as u8;
+                }
+            }
             pixel.swap(0, 2);
         }
         let (width, height) = (data.width() as f32, data.height() as f32);
@@ -157,6 +162,16 @@ pictures![
     "branch/master.png",
     "branch/expert_bg.png",
     "branch/master_bg.png",
+    "branch/level_up.png",
+    "branch/level_down.png",
+    "hit_effect/hit_effect_good_big.png",
+    "hit_effect/hit_effect_ok_big.png",
+    "hit_effect/outer_good.png",
+    "hit_effect/outer_good_big.png",
+    "hit_effect/outer_ok.png",
+    "hit_effect/outer_ok_big.png",
+    "gauge/hit_effect.png",
+    "../global/overlay/touch_drum.png",
 ];
 
 /// The pictures that are sprite sheets cut by the Unity `.meta` beside them.
@@ -164,6 +179,9 @@ const SHEETS: [&str; 3] = ["notes/notes_atlas.png", "notes/moji.png", "lane/lane
 /// The pictures also kept mirrored, under their name with MIRRORED after it (the drum's right half).
 const BOTH_WAYS: [&str; 2] = ["lane/drum_don.png", "lane/drum_kat.png"];
 pub const MIRRORED: &str = "#mirrored";
+/// The burst on the soul is a white picture the game tints: gpui cannot, so it is kept in each colour.
+const TINTED: &str = "gauge/hit_effect.png";
+const TINTS: [(&str, [u32; 3]); 3] = [("#yellow", [253, 249, 0]), ("#orange", [255, 161, 0]), ("#red", [230, 41, 55])];
 
 /// The font the browser build draws its text with (Latin only), from the game's checkout.
 #[cfg(target_family = "wasm")]
@@ -206,9 +224,14 @@ impl Skin {
     fn decode(files: Vec<(&[u8], Option<&str>)>, sounds: PathBuf) -> Result<Skin> {
         let mut pictures = HashMap::new();
         for ((png, meta), name) in files.into_iter().zip(PICTURES) {
-            pictures.insert(name.to_string(), Picture::decode(png, meta, false).with_context(|| format!("decoding {name}"))?);
+            pictures.insert(name.to_string(), Picture::decode(png, meta, false, None).with_context(|| format!("decoding {name}"))?);
             if BOTH_WAYS.contains(name) {
-                pictures.insert(format!("{name}{MIRRORED}"), Picture::decode(png, None, true)?);
+                pictures.insert(format!("{name}{MIRRORED}"), Picture::decode(png, None, true, None)?);
+            }
+            if *name == TINTED {
+                for (suffix, tint) in TINTS {
+                    pictures.insert(format!("{name}{suffix}"), Picture::decode(png, None, false, Some(tint))?);
+                }
             }
         }
         Ok(Skin { pictures, sounds })

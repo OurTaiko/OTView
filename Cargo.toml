@@ -10,8 +10,7 @@ publish = false
 
 [dependencies]
 # The chart model, the scroll and the canonical text: TJAParser-Rust, at the version of the C#
-# TJAParser the wrapper is built with. (Its own parser is not what reads the charts here: the
-# wrapper calls the C# one, which the game's judging needs anyway.)
+# TJAParser the comparison tests are built with.
 ourtaiko-tja = { package = "ourtaiko-tjaparser", git = "https://github.com/OurTaiko/TJAParser-Rust.git", tag = "v0.24.0" }
 # Reading (TJAParser-Rust) and judging, both in Rust: the player takes no .NET along. The game's
 # C# is only in crates/play's tests (through crates/tjaparser), which compare the two.
@@ -37,7 +36,7 @@ wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 js-sys = "0.3"
 web-sys = { version = "0.3", features = [
-    "console", "Location", "Window", "MessageEvent", "EventTarget",
+    "console", "Location", "Window", "MessageEvent", "EventTarget", "PointerEvent", "AddEventListenerOptions",
     "AudioContext", "BaseAudioContext", "AudioContextState", "AudioBuffer", "AudioBufferSourceNode",
     "AudioScheduledSourceNode", "AudioNode", "AudioParam", "AudioDestinationNode", "GainNode",
 ] }

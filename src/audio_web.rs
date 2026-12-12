@@ -177,6 +177,11 @@ impl Audio {
         self.drum_gain.gain().set_value(master * volume);
     }
 
+    /// Whether the browser still holds the context.
+    pub fn waiting(&self) -> bool {
+        !self.running()
+    }
+
     /// A browser holds the context until a key or a click: asked for at each one.
     pub fn wake(&self) {
         if !self.running() {
