@@ -7,7 +7,7 @@ use ourtaiko_tja::{BranchRoute, ChartNote, TaikoChart, TjaError};
 
 use crate::call;
 
-const HEADER: usize = 24;
+const HEADER: usize = 26;
 const EVENT_SIZE: usize = 5;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -80,6 +80,9 @@ pub struct PlaySession {
     pub judge_shift: (f64, f64),
     /// The gauge's clear line, 0–1; 0 until the play is first advanced.
     pub clear_threshold: f64,
+    pub bpm: f64,
+    /// The notes' face: 0 at rest, 1 open, 2 angry, 3 closed.
+    pub face: u8,
     /// Notes that left the lane: hit, popped or exploded. A missed note is not one.
     pub gone: Vec<bool>,
     pub long_hits: Vec<i32>,
@@ -138,6 +141,8 @@ impl PlaySession {
             lane_alpha: 1.0,
             judge_shift: (0.0, 0.0),
             clear_threshold: 0.0,
+            bpm: 0.0,
+            face: 0,
             gone: vec![false; chart.notes.len()],
             long_hits: vec![0; chart.notes.len()],
             presses: Vec::new(),
@@ -182,6 +187,8 @@ impl PlaySession {
         self.lane_alpha = answer[20];
         self.judge_shift = (answer[21], answer[22]);
         self.clear_threshold = answer[23];
+        self.bpm = answer[24];
+        self.face = answer[25] as u8;
         let mut judged = Vec::new();
         for event in answer[HEADER..].chunks_exact(EVENT_SIZE).take(answer[17] as usize) {
             let (index, flags) = (event[1] as usize, event[3] as u32);

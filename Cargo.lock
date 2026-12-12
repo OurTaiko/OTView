@@ -3531,10 +3531,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "ourtaiko-view"
+name = "ourusttaiko"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "flate2",
  "gpui",
  "gpui_platform",
  "image",

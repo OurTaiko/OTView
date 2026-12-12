@@ -163,6 +163,7 @@ macro_rules! judged {
 /// The two plays after a step: what they keep, what the step judged, and which notes they show.
 fn compare(
     routes: bool,
+    time: f64,
     what: &str,
     text: &str,
     sharp: &tjaparser::PlaySession,
@@ -175,6 +176,8 @@ fn compare(
     // decides the earlier branches without any: there (`routes` false) its own is_shown is not
     // the game's, and is left out.
     let shown = |f: &dyn Fn(usize) -> bool| (0..sharp_chart.notes.len()).map(|i| if routes && f(i) { '1' } else { '0' }).collect::<String>();
+    let (tempo, face) = (rust.bpm_at(time), rust.face_at(time) as u8);
+    assert!(sharp.bpm == tempo && sharp.face == face, "{what}: the tempo is {} and the face {} in C#, {tempo} and {face} in Rust\n{text}", sharp.bpm, sharp.face);
     let (sharp_shown, rust_shown) = (shown(&|i| sharp.is_shown(&sharp_chart.notes[i], sharp_chart)), shown(&|i| rust.is_shown(&rust.chart().notes[i])));
     if state!(sharp) != state!(rust) || a != b || sharp_shown != rust_shown {
         panic!("{what}\n--- chart\n{text}\n--- C#\n{}\n{a:?}\nshown {sharp_shown}\n--- Rust\n{}\n{b:?}\nshown {rust_shown}", state!(sharp), state!(rust));
@@ -221,6 +224,7 @@ fn every_step_matches_the_games_play_session() {
     // What the plays ran into, so that an agreement over nothing does not pass: mines hit, Ad-Libs hit,
     // Kadons completed, balloons popped, plays ending on Expert and on Master, level holds, 可s, misses.
     let mut seen = [0u64; 9];
+    let mut faces = [0u64; 4];
     for seed in 0..400u64 {
         let text = chart(seed);
         let course = text.lines().find_map(|line| line.strip_prefix("COURSE:")).unwrap();
@@ -261,11 +265,12 @@ fn every_step_matches_the_games_play_session() {
                     let (ra, ja) = a.hit(ka, at);
                     let (rb, jb) = b.hit(ka, at);
                     assert_eq!(format!("{ra:?}"), format!("{rb:?}"), "{what}: the press at {at} ka {ka}\n{text}");
-                    compare(routes, &format!("{what}: after the press at {at} ka {ka}"), &text, &a, &sharp.chart, &b, judged!(ja), judged!(jb));
+                    compare(routes, at, &format!("{what}: after the press at {at} ka {ka}"), &text, &a, &sharp.chart, &b, judged!(ja), judged!(jb));
                     steps += 1;
                 }
                 let (ja, jb) = (a.advance(time, auto), b.advance(time, auto));
-                compare(routes, &format!("{what}: advanced to {time}"), &text, &a, &sharp.chart, &b, judged!(ja), judged!(jb));
+                compare(routes, time, &format!("{what}: advanced to {time}"), &text, &a, &sharp.chart, &b, judged!(ja), judged!(jb));
+                faces[b.face_at(time) as usize] += 1;
                 steps += 1;
             }
             let notes = &rust.chart.notes;
@@ -327,7 +332,7 @@ fn every_step_matches_the_games_play_session() {
                 assert_eq!(a.presses, b.presses, "seed {seed} replay at {time}");
                 a.presses.clear();
                 b.presses.clear();
-                compare(true, &format!("seed {seed} replay: advanced to {time}\n{record}"), &text, &a, &sharp.chart, &b, judged!(ja), judged!(jb));
+                compare(true, time, &format!("seed {seed} replay: advanced to {time}\n{record}"), &text, &a, &sharp.chart, &b, judged!(ja), judged!(jb));
                 steps += 1;
             }
             let (sa, sb) = (a.summary(), b.summary());
@@ -339,6 +344,7 @@ fn every_step_matches_the_games_play_session() {
         "mines hit {}, Ad-Libs hit {}, Kadons {}, balloons popped {}, ended on Expert {} and Master {}, level held {}, 可 {}, 不可 {}",
         seen[0], seen[1], seen[2], seen[3], seen[4], seen[5], seen[6], seen[7], seen[8]
     );
+    assert!(faces.iter().all(|count| *count > 100), "a face was hardly shown: {faces:?}");
     assert!(seen.iter().all(|count| *count > 20), "something was hardly played: {seen:?}");
     assert!(charts > 200 && plays > 800, "too few charts were read: {charts} charts, {plays} plays");
 }

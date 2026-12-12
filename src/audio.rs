@@ -1,5 +1,5 @@
 //! Sound on the desktop, through rodio: the song on a sink that is sought to the chart clock
-//! and played, and the drum sounds decoded once and mixed in on each hit. `volume` 0 (--mute)
+//! and played, and the drum's and the other sounds decoded once and mixed in. `volume` 0 (--mute)
 //! keeps the whole path running without a sound.
 
 use std::fs::File;
@@ -16,8 +16,8 @@ type Effect = Buffered<Decoder<BufReader<File>>>;
 pub struct Audio {
     stream: OutputStream,
     song: Option<(PathBuf, Sink)>,
-    don: Option<Effect>,
-    ka: Option<Effect>,
+    /// In the order of skin::SOUNDS.
+    effects: Vec<Option<Effect>>,
     volume: f32,
     /// The song's playback rate; its pitch goes with it.
     rate: f64,
@@ -45,7 +45,7 @@ impl Audio {
             }
         };
         let effect = |name: &str| decode(&sounds.join(name)).map(Source::buffered).map_err(|e| eprintln!("{e:#}")).ok();
-        Ok(Audio { don: effect("don.ogg"), ka: effect("ka.ogg"), stream, song, volume, rate, playing: false })
+        Ok(Audio { effects: crate::skin::SOUNDS.iter().map(|name| effect(name)).collect(), stream, song, volume, rate, playing: false })
     }
 
     /// Keeps the song in step with the chart clock: playing from `time` while the clock runs
@@ -97,8 +97,9 @@ impl Audio {
         self.song.as_ref().filter(|(_, sink)| self.playing && !sink.empty()).map(|(_, sink)| sink.get_pos().as_secs_f64() * self.rate)
     }
 
-    pub fn hit(&self, ka: bool) {
-        if let Some(effect) = if ka { &self.ka } else { &self.don } {
+    /// Plays one of skin::SOUNDS.
+    pub fn play(&self, sound: usize) {
+        if let Some(effect) = &self.effects[sound] {
             self.stream.mixer().add(effect.clone().amplify(self.volume));
         }
     }

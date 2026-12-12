@@ -10,21 +10,23 @@ use std::time::Duration;
 use gpui::{
     App, Bounds, Context, Corners, FocusHandle, Hsla, KeyDownEvent, Pixels, RenderImage, SharedString, TextAlign, TextRun, Window, canvas, div, fill, point,
     prelude::*, px, rgb, rgba, size,
+    Rgba,
 };
-use ourtaiko_play::{Judgment, Loaded, PlaySession};
+use ourtaiko_play::{Face, Judgment, Loaded, PlaySession};
 use ourtaiko_tja::TjaError;
 use ourtaiko_tja::scoring::ShinuchiScoring;
 use ourtaiko_tja::scroll::{self, MEASURE_WIDTH, ScrollClockTimeline};
-use ourtaiko_tja::{BranchRoute, ChartNote, NoteKind, TaikoChart};
+use ourtaiko_tja::{BranchRoute, NoteKind, TaikoChart};
 // std's Instant is not there in a browser; web-time's is std's own on every other target.
 use web_time::Instant;
 
 use crate::Options;
 use crate::audio::Audio;
+use crate::backdrop::{Backdrop, Follow, Painted};
 #[cfg(target_family = "wasm")]
 use crate::bridge;
-use crate::effects::{ARC_SECONDS, Effects, arc, curve, stretch};
-use crate::skin::{Picture, Rect, Skin};
+use crate::effects::{ARC_SECONDS, Effects, arc, ball, cells, curve, stretch};
+use crate::skin::{self, Picture, Rect, Skin};
 
 /// The 1920×1080 design the game is laid out in; the window shows it scaled, letterboxed.
 const DESIGN_W: f32 = 1920.0;
@@ -34,7 +36,6 @@ const DESIGN_H: f32 = 1080.0;
 const JUDGE_X: f32 = 618.0;
 const LANE_TOP: f32 = 276.0;
 const LANE_HEIGHT: f32 = 264.0;
-const NOTE_LANE_HEIGHT: f32 = 216.0;
 const JUDGE_Y: f32 = LANE_TOP + 110.0;
 const LANE_LEFT: f32 = 498.0;
 const NOTE_SIZE: f32 = 192.0;
@@ -44,16 +45,17 @@ const MOJI_DROP: f32 = 209.0 - 14.0 + 24.0 - NOTE_SIZE / 2.0;
 const GAUGE_CELLS: i32 = 50;
 const GAUGE_CELL: f32 = 21.0;
 const GAUGE_LEFT: f32 = 738.0;
-/// How long a struck drum half stays lit, and a long note's counter stays after its last hit.
+/// How long a struck drum half stays lit.
 const DRUM_FLASH: Duration = Duration::from_millis(120);
-const COUNTER_STAYS: Duration = Duration::from_millis(750);
 const NOTES: &str = "notes/notes_atlas.png";
 /// The on-screen drum for touch and mouse (the game's DrumPad): half a drum at the bottom edge.
 /// Inside its ellipse is don and everywhere else ka, left and right of the middle.
 const PAD_RADII: (f32, f32) = (0.262 * DESIGN_W, 0.242 * DESIGN_W);
 const PAD: &str = "../global/overlay/touch_drum.png";
-/// Starts and pauses the play: a phone has no space bar. A host page has controls of its own.
-const BUTTON: Rect = Rect { x: 1740.0, y: 104.0, w: 150.0, h: 76.0 };
+/// Starts and pauses the play, where the game has it: a phone has no space bar. A host page has
+/// controls of its own. A finger may miss the picture by a little.
+const BUTTON: Rect = Rect { x: 24.0, y: 0.0, w: 72.0, h: 72.0 };
+const BUTTON_REACH: f32 = 24.0;
 /// Seconds of chart time before the audio starts.
 pub const LEAD_IN: f64 = 2.0;
 /// The play is over this long after the last note (the game's SongEnd).
@@ -65,7 +67,17 @@ const RESYNC: f64 = 0.1;
 enum Draw {
     Fill { rect: Rect, color: Hsla },
     Sprite { image: Arc<RenderImage>, image_size: (f32, f32), source: Rect, rect: Rect, alpha: f32 },
-    Text { text: SharedString, x: f32, y: f32, size: f32, color: Hsla },
+    /// One line, its box `y` to `y` + 1.2 × `size`; outlined, it is read on any background.
+    Text { text: SharedString, x: f32, y: f32, size: f32, color: Hsla, outlined: bool },
+    /// The song's name and what is under it: to the left of `right`, in the game's title font,
+    /// no wider than `width`.
+    Title { text: SharedString, right: f32, middle: f32, size: f32, width: f32 },
+}
+
+impl From<Painted> for Draw {
+    fn from(Painted { image, image_size, source, rect, alpha }: Painted) -> Draw {
+        Draw::Sprite { image, image_size, source, rect, alpha }
+    }
 }
 
 impl Draw {
@@ -167,6 +179,7 @@ struct Stage {
     session: PlaySession,
     clocks: ScrollClockTimeline,
     title: SharedString,
+    subtitle: SharedString,
     /// The chart's content hash, as TJAParser gives it.
     hash: String,
     /// The route every branch is played on; None judges the chart's conditions.
@@ -188,8 +201,6 @@ struct Stage {
     struck: [Option<Instant>; 4],
     /// The hand autoplay strikes with next.
     right_hand: bool,
-    /// The long note last hit, and when.
-    rolled: Option<(usize, Instant)>,
     effects: Effects,
     /// Whether the rim was struck last: a roll's flying notes take its colour.
     last_ka: bool,
@@ -209,6 +220,7 @@ impl Stage {
             last_ka: false,
             clocks: ScrollClockTimeline::new(&chart),
             title: chart.title.clone().into(),
+            subtitle: chart.subtitle.trim_start_matches("--").trim_start_matches("++").to_string().into(),
             session,
             scoring: parsed.scoring.clone(),
             hash: parsed.hash.clone(),
@@ -224,7 +236,6 @@ impl Stage {
             timing: None,
             struck: [None; 4],
             right_hand: false,
-            rolled: None,
         })
     }
 
@@ -248,7 +259,6 @@ impl Stage {
         self.judged = None;
         self.timing = None;
         self.struck = [None; 4];
-        self.rolled = None;
         self.effects = Effects::at_rest(&self.session);
     }
 
@@ -265,7 +275,7 @@ impl Stage {
         for event in judged {
             self.effects.judge(event, &self.chart, &self.session, time, self.last_ka);
             if event.judgment == Judgment::Roll {
-                self.rolled = Some((event.note, Instant::now()));
+                // (Counted by the effects.)
             } else if !event.missed {
                 // (A note nobody hit says nothing.)
                 self.judged = Some((event.judgment, Instant::now()));
@@ -287,6 +297,13 @@ impl Stage {
 pub struct Player {
     options: Options,
     skin: Skin,
+    pub backdrop: Backdrop,
+    /// Whether the numbers about frames and the play are on screen (the I key, `--info`).
+    info: bool,
+    /// Whether every picture has been sent to the GPU.
+    pub warmed: bool,
+    /// Whether the title's font is there: a page fetches it.
+    pub title_font: bool,
     audio: Option<Audio>,
     stage: Option<Stage>,
     clock: Clock,
@@ -324,8 +341,12 @@ impl Player {
         }
         let speed = options.speed;
         Player {
+            info: options.info,
             options,
             skin,
+            backdrop: Backdrop::default(),
+            warmed: false,
+            title_font: cfg!(not(target_family = "wasm")),
             audio,
             stage: None,
             clock: Clock { base: -LEAD_IN, anchor: None, rate: speed },
@@ -346,6 +367,13 @@ impl Player {
 
     /// Puts a chart on, at the start of its lead-in.
     pub fn open(&mut self, chart: Loaded, auto: bool, running: bool) -> Result<(), TjaError> {
+        if chart.chart.notes.iter().any(|note| note.kind == NoteKind::Kusudama)
+        {
+            self.warmed = false;
+            if let Err(error) = self.skin.load_ball() {
+                say!("{error:#}");
+            }
+        }
         self.stage = Some(Stage::new(chart, self.options.route, auto, self.options.speed)?);
         self.rewind(running);
         Ok(())
@@ -365,6 +393,7 @@ impl Player {
             audio.stop();
         }
         self.clock.set(from, running);
+        self.backdrop.restart();
         self.drift = None;
         self.browsing = false;
     }
@@ -462,6 +491,11 @@ impl Player {
                 }
                 return;
             }
+            "i" if !event.is_held => {
+                self.info = !self.info;
+                cx.notify();
+                return;
+            }
             "r" if !event.is_held => {
                 self.rewind(true);
                 return;
@@ -491,8 +525,31 @@ impl Player {
         stage.last_ka = ka;
         stage.struck[usize::from(ka) * 2 + usize::from(right)] = Some(Instant::now());
         stage.show(&judged, time);
+        if stage.effects.take_rolled() > 0 {
+            self.backdrop.throw();
+        }
+        self.sound_strike(ka, &judged);
+    }
+
+    /// The drum's sound, and what else a step makes heard: a balloon or the kusudama bursting,
+    /// the combo called out.
+    fn sound_strike(&mut self, ka: bool, judged: &[ourtaiko_play::Judged]) {
         if let Some(audio) = &self.audio {
-            audio.hit(ka);
+            audio.play(if ka { skin::KA } else { skin::DON });
+        }
+        self.sound_results(judged);
+    }
+
+    fn sound_results(&mut self, judged: &[ourtaiko_play::Judged]) {
+        let (Some(audio), Some(stage)) = (&self.audio, &mut self.stage) else { return };
+        for event in judged.iter().filter(|event| event.judgment == Judgment::Roll) {
+            let note = &stage.chart.notes[event.note];
+            if note.is_balloon() && stage.session.long_hits[event.note] == note.balloon_hits {
+                audio.play(if note.kind == NoteKind::Kusudama { skin::KUSUDAMA_POP } else { skin::BALLOON_POP });
+            }
+        }
+        if let Some(voice) = stage.effects.unheard.take().and_then(skin::combo_voice) {
+            audio.play(voice);
         }
     }
 
@@ -522,7 +579,8 @@ impl Player {
             return;
         }
         let (x, y) = ((x - left) / scale, (y - top) / scale);
-        if self.has_button() && (BUTTON.x..BUTTON.x + BUTTON.w).contains(&x) && (BUTTON.y..BUTTON.y + BUTTON.h).contains(&y) {
+        let on = |from: f32, length: f32, at: f32| (from - BUTTON_REACH..from + length + BUTTON_REACH).contains(&at);
+        if self.has_button() && on(BUTTON.x, BUTTON.w, x) && on(BUTTON.y, BUTTON.h, y) {
             self.toggle();
         } else {
             let (dx, dy) = ((x - DESIGN_W / 2.0) / PAD_RADII.0, (DESIGN_H - y) / PAD_RADII.1);
@@ -560,22 +618,27 @@ impl Player {
             stage.last_ka = ka;
             stage.struck[usize::from(ka) * 2 + usize::from(right)] = Some(Instant::now());
             if let Some(audio) = &self.audio {
-                audio.hit(ka);
+                audio.play(if ka { skin::KA } else { skin::DON });
             }
         }
         stage.show(&judged, time);
-        for event in judged {
+        for event in &judged {
             if stage.auto && !event.missed {
                 // Autoplay strikes with alternate hands.
                 let ka = stage.chart.notes[event.note].is_ka();
                 stage.struck[usize::from(ka) * 2 + usize::from(stage.right_hand)] = Some(Instant::now());
                 stage.right_hand = !stage.right_hand;
                 if let Some(audio) = &self.audio {
-                    audio.hit(ka);
+                    audio.play(if ka { skin::KA } else { skin::DON });
                 }
             }
         }
-        if time > stage.end_time() {
+        let over = time > stage.end_time();
+        for _ in 0..stage.effects.take_rolled().min(1) {
+            self.backdrop.throw();
+        }
+        self.sound_results(&judged);
+        if over {
             self.finish();
         }
         time
@@ -671,9 +734,26 @@ impl Player {
     }
 
     /// A note's sprites into `out`, and its text (the strip under the lane) into `moji`.
-    fn note_draws(&self, stage: &Stage, note: &ChartNote, time: f64, judge: (f32, f32), out: &mut Vec<Draw>, moji: &mut Vec<Draw>) {
+    #[allow(clippy::too_many_arguments)]
+    fn note_draws(&self, stage: &Stage, index: usize, time: f64, judge: (f32, f32), face: Face, out: &mut Vec<Draw>, moji: &mut Vec<Draw>) {
+        let note = &stage.chart.notes[index];
         let atlas = self.skin.picture(NOTES);
         let clocks = &stage.clocks;
+        // Small notes rest with their mouths closed and big ones with them open; a note with no
+        // angry face opens its mouth instead.
+        let head = |name: &str, big: bool| {
+            let other = match face {
+                Face::Rest => None,
+                Face::Closed => big.then_some("Alternate"),
+                _ if big => None,
+                Face::Angry => Some("Angry"),
+                Face::Open => Some("Alternate"),
+            };
+            other.map(|other| format!("{name}{other}")).filter(|name| atlas.sprites.contains_key(name)).unwrap_or_else(|| match other {
+                Some("Angry") if atlas.sprites.contains_key(&format!("{name}Alternate")) => format!("{name}Alternate"),
+                _ => name.to_string(),
+            })
+        };
         let (x, y) = Self::place(judge, scroll::distance(note, time, clocks, MEASURE_WIDTH));
         let half = NOTE_SIZE / 2.0;
         let mut text = |x: f32| {
@@ -697,7 +777,8 @@ impl Player {
                 NoteKind::Kadon => "Note16",
                 _ => return,
             };
-            out.extend(Self::sprite(atlas, name, x - half, y - half));
+            let big = matches!(note.kind, NoteKind::BigDon | NoteKind::BigKa | NoteKind::Kadon);
+            out.extend(Self::sprite(atlas, &head(name, big), x - half, y - half));
             text(x);
             return;
         }
@@ -706,13 +787,24 @@ impl Player {
             return;
         }
         if note.is_balloon() {
-            // A balloon waits at the judge while it is being hit.
+            // A balloon waits at the judge while it is being hit; its counter up, it has lost its
+            // tail and its text. The kusudama's ball takes the place of its note.
             let x = if time >= note.time { judge.0 } else { x };
-            out.extend(Self::sprite(atlas, "BalloonTail", x + half * 0.75, y - half));
-            out.extend(Self::sprite(atlas, if note.kind == NoteKind::Kusudama { "Note9" } else { "Note7" }, x - half, y - half));
-            if time < note.time {
+            let counted = [stage.effects.balloon, stage.effects.ball].iter().flatten().any(|long| long.note == index);
+            if note.kind == NoteKind::Kusudama {
+                if !counted {
+                    out.extend(Self::sprite(atlas, "Note9", x - half, y - half));
+                    text(x);
+                }
+                return;
+            }
+            // Its face is an eighth of its width left of the middle of both.
+            let shift = NOTE_SIZE * 12.0 / 128.0;
+            if !counted {
+                out.extend(Self::sprite(atlas, "BalloonTail", x + half - shift, y - half));
                 text(x);
             }
+            out.extend(Self::sprite(atlas, &head("Note7", false), x - half - shift, y - half));
             return;
         }
         let big = note.kind == NoteKind::BigRoll;
@@ -723,14 +815,14 @@ impl Player {
             out.push(Self::part(atlas, source, Rect { x, y: y - half, w: tail_x - x, h: NOTE_SIZE }));
         }
         out.extend(Self::sprite(atlas, if big { "RollTailBig" } else { "RollTailSmall" }, tail_x, tail_y - half));
-        out.extend(Self::sprite(atlas, if big { "Note6" } else { "Note5" }, x - half, y - half));
+        out.extend(Self::sprite(atlas, &head(if big { "Note6" } else { "Note5" }, big), x - half, y - half));
         text(x);
     }
 
     /// The soul gauge over the lane, as the game's SoulGaugeView lays it out: the empty cells (a
     /// narrow picture whose three flat runs are stretched), red cells up to the clear cell, gold
     /// ones from it, the クリア mark and 魂.
-    fn gauge_draws(&self, session: &PlaySession, out: &mut Vec<Draw>) {
+    fn gauge_draws(&self, session: &PlaySession, effects: &Effects, time: f64, out: &mut Vec<Draw>) {
         let top = |up: f32| LANE_TOP - up;
         let clear_cell = (session.clear_threshold * GAUGE_CELLS as f64).round() as i32;
         let shift = (clear_cell - 30) as f32 * GAUGE_CELL;
@@ -743,17 +835,42 @@ impl Player {
             out.push(Self::part(empty, Rect { x: from, y: 0.0, w: to - from, h: empty.height }, Rect { x, y: top(72.0), w: width, h: empty.height }));
             x += width;
         }
-        let filled = ((session.gauge * GAUGE_CELLS as f64).floor() as i32).clamp(0, GAUGE_CELLS);
+        let filled = cells(session);
         let cell_x = |cell: i32| GAUGE_LEFT + cell as f32 * GAUGE_CELL;
-        for cell in 0..filled.min(clear_cell - 1) {
+        // A cell just lit fades in over the empty one.
+        let lighting = effects.cell.filter(|(cell, at)| *cell == filled && (0.0..0.45).contains(&(time - at)));
+        let solid = if lighting.is_some() { filled - 1 } else { filled };
+        for cell in 0..solid.min(clear_cell - 1) {
             out.push(self.whole("gauge/1p_bar.png", cell_x(cell), top(27.0)));
         }
-        if session.is_clear {
+        if session.is_clear && !(lighting.is_some() && filled == clear_cell) {
             out.push(self.whole("gauge/bar_clear_transition.png", cell_x(clear_cell - 1), top(63.0)));
         }
-        for cell in clear_cell..filled {
+        for cell in clear_cell..solid {
             out.push(self.whole("gauge/bar_clear_top.png", cell_x(cell), top(60.0)));
             out.push(self.whole("gauge/bar_clear_bottom.png", cell_x(cell), top(26.0)));
+        }
+        // A full gauge is a rainbow: eight pictures of 75 ms, each fading into the next.
+        if let Some(full) = effects.full_since {
+            let t = (time - full).max(0.0);
+            let sheet = self.skin.picture(match session.clear_threshold {
+                line if line < 0.7 => "gauge/rainbow_easy.png",
+                line if line < 0.8 => "gauge/rainbow_normal.png",
+                _ => "gauge/rainbow_hard.png",
+            });
+            let shown = (t / 0.45).min(1.0) as f32;
+            let (step, next) = ((t / 0.075) as u64, (t / 0.075).fract() as f32);
+            let rect = Rect { x: 731.0, y: top(67.0), w: sheet.width, h: sheet.height / 8.0 };
+            out.push(Self::part(sheet, sheet.cell((step % 8) as usize, 1, 8), rect).faded(shown));
+            out.push(Self::part(sheet, sheet.cell(((step + 1) % 8) as usize, 1, 8), rect).faded(shown * next));
+        }
+        if let Some((cell, at)) = lighting {
+            let (name, y) = match cell.cmp(&clear_cell) {
+                std::cmp::Ordering::Less => ("gauge/1p_bar_fade.png", 27.0),
+                std::cmp::Ordering::Equal => ("gauge/bar_clear_transition_fade.png", 60.0),
+                std::cmp::Ordering::Greater => ("gauge/bar_clear_fade.png", 60.0),
+            };
+            out.push(self.whole(name, cell_x(cell - 1), top(y)).faded(((time - at) / 0.45) as f32));
         }
         // The cell dividers: full height from the clear cell on, only their lower part before it.
         let tick = self.skin.picture("gauge/tick.png");
@@ -765,7 +882,15 @@ impl Player {
             );
         }
         out.push(self.whole(if session.is_clear { "gauge/clear_ja.png" } else { "gauge/clear_dark_ja.png" }, 1350.0 + shift, top(74.0)));
+        if session.is_gauge_full {
+            let fire = self.skin.picture(&format!("gauge/tamashii_fire/{}.png", (time / 0.05).rem_euclid(8.0) as usize));
+            let side = fire.width * 0.75;
+            out.push(Self::picture(fire, Rect { x: 1877.0 - side / 2.0, y: top(73.0) - side / 2.0, w: side, h: side }));
+        }
         out.push(self.whole(if session.is_clear { "gauge/tamashii.png" } else { "gauge/tamashii_dark.png" }, 1790.0, top(74.0)));
+        if session.is_gauge_full && time.rem_euclid(0.2) < 0.1 {
+            out.push(self.whole("gauge/tamashii_overlay.png", 1790.0, top(74.0)).faded(0.5));
+        }
     }
 
     /// What is drawn over the lane's left end and above it: the cover with the difficulty, the
@@ -795,6 +920,18 @@ impl Player {
             let grown = since(stage.effects.combo_changed).map_or(0.0, stretch);
             self.number(sheet, s.combo.into(), |i, n| 401.0 - n * 26.0 + i * 52.0 - 6.0, LANE_TOP + 58.0 - grown, (64.0, 80.0 + grown), 1.0, out);
             out.push(self.whole(caption, 320.0, LANE_TOP + 136.0));
+            if s.combo >= 100 {
+                // Three rows of gleams rise and fade over the digits, one after another (ComboGlimmer.anim).
+                let gleam = self.skin.picture("combo/gleam.png");
+                for (row, (x, y)) in [(17.5, 0.0), (-20.0, 30.0), (55.0, 30.0)].into_iter().enumerate() {
+                    let t = (time - row as f64 / 6.0).rem_euclid(0.5) as f32;
+                    let alpha = curve(&[(0.086, 1.0), (0.25, 0.0)], t);
+                    for across in [0.0, 52.0, 104.0] {
+                        let rect = Rect { x: 320.0 + x + across, y: LANE_TOP + 39.0 + y - t * 60.0, w: gleam.width, h: gleam.height };
+                        out.push(Self::picture(gleam, rect).faded(alpha));
+                    }
+                }
+            }
         }
         out.push(self.whole("lane/lane_score_cover.png", 0.0, LANE_TOP + 12.0));
         let grown = since(stage.effects.score_changed).map_or(0.0, stretch);
@@ -806,7 +943,7 @@ impl Player {
             let alpha = curve(&[(0.0, 0.0), (0.05, 1.0), (0.3667, 1.0), (0.4467, 0.0)], t);
             let across = curve(&[(0.0, 30.0), (0.08, 0.0)], t);
             let up = curve(&[(0.2794, -58.5), (0.3454, -61.5), (0.3667, -61.5), (0.4467, -76.5)], t);
-            self.number("lane/score_number.png", *points, |i, n| digit(i, n) + across, LANE_TOP + 5.5 + up, (56.0, 64.0), alpha, out);
+            self.number("lane/score_number.png#added", *points, |i, n| digit(i, n) + across, LANE_TOP + 5.5 + up, (56.0, 64.0), alpha, out);
         }
 
         if let Some((judgment, at)) = stage.judged
@@ -822,33 +959,71 @@ impl Player {
             let t = at.elapsed().as_secs_f32();
             let height = picture.height * (1.0 + stretch(t) / 80.0);
             let rect = Rect { x: judge.0 - picture.width / 2.0, y: judge.1 - 90.0 - height, w: picture.width, h: height };
-            out.push(Self::picture(picture, rect));
+            out.push(Self::picture(picture, rect).faded(1.0 - t / 0.25));
         }
 
-        // A drumroll's hits so far, or the hits a balloon still needs, in a bubble over the judge.
-        if let Some((index, at)) = stage.rolled
-            && at.elapsed() < COUNTER_STAYS
+        // A drumroll's hits so far, in a fan over the drum; it goes a while after the last one.
+        if let Some(roll) = stage.effects.roll
+            && (0.0..2.698).contains(&(time - roll.last))
         {
-            let note = &stage.chart.notes[index];
-            let hits = s.long_hits[index];
-            if note.is_balloon() {
-                if !s.gone[index] {
-                    let (dx, dy) = (judge.0 - JUDGE_X, judge.1 - JUDGE_Y);
-                    out.push(self.whole("balloon/bubble.png", 589.0 + dx, LANE_TOP - 253.0 + dy));
-                    let left = |i: f32, n: f32| 723.0 + dx - n * 32.0 + i * 64.0;
-                    self.number("drumroll_counter/counter.png", (note.balloon_hits - hits).into(), left, LANE_TOP - 180.0 + dy, (77.0, 90.0), 1.0, out);
-                }
-            } else {
-                out.push(self.whole("drumroll_counter/bubble.png", 296.0, LANE_TOP - 271.0));
-                self.number("drumroll_counter/counter.png", hits.into(), |i, n| 520.0 - n * 40.0 + i * 80.0, LANE_TOP - 215.0, (96.0, 112.0), 1.0, out);
+            let t = (time - roll.last) as f32;
+            let (grown, alpha) = (stretch(t), curve(&[(2.532, 1.0), (2.698, 0.0)], t));
+            let hits = s.long_hits[roll.note].into();
+            out.push(self.whole("drumroll_counter/bubble.png", 296.0, LANE_TOP - 271.0).faded(alpha));
+            let left = |i: f32, n: f32| 520.0 - n * 40.0 + i * 80.0;
+            self.number("drumroll_counter/counter.png", hits, left, LANE_TOP - 215.0 - grown, (96.0, 112.0 + grown), alpha, out);
+        }
+        // The hits a balloon still needs over its body, which swells with each sixth of them and bursts.
+        if let Some(balloon) = stage.effects.balloon {
+            let (note, t) = (&stage.chart.notes[balloon.note], (time - balloon.last) as f32);
+            let shown = if balloon.popped.is_some() { t < 0.166 } else { time <= note.end_time };
+            if shown && t >= 0.0 {
+                let (dx, dy) = (judge.0 - JUDGE_X, judge.1 - JUDGE_Y);
+                let hits = s.long_hits[balloon.note];
+                let body = self.skin.picture("balloon/pop.png");
+                let (frame, alpha) = match balloon.popped {
+                    Some(_) => (7, 1.0 - t / 0.166),
+                    None => ([0, 2, 3, 4, 5, 6][(hits * 6 / note.balloon_hits.max(1)).clamp(0, 5) as usize], 1.0),
+                };
+                let rect = Rect { x: 645.0 + dx, y: LANE_TOP - 81.0 + dy, w: 384.0, h: 360.0 };
+                out.push(Self::part(body, body.cell(frame, 3, 9), rect).faded(alpha));
+                out.push(self.whole("balloon/bubble.png", 589.0 + dx, LANE_TOP - 253.0 + dy).faded(alpha));
+                let grown = stretch(t);
+                let left = |i: f32, n: f32| 723.0 + dx - n * 32.0 + i * 64.0;
+                let top = LANE_TOP - 180.0 + dy - grown;
+                self.number("drumroll_counter/counter.png", (note.balloon_hits - hits).into(), left, top, (77.0, 90.0 + grown), alpha, out);
             }
         }
-        // How early or late the last press was, by the drum (the game's TimingFeedback).
-        if let Some((offset, at)) = stage.timing
-            && at.elapsed() < Duration::from_millis(600)
+        // The combo called out on a scroll, at 50 and at each hundred (ComboAnnounceView).
+        if let Some((combo, at)) = stage.effects.called
+            && (0.0..1.7667).contains(&(time - at))
         {
-            let colour: Hsla = if offset < 0.0 { rgb(0x5bb8ff).into() } else { rgb(0xff7a5b).into() };
-            out.push(Draw::Text { text: format!("{offset:+.0} ms").into(), x: 330.0, y: LANE_TOP - 66.0, size: 44.0, color: colour });
+            let alpha = curve(&[(0.0, 0.0), (0.1, 1.0), (1.6667, 1.0), (1.7667, 0.0)], (time - at) as f32);
+            out.push(self.whole("combo/announce_bg_1p.png", 642.0 - 280.0, LANE_TOP - 144.0 - 120.0).faded(alpha));
+            let count = combo.to_string();
+            let n = count.len() as f32;
+            let (scale, pitch, first, text_x) = match count.len() {
+                0..=3 => (1.0, 64.0, 204.0 - 32.0 * (n - 1.0), 392.0),
+                4 => (0.85, 54.0, 134.0, 398.0),
+                _ => (0.85 * 4.0 / n, 54.0 * 4.0 / n, 296.0 - 54.0 * 4.0 / n * (n - 1.0), 398.0),
+            };
+            let (x, y) = (362.0, LANE_TOP - 196.0);
+            let digits = self.skin.picture("combo/announce_digit_1p.png");
+            for (i, digit) in count.bytes().enumerate() {
+                let rect = Rect { x: x + first + pitch * i as f32 - 52.0 * scale, y, w: 104.0 * scale, h: 104.0 };
+                out.push(Self::part(digits, digits.cell((digit - b'0') as usize, 1, 10), rect).faded(alpha));
+            }
+            let caption = self.skin.picture("combo/announce_text.png");
+            let rect = Rect { x: x + text_x - 84.0 * scale, y: y + 59.0, w: caption.width * scale, h: caption.height };
+            out.push(Self::picture(caption, rect).faded(alpha));
+        }
+        // How early or late the last press was, over the drum (the game's TimingFeedback); autoplay is never off.
+        if let Some((offset, at)) = stage.timing.filter(|_| !stage.auto)
+            && at.elapsed() < Duration::from_millis(450)
+        {
+            let color: Hsla = if offset < 0.0 { rgb(0x379bff).into() } else { rgb(0xff4b41).into() };
+            let text = format!("{}{:.0}ms", if offset < 0.0 { "-" } else { "+" }, offset.abs());
+            out.push(Draw::Text { text: text.into(), x: 356.0, y: LANE_TOP - 59.0, size: 38.0, color, outlined: true });
         }
         // Over the drum, whether a branch went to a better route or a worse one.
         if let Some((before, at)) = stage.effects.branch_changed
@@ -866,9 +1041,9 @@ impl Player {
             let pressed = stage.struck.iter().flatten().map(|at| at.elapsed().as_secs_f32()).fold(1.0, f32::min);
             let scale = curve(&[(0.0, 1.0), (0.07, 0.95), (0.14, 1.0)], pressed);
             let (w, h) = (DESIGN_W * scale, DESIGN_H * scale);
-            out.push(Self::picture(self.skin.picture(PAD), Rect { x: (DESIGN_W - w) / 2.0, y: DESIGN_H - h, w, h }));
+            out.push(Self::picture(self.skin.picture(PAD), Rect { x: (DESIGN_W - w) / 2.0, y: DESIGN_H - h, w, h }).faded(0.5));
         }
-        self.gauge_draws(s, out);
+        self.gauge_draws(s, &stage.effects, time, out);
         // Hit notes on their way to the soul, later ones on top, and the burst where one landed
         // (GaugeHitEffect.anim: yellow, orange, red while it grows and fades).
         let atlas = self.skin.picture(NOTES);
@@ -897,22 +1072,74 @@ impl Player {
         }
     }
 
+    /// A picture a few columns wide, all alike, over the lane's whole length. Only the middle ones are
+    /// stretched, as the outer ones would blend with the picture next to it in the GPU's atlas.
+    fn stretched(&self, name: &str, over: Rect) -> Draw {
+        let picture = self.skin.picture(name);
+        Self::part(picture, Rect { x: 3.0, y: 0.0, w: picture.width - 6.0, h: picture.height }, over)
+    }
+
+    /// The kusudama's ball over everything, from its first hit until it has opened and faded, or
+    /// until its time is over (KusudamaView).
+    fn ball_draws(&self, stage: &Stage, time: f64, out: &mut Vec<Draw>) {
+        let Some(long) = stage.effects.ball else { return };
+        let note = &stage.chart.notes[long.note];
+        let (shown, hit) = ((time - long.first) as f32, (time - long.last) as f32);
+        let popped = long.popped.map(|at| (time - at) as f32);
+        if shown < 0.0 || popped.map_or(time > note.end_time, |t| t >= ball::GONE) {
+            return;
+        }
+        let picture = self.skin.picture(&format!("kusudama/kusudama/{}.png", ball::open(popped)));
+        let size = ball::size(hit);
+        let (w, h) = (2040.0 * size, 1872.0 * size);
+        let rect = Rect { x: 960.0 - w / 2.0, y: -1527.0 + 936.0 - h / 2.0 + ball::drop(shown), w, h };
+        out.push(Self::picture(picture, rect).faded(ball::alpha(popped)));
+        out.push(self.whole("kusudama/renda.png", 780.0, 420.0 + ball::caption(shown)).faded(ball::caption_alpha(shown, popped)));
+        let left = note.balloon_hits - stage.session.long_hits[long.note];
+        if shown >= ball::DROP && popped.is_none() && left > 0 {
+            let grown = stretch(hit);
+            self.number("kusudama/counter.png", left.into(), |i, n| 960.0 - n * 120.0 + i * 240.0, 219.0 - grown, (240.0, 312.0 + grown), 1.0, out);
+        }
+    }
+
     /// Everything on screen at a chart time, back to front.
     fn draws(&mut self, time: f64) -> Vec<Draw> {
         let mut out = Vec::with_capacity(256 + self.options.stress);
-        let white: Hsla = gpui::white();
-        let grey: Hsla = rgb(0xbbbbbb).into();
-        let text = |text: String, x: f32, y: f32, size: f32, color: Hsla| Draw::Text { text: text.into(), x, y, size, color };
-        out.push(Draw::Fill { rect: Rect { x: 0.0, y: 0.0, w: DESIGN_W, h: DESIGN_H }, color: rgb(0x171717).into() });
+        // The stage's pictures are all painted once, under the rest, so that none is first sent to
+        // the GPU in the middle of the play.
+        if !self.warmed {
+            self.warmed = true;
+            out.extend(self.backdrop.pictures().map(Draw::from));
+            out.extend(self.skin.all().map(|picture| Self::part(picture, picture.whole(), Rect { x: 0.0, y: 0.0, w: 1.0, h: 1.0 })));
+        }
+        out.push(Draw::Fill { rect: Rect { x: 0.0, y: 0.0, w: DESIGN_W, h: DESIGN_H }, color: Rgba { r: 0.647, g: 0.173, b: 0.141, a: 1.0 }.into() });
+        let follow = match &self.stage {
+            Some(stage) => {
+                let s = &stage.session;
+                let gauge = s.gauge / s.clear_threshold;
+                Follow { time, bpm: s.bpm_at(time), clear: s.is_clear, full: s.is_gauge_full, dark: stage.effects.dark(), gauge }
+            }
+            None => Follow { time, bpm: 120.0, clear: false, full: false, dark: false, gauge: 0.0 },
+        };
+        let mut painted = Vec::new();
+        let shade = self.backdrop.draw(self.opened.elapsed().as_secs_f64(), &follow, &mut painted);
+        out.extend(painted.into_iter().map(Draw::from));
+        if shade < 1.0 {
+            out.push(Draw::Fill { rect: Rect { x: 0.0, y: 0.0, w: DESIGN_W, h: LANE_TOP }, color: Hsla { a: 1.0 - shade, ..gpui::black() } });
+        }
         let lane = Rect { x: LANE_LEFT, y: LANE_TOP, w: DESIGN_W - LANE_LEFT, h: LANE_HEIGHT };
-        out.push(Self::picture(self.skin.picture("lane/lane_background.png"), lane));
+        // The strip behind the cover is dark however much of the lane #LANE_ALPHA takes away.
+        out.push(Draw::Fill { rect: Rect { x: 0.0, y: LANE_TOP, w: LANE_LEFT, h: LANE_HEIGHT }, color: rgb(0x171717).into() });
 
         if let Some(mut stage) = self.stage.take() {
             let session = &stage.session;
-            // #LANE_ALPHA thins the lane's background: what is behind it here is the flat backdrop.
-            if session.lane_alpha < 1.0 {
-                out.push(Draw::Fill { rect: lane, color: Hsla { a: 1.0 - session.lane_alpha.max(0.0) as f32, ..rgb(0x171717).into() } });
+            for (line, middle, size) in [(&stage.title, 63.0, 57.0), (&stage.subtitle, 126.0, 33.0)] {
+                if !line.is_empty() {
+                    out.push(Draw::Title { text: line.clone(), right: 1878.0, middle, size, width: 1113.0 });
+                }
             }
+            // #LANE_ALPHA thins the lane's background; the stage shows through.
+            out.push(self.stretched("lane/lane_background.png", lane).faded(session.lane_alpha.clamp(0.0, 1.0) as f32));
             // A chart with branches shows the route played: its lane colour (none on the normal
             // route) and its label at the lane's right end.
             if !stage.chart.branches.is_empty() {
@@ -934,7 +1161,7 @@ impl Player {
                 if let Some(colour) = colour {
                     let alpha = curve(&[(0.1, 0.0), (0.1665, 0.5)], t);
                     out.push(
-                        Self::picture(self.skin.picture(colour), Rect { x: LANE_LEFT, y: LANE_TOP + 7.0, w: DESIGN_W - LANE_LEFT, h: 200.0 }).faded(alpha),
+                        self.stretched(colour, Rect { x: LANE_LEFT, y: LANE_TOP + 7.0, w: DESIGN_W - LANE_LEFT, h: 200.0 }).faded(alpha),
                     );
                 }
                 let arriving = curve(&[(0.1, 0.0), (0.233, 1.0)], t);
@@ -953,7 +1180,7 @@ impl Player {
                 let tint = self.skin.picture("gogo_time/lane_effect.png");
                 // It opens from its middle line (GogoEntry.anim).
                 let height = 195.0 * curve(&[(0.0, 0.0), (0.1334, 1.0)], (time - session.gogo_started) as f32);
-                out.push(Self::picture(tint, Rect { x: 496.0, y: LANE_TOP + 109.5 - height / 2.0, w: 1424.0, h: height }));
+                out.push(Self::picture(tint, Rect { x: 496.0, y: LANE_TOP + 109.5 - height / 2.0, w: 1424.0, h: height }).faded(0.5));
             }
             let circle = self.skin.picture("lane/lane_hit_circle.png");
             out.push(Self::picture(circle, Rect { x: judge.0 - circle.width / 2.0, y: judge.1 - circle.height / 2.0, w: circle.width, h: circle.height }));
@@ -965,6 +1192,14 @@ impl Player {
                 let side = 440.0 * curve(&[(0.0667, 3.474), (0.3334, 1.351)], (time - session.gogo_started) as f32);
                 let rect = Rect { x: judge.0 + 8.0 - side / 2.0, y: judge.1 + 1.0 - side / 2.0, w: side, h: side };
                 out.push(Self::part(fire, fire.cell(cel, 4, 8), rect).faded(0.699));
+            }
+            // The fireworks under the lane when GOGO starts; they finish even if it does not last.
+            let cel = (time - session.gogo_started) / 0.01667;
+            if (0.0..30.0).contains(&cel) {
+                let burst = self.skin.picture(&format!("gogo_time/explosion/explosion_{}.png", cel as usize));
+                for (x, y) in [(150.0, 717.0), (472.0, 714.0), (795.0, 714.0), (1117.0, 714.0), (1440.0, 714.0), (1762.0, 717.0)] {
+                    out.push(Self::picture(burst, Rect { x: x - 196.0, y: y - 381.0, w: 392.0, h: 762.0 }));
+                }
             }
             // The face of the last hit, under the notes (HitFace.anim).
             let hit = stage.effects.hit.as_ref().map(|hit| (hit, (time - hit.start) as f32)).filter(|(_, t)| (0.0..0.35).contains(t));
@@ -988,7 +1223,8 @@ impl Player {
                 }
                 let (x, _) = Self::place(judge, scroll::distance(bar, time, &stage.clocks, MEASURE_WIDTH));
                 if (LANE_LEFT..=DESIGN_W).contains(&x) {
-                    out.push(Draw::Fill { rect: Rect { x: x - 1.5, y: LANE_TOP, w: 3.0, h: NOTE_LANE_HEIGHT }, color: rgba(0xffffffcc).into() });
+                    let (w, color) = if bar.is_branch_start { (6.0, rgba(0xffcc33cc)) } else { (3.0, rgba(0xffffff59)) };
+                    out.push(Draw::Fill { rect: Rect { x: x - w / 2.0, y: judge.1 - 96.0, w, h: 200.0 }, color: color.into() });
                 }
             }
 
@@ -1005,11 +1241,12 @@ impl Player {
             }
             // The earliest note is on top, so they are listed from the last one back.
             let mut moji = Vec::new();
+            let face = session.face_at(time);
             for (i, note) in notes.iter().enumerate().skip(draw_from).rev() {
                 if session.gone[i] || !session.is_shown(note) || note.is_adlib() || !scroll::appeared(note, time) || (note.is_long() && time > note.end_time) {
                     continue;
                 }
-                self.note_draws(&stage, note, time, judge, &mut out, &mut moji);
+                self.note_draws(&stage, i, time, judge, face, &mut out, &mut moji);
             }
             out.append(&mut moji);
             if let Some((hit, t)) = hit.filter(|(_, t)| *t < 0.2) {
@@ -1029,31 +1266,14 @@ impl Player {
 
             self.hud_draws(&stage, time, judge, &mut out);
 
-            let s = &stage.session;
-            out.push(Draw::Text { text: stage.title.clone(), x: 40.0, y: 40.0, size: 56.0, color: white });
-            let mode = if stage.replay {
-                "REPLAY"
-            } else if stage.auto {
-                "AUTO"
-            } else {
-                "F J = don   D K = ka"
-            };
-            let state = if self.clock.running() { "" } else { "   PAUSED (space)     ← → measure   ↑ ↓ speed   1 2 3 route" };
-            let mut speed = if stage.rate == 1.0 { String::new() } else { format!("   x{}", stage.rate) };
-            if let Some(start) = stage.start {
-                let measures = stage.measures();
-                let at = measures.iter().rposition(|time| *time <= start + 1e-6).map_or(1, |i| i + 1);
-                speed += &format!("   from measure {at}/{}", measures.len());
-            }
-            out.push(text(format!("{} ★{}   {mode}{speed}{state}", stage.chart.course, stage.chart.level), 40.0, 116.0, 36.0, grey));
-            let counts = format!("良 {}   可 {}   不可 {}   連打 {}   最大コンボ {}     魂 {}%", s.good, s.ok, s.bad, s.rolls, s.max_combo, s.gauge_percent);
-            out.push(text(counts, 40.0, LANE_TOP + LANE_HEIGHT + 24.0, 40.0, white));
+            self.ball_draws(&stage, time, &mut out);
             self.stage = Some(stage);
         } else {
             let circle = self.skin.picture("lane/lane_hit_circle.png");
+            out.push(self.stretched("lane/lane_background.png", lane));
             out.push(Self::picture(circle, Rect { x: JUDGE_X - circle.width / 2.0, y: JUDGE_Y - circle.height / 2.0, w: circle.width, h: circle.height }));
             out.push(self.whole("lane/1p_lane_cover.png", 0.0, LANE_TOP));
-            out.push(text("Waiting for a chart".into(), 40.0, 40.0, 56.0, white));
+            out.push(Draw::Title { text: "Waiting for a chart".into(), right: 1878.0, middle: 63.0, size: 57.0, width: 1113.0 });
         }
 
         // The stress test: a field of notes that all move every frame.
@@ -1069,34 +1289,62 @@ impl Player {
             }
         }
 
-        if self.stage.is_some() && self.has_button() {
-            out.push(Draw::Fill { rect: BUTTON, color: rgba(0xffffff26).into() });
-            let label = if self.clock.running() { "PAUSE" } else { "PLAY" };
-            out.push(text(label.into(), BUTTON.x + 26.0, BUTTON.y + 14.0, 40.0, white));
+        self.panel_draws(time, &mut out);
+        out
+    }
+
+    /// What the player says about itself, in the corner the stage leaves free: the button and the
+    /// frame rate where the game has them; paused, how to go on; with `info`, the numbers.
+    fn panel_draws(&self, time: f64, out: &mut Vec<Draw>) {
+        let (white, pale, warm, green) = (gpui::white(), rgb(0xd8d8d8).into(), rgb(0xffd45b).into(), rgb(0x9cf09c).into());
+        let interval = self.stats.interval.recent();
+        if self.has_button() && self.stage.is_some() {
+            out.push(Self::picture(self.skin.picture("../ui/material_symbols/pause_circle.png"), BUTTON));
         }
+        if interval > 0.0 {
+            out.push(Draw::Fill { rect: Rect { x: 100.0, y: 2.0, w: 222.0, h: 45.0 }, color: Rgba { r: 0.11, g: 0.114, b: 0.125, a: 0.882 }.into() });
+            let fps = format!("{:.0} FPS", 1000.0 / interval);
+            out.push(Draw::Text { text: fps.into(), x: 116.0, y: 8.0, size: 27.0, color: white, outlined: false });
+        }
+        let mut y = 74.0;
+        let mut line = |text: String, color: Hsla| {
+            out.push(Draw::Text { text: text.into(), x: 24.0, y, size: 24.0, color, outlined: true });
+            y += 31.0;
+        };
         // A browser holds the sound until the user does something on the page.
         if self.clock.running() && self.audio.as_ref().is_some_and(Audio::waiting) {
-            out.push(text("Tap or press a key for sound".into(), 1060.0, 116.0, 36.0, rgb(0xffd45b).into()));
+            line("Tap or press a key for sound".into(), warm);
         }
-
-        let drift = self.drift.map(|drift| format!("   audio − clock {:+.1} ms", drift * 1000.0)).unwrap_or_default();
-        out.push(text(format!("t {time:8.3} s{drift}"), 1060.0, 66.0, 24.0, rgb(0x9a9a9a).into()));
-        let interval = self.stats.interval.recent();
-        out.push(text(
-            format!(
-                "frame {:.2} ms ({:.0} fps)   update {:.3} ms   paint {:.3} ms   {} draws",
-                interval,
-                if interval > 0.0 { 1000.0 / interval } else { 0.0 },
-                self.stats.update.recent(),
-                self.stats.paint.borrow().recent(),
-                self.stats.draws
-            ),
-            1060.0,
-            36.0,
-            24.0,
-            rgb(0x7ddc7d).into(),
-        ));
-        out
+        let Some(stage) = &self.stage else { return };
+        let (s, paused) = (&stage.session, !self.clock.running());
+        if paused {
+            line("PAUSED - space plays on".into(), warm);
+        }
+        if paused || self.info {
+            let mode = match (stage.replay, stage.auto) {
+                (true, _) => "REPLAY",
+                (_, true) => "AUTO",
+                _ => "F J don   D K ka",
+            };
+            let mut about = format!("{} Lv.{}   {mode}   x{}", stage.chart.course, stage.chart.level, stage.rate);
+            if let Some(start) = stage.start {
+                let measures = stage.measures();
+                let at = measures.iter().rposition(|time| *time <= start + 1e-6).map_or(1, |i| i + 1);
+                about += &format!("   from measure {at}/{}", measures.len());
+            }
+            line(about, white);
+        }
+        if paused {
+            line("left right: measure   up down: speed".into(), pale);
+            line("1 2 3: route   R: restart   I: numbers".into(), pale);
+        }
+        if self.info {
+            line(format!("good {}  ok {}  bad {}  rolls {}  max combo {}  gauge {}%", s.good, s.ok, s.bad, s.rolls, s.max_combo, s.gauge_percent), white);
+            let drift = self.drift.map(|drift| format!("   audio {:+.1} ms", drift * 1000.0)).unwrap_or_default();
+            line(format!("t {time:.3} s{drift}"), pale);
+            let (update, paint) = (self.stats.update.recent(), self.stats.paint.borrow().recent());
+            line(format!("{interval:.2} ms a frame   update {update:.3}   paint {paint:.3}   {} draws", self.stats.draws), green);
+        }
     }
 
     fn report(&mut self) {
@@ -1161,6 +1409,14 @@ impl Player {
 /// What the host page asked for since the last frame.
 #[cfg(target_family = "wasm")]
 impl Player {
+    /// A chart fetched from the page's address, started like the built-in one.
+    pub fn open_text(&mut self, text: &str) {
+        let (auto, course) = (self.options.auto, self.options.course.clone());
+        if let Err(error) = ourtaiko_play::load(text, &course).and_then(|chart| self.open(chart, auto, true)) {
+            say!("chart: {error}");
+        }
+    }
+
     fn commands(&mut self) {
         for command in bridge::take() {
             match command {
@@ -1307,6 +1563,7 @@ impl Render for Player {
         let spent = Rc::new(std::cell::Cell::new(Duration::ZERO));
 
         let paint_times = self.stats.paint.clone();
+        let title_font = self.title_font;
         let wake = cx.listener(|this: &mut Self, event: &gpui::MouseDownEvent, _, cx| this.pointer_down(event, cx));
         let layout = self.layout.clone();
         div()
@@ -1321,7 +1578,7 @@ impl Render for Player {
                     |_, _, _| (),
                     move |bounds, _, window, cx| {
                         let start = Instant::now();
-                        layout.set(paint(bounds, draws, window, cx));
+                        layout.set(paint(bounds, draws, title_font, window, cx));
                         spent.set(spent.get() + start.elapsed());
                         if measuring && i == last {
                             paint_times.borrow_mut().push(spent.get());
@@ -1338,9 +1595,37 @@ fn since(at: Option<Instant>) -> Option<f32> {
     at.map(|at| at.elapsed().as_secs_f32())
 }
 
+/// A line of text, over itself in black all around when it has an outline.
+#[allow(clippy::too_many_arguments)]
+fn write(
+    text: &SharedString,
+    run: &dyn Fn(Hsla) -> TextRun,
+    size: Pixels,
+    height: f32,
+    at: impl Fn(f32, f32) -> gpui::Point<Pixels>,
+    outline: f32,
+    color: Hsla,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let mut line = |color: Hsla, dx: f32, dy: f32| {
+        let line = window.text_system().shape_line(text.clone(), size, &[run(color)], None);
+        if let Err(error) = line.paint(at(dx, dy), px(height), TextAlign::Left, None, window, cx) {
+            say!("text: {error:#}");
+        }
+    };
+    if outline > 0.0 {
+        for step in 0..8 {
+            let (sin, cos) = (step as f32 * std::f32::consts::FRAC_PI_4).sin_cos();
+            line(gpui::black(), cos * outline, sin * outline);
+        }
+    }
+    line(color, 0.0, 0.0);
+}
+
 /// Paints the list into the element's bounds: the design scaled to fit, centred.
 /// Returns where the design's corner is in the window and its scale, for placing a pointer.
-fn paint(bounds: Bounds<Pixels>, draws: Vec<Draw>, window: &mut Window, cx: &mut App) -> (f32, f32, f32) {
+fn paint(bounds: Bounds<Pixels>, draws: Vec<Draw>, title_font: bool, window: &mut Window, cx: &mut App) -> (f32, f32, f32) {
     let (width, height) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
     let scale = (width / DESIGN_W).min(height / DESIGN_H);
     let (left, top) = (f32::from(bounds.origin.x) + (width - DESIGN_W * scale) / 2.0, f32::from(bounds.origin.y) + (height - DESIGN_H * scale) / 2.0);
@@ -1350,6 +1635,8 @@ fn paint(bounds: Bounds<Pixels>, draws: Vec<Draw>, window: &mut Window, cx: &mut
     // The one font the page brings (skin::WEB_FONT): a browser has no system font for gpui.
     #[cfg(target_family = "wasm")]
     let font = gpui::Font { weight: gpui::FontWeight::BOLD, ..gpui::font("Dom Casual LT Pro") };
+    // The game's own title font (skin::title_font), which a page has once it is fetched.
+    let title = if title_font { gpui::font(skin::TITLE_FONT) } else { font.clone() };
     for draw in draws {
         match draw {
             Draw::Fill { rect, color } => window.paint_quad(fill(to_bounds(rect), color)),
@@ -1362,13 +1649,18 @@ fn paint(bounds: Bounds<Pixels>, draws: Vec<Draw>, window: &mut Window, cx: &mut
                     say!("paint_image: {error:#}");
                 }
             }
-            Draw::Text { text, x, y, size, color } => {
-                let run = TextRun { len: text.len(), font: font.clone(), color, background_color: None, underline: None, strikethrough: None };
-                let font_size = px(size * scale);
-                let line = window.text_system().shape_line(text, font_size, &[run], None);
-                if let Err(error) = line.paint(point(px(left + x * scale), px(top + y * scale)), font_size * 1.2, TextAlign::Left, None, window, cx) {
-                    say!("text: {error:#}");
-                }
+            Draw::Text { text, x, y, size, color, outlined } => {
+                let run = |color| TextRun { len: text.len(), font: font.clone(), color, background_color: None, underline: None, strikethrough: None };
+                let at = |dx: f32, dy: f32| point(px(left + (x + dx) * scale), px(top + (y + dy) * scale));
+                write(&text, &run, px(size * scale), size * 1.2 * scale, at, if outlined { size / 12.0 } else { 0.0 }, color, window, cx);
+            }
+            Draw::Title { text, right, middle, size, width } => {
+                let run = |color| TextRun { len: text.len(), font: title.clone(), color, background_color: None, underline: None, strikethrough: None };
+                let full = f32::from(window.text_system().shape_line(text.clone(), px(size * scale), &[run(gpui::white())], None).width) / scale;
+                let size = size * (width / full.max(1.0)).min(1.0);
+                let (x, y) = (right - full.min(width), middle - size * 0.6);
+                let at = |dx: f32, dy: f32| point(px(left + (x + dx) * scale), px(top + (y + dy) * scale));
+                write(&text, &run, px(size * scale), size * 1.2 * scale, at, size / 14.0, gpui::white(), window, cx);
             }
         }
     }

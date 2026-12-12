@@ -3,7 +3,7 @@
 //! `BranchConditions` and a single seat's `Kusudama`; the comments on the rules are the game's.
 //!
 //! Not here, because one seat watching a chart has no use for them: the judge offset, custom
-//! judge windows, two seats (shared kusudama balls, hand-in-hand partners) and the notes' faces.
+//! judge windows, two seats (shared kusudama balls, hand-in-hand partners).
 
 use ourtaiko_tja::scoring::{LONG_HIT_POINTS, ShinuchiScoring};
 use ourtaiko_tja::{BranchCondition, BranchRoute, ChartNote, NoteKind, TaikoChart, TjaError, judge_shift, lane_alpha};
@@ -74,6 +74,18 @@ impl Checkpoint {
     }
 }
 
+const BEAT_TOLERANCE: f64 = 1e-7;
+
+/// The notes' faces: at rest below 10 combo, then opening and closing their mouths together,
+/// every eighth note from 10 combo and every sixteenth from 50; from 100 the open one is angry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Face {
+    Rest,
+    Open,
+    Angry,
+    Closed,
+}
+
 /// What a branch condition counts since the last #SECTION; big-only conditions read the second
 /// tally of big notes, big drumrolls and kusudama.
 #[derive(Clone, Copy, Default)]
@@ -123,6 +135,8 @@ pub struct PlaySession {
     judged: Vec<Judged>,
     /// The offset of the press being judged, for the note it resolves.
     pressed_offset: Option<f64>,
+    /// The beats the notes' faces change from: at 10, at 50 and at 100 combo.
+    face_starts: [f64; 3],
 
     pub score: i64,
     pub combo: u32,
@@ -220,6 +234,7 @@ impl PlaySession {
             next_input: 0,
             judged: Vec::new(),
             pressed_offset: None,
+            face_starts: [f64::INFINITY; 3],
             score: 0,
             combo: 0,
             max_combo: 0,
@@ -330,6 +345,35 @@ impl PlaySession {
             }
         }
         (on, started)
+    }
+
+    fn tempo_at(&self, time: f64) -> Option<&ourtaiko_tja::ChartTempo> {
+        let reached = self.chart.tempos.partition_point(|tempo| tempo.time <= time);
+        self.chart.tempos[..reached].iter().rev().find(|tempo| self.active(tempo.branch_id, tempo.route))
+    }
+
+    /// The tempo at a time on the route played.
+    pub fn bpm_at(&self, time: f64) -> f64 {
+        self.tempo_at(time).map_or(self.chart.bpm, |tempo| tempo.bpm)
+    }
+
+    /// The face the notes show at a time with the combo as it stands (the game's NoteExpression).
+    pub fn face_at(&self, time: f64) -> Face {
+        let beat = match self.tempo_at(time) {
+            Some(tempo) => tempo.beat + (time - tempo.resume_time).max(0.0) * tempo.bpm / 60.0,
+            None => (time + self.chart.offset) * self.chart.bpm / 60.0,
+        };
+        if !beat.is_finite() {
+            return Face::Rest;
+        }
+        for (tier, combo, steps, face) in [(2, 100, 4.0, Face::Angry), (1, 50, 4.0, Face::Open), (0, 10, 2.0, Face::Open)] {
+            let start = self.face_starts[tier];
+            if self.combo >= combo && beat + BEAT_TOLERANCE >= start {
+                let step = ((beat - start + BEAT_TOLERANCE) * steps).floor().max(0.0);
+                return if step % 2.0 == 0.0 { face } else { Face::Closed };
+            }
+        }
+        Face::Rest
     }
 
     /// What the lane shows at a time, and the play's numbers as they stand.
@@ -728,6 +772,7 @@ impl PlaySession {
         if result == Judgment::Bad {
             self.bad += 1;
             self.combo = 0;
+            self.face_starts = [f64::INFINITY; 3];
         } else {
             match (adlib, result) {
                 (true, Judgment::Good) => self.adlib_good += 1,
@@ -737,6 +782,10 @@ impl PlaySession {
             }
             self.combo += 1;
             self.max_combo = self.max_combo.max(self.combo);
+            if let Some(tier) = [10, 50, 100].iter().position(|combo| *combo == self.combo) {
+                // From the next whole beat.
+                self.face_starts[tier] = (self.chart.notes[i].beat - BEAT_TOLERANCE).ceil();
+            }
         }
         self.score += points as i64;
         self.gauge_state.apply(row, route);

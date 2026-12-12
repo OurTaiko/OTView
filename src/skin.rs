@@ -113,14 +113,14 @@ macro_rules! skin_file {
 
 /// The pictures the player draws, relative to the skin's `Graphics/game`.
 macro_rules! pictures {
-    ($($path:literal),* $(,)?) => {
-        const PICTURES: &[&str] = &[$($path),*];
+    ($names:ident, $bytes:ident: $($path:literal),* $(,)?) => {
+        const $names: &[&str] = &[$($path),*];
         #[cfg(target_family = "wasm")]
-        const EMBEDDED: &[&[u8]] = &[$(skin_file!(include_bytes, $path).as_slice()),*];
+        const $bytes: &[&[u8]] = &[$(skin_file!(include_bytes, $path).as_slice()),*];
     };
 }
 
-pictures![
+pictures![PICTURES, EMBEDDED:
     "notes/notes_atlas.png",
     "notes/moji.png",
     "lane/lane_background.png",
@@ -172,7 +172,101 @@ pictures![
     "hit_effect/outer_ok_big.png",
     "gauge/hit_effect.png",
     "../global/overlay/touch_drum.png",
+    "combo/gleam.png",
+    "combo/announce_bg_1p.png",
+    "combo/announce_digit_1p.png",
+    "combo/announce_text.png",
+    "balloon/pop.png",
+    "gauge/1p_bar_fade.png",
+    "gauge/bar_clear_transition_fade.png",
+    "gauge/bar_clear_fade.png",
+    "gauge/rainbow_easy.png",
+    "gauge/rainbow_normal.png",
+    "gauge/rainbow_hard.png",
+    "gauge/tamashii_overlay.png",
+    "gauge/tamashii_fire/0.png",
+    "gauge/tamashii_fire/1.png",
+    "gauge/tamashii_fire/2.png",
+    "gauge/tamashii_fire/3.png",
+    "gauge/tamashii_fire/4.png",
+    "gauge/tamashii_fire/5.png",
+    "gauge/tamashii_fire/6.png",
+    "gauge/tamashii_fire/7.png",
+    "gogo_time/explosion/explosion_0.png",
+    "gogo_time/explosion/explosion_1.png",
+    "gogo_time/explosion/explosion_2.png",
+    "gogo_time/explosion/explosion_3.png",
+    "gogo_time/explosion/explosion_4.png",
+    "gogo_time/explosion/explosion_5.png",
+    "gogo_time/explosion/explosion_6.png",
+    "gogo_time/explosion/explosion_7.png",
+    "gogo_time/explosion/explosion_8.png",
+    "gogo_time/explosion/explosion_9.png",
+    "gogo_time/explosion/explosion_10.png",
+    "gogo_time/explosion/explosion_11.png",
+    "gogo_time/explosion/explosion_12.png",
+    "gogo_time/explosion/explosion_13.png",
+    "gogo_time/explosion/explosion_14.png",
+    "gogo_time/explosion/explosion_15.png",
+    "gogo_time/explosion/explosion_16.png",
+    "gogo_time/explosion/explosion_17.png",
+    "gogo_time/explosion/explosion_18.png",
+    "gogo_time/explosion/explosion_19.png",
+    "gogo_time/explosion/explosion_20.png",
+    "gogo_time/explosion/explosion_21.png",
+    "gogo_time/explosion/explosion_22.png",
+    "gogo_time/explosion/explosion_23.png",
+    "gogo_time/explosion/explosion_24.png",
+    "gogo_time/explosion/explosion_25.png",
+    "gogo_time/explosion/explosion_26.png",
+    "gogo_time/explosion/explosion_27.png",
+    "gogo_time/explosion/explosion_28.png",
+    "gogo_time/explosion/explosion_29.png",
+    "kusudama/renda.png",
+    "kusudama/counter.png",
+    "../ui/material_symbols/pause_circle.png",
 ];
+
+// The kusudama's ball, whole and opening: 15 MB each on the GPU, so only read for a chart with one.
+pictures![BALL, EMBEDDED_BALL:
+    "kusudama/kusudama/0.png",
+    "kusudama/kusudama/1.png",
+    "kusudama/kusudama/2.png",
+    "kusudama/kusudama/3.png",
+    "kusudama/kusudama/4.png",
+];
+
+/// The sounds, under the skin's `Sounds`: the drum, what pops, and the count called at 50 and at each hundred combo.
+pub const SOUNDS: [&str; 15] = [
+    "don.ogg",
+    "ka.ogg",
+    "balloon_pop.ogg",
+    "kusudama_pop.ogg",
+    "combo/50_1p.ogg",
+    "combo/100_1p.ogg",
+    "combo/200_1p.ogg",
+    "combo/300_1p.ogg",
+    "combo/400_1p.ogg",
+    "combo/500_1p.ogg",
+    "combo/600_1p.ogg",
+    "combo/700_1p.ogg",
+    "combo/800_1p.ogg",
+    "combo/900_1p.ogg",
+    "combo/1000_1p.ogg",
+];
+pub const DON: usize = 0;
+pub const KA: usize = 1;
+pub const BALLOON_POP: usize = 2;
+pub const KUSUDAMA_POP: usize = 3;
+
+/// The voice that calls a combo, for those that are called (the skin has more, past a thousand).
+pub fn combo_voice(combo: u32) -> Option<usize> {
+    match combo {
+        50 => Some(4),
+        100..=1000 if combo % 100 == 0 => Some(4 + combo as usize / 100),
+        _ => None,
+    }
+}
 
 /// The pictures that are sprite sheets cut by the Unity `.meta` beside them.
 const SHEETS: [&str; 3] = ["notes/notes_atlas.png", "notes/moji.png", "lane/lane_difficulty.png"];
@@ -180,8 +274,23 @@ const SHEETS: [&str; 3] = ["notes/notes_atlas.png", "notes/moji.png", "lane/lane
 const BOTH_WAYS: [&str; 2] = ["lane/drum_don.png", "lane/drum_kat.png"];
 pub const MIRRORED: &str = "#mirrored";
 /// The burst on the soul is a white picture the game tints: gpui cannot, so it is kept in each colour.
-const TINTED: &str = "gauge/hit_effect.png";
-const TINTS: [(&str, [u32; 3]); 3] = [("#yellow", [253, 249, 0]), ("#orange", [255, 161, 0]), ("#red", [230, 41, 55])];
+/// The points added to the score are its digits in orange.
+const TINTS: [(&str, &str, [u32; 3]); 4] = [
+    ("gauge/hit_effect.png", "#yellow", [253, 249, 0]),
+    ("gauge/hit_effect.png", "#orange", [255, 161, 0]),
+    ("gauge/hit_effect.png", "#red", [230, 41, 55]),
+    ("lane/score_number.png", "#added", [254, 102, 0]),
+];
+
+/// The game's title font, in its checkout: the desktop reads it there, a page fetches it.
+#[cfg(not(target_family = "wasm"))]
+pub const TITLE_FONT_FILE: &str = "大江户勘亭流.otf";
+pub const TITLE_FONT: &str = "FOT-OedKtr Std";
+
+#[cfg(not(target_family = "wasm"))]
+pub fn title_font() -> Option<Vec<u8>> {
+    std::fs::read(skin_dir().join("../Fonts").join(TITLE_FONT_FILE)).ok()
+}
 
 /// The font the browser build draws its text with (Latin only), from the game's checkout.
 #[cfg(target_family = "wasm")]
@@ -228,13 +337,30 @@ impl Skin {
             if BOTH_WAYS.contains(name) {
                 pictures.insert(format!("{name}{MIRRORED}"), Picture::decode(png, None, true, None)?);
             }
-            if *name == TINTED {
-                for (suffix, tint) in TINTS {
-                    pictures.insert(format!("{name}{suffix}"), Picture::decode(png, None, false, Some(tint))?);
-                }
+            for (_, suffix, tint) in TINTS.iter().filter(|(tinted, ..)| tinted == name) {
+                pictures.insert(format!("{name}{suffix}"), Picture::decode(png, None, false, Some(*tint))?);
             }
         }
         Ok(Skin { pictures, sounds })
+    }
+
+    pub fn all(&self) -> impl Iterator<Item = &Picture> {
+        self.pictures.values()
+    }
+
+    /// Reads the kusudama's pictures, for a chart that has one.
+    pub fn load_ball(&mut self) -> Result<()> {
+        if self.pictures.contains_key(BALL[0]) {
+            return Ok(());
+        }
+        #[cfg(target_family = "wasm")]
+        let files = EMBEDDED_BALL.iter().map(|png| png.to_vec());
+        #[cfg(not(target_family = "wasm"))]
+        let files = BALL.iter().map(|name| std::fs::read(skin_dir().join("Graphics/game").join(name)).unwrap_or_default());
+        for (png, name) in files.zip(BALL) {
+            self.pictures.insert(name.to_string(), Picture::decode(&png, None, false, None).with_context(|| format!("decoding {name}"))?);
+        }
+        Ok(())
     }
 
     /// A picture by its path under `Graphics/game`; every one in PICTURES is there once the skin is loaded.

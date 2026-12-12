@@ -10,6 +10,8 @@ use js_sys::{ArrayBuffer, Uint8Array};
 use wasm_bindgen_futures::{JsFuture, spawn_local};
 use web_sys::{AudioBuffer, AudioBufferSourceNode, AudioContext, AudioContextState, GainNode};
 
+use crate::skin;
+
 type Slot = Rc<RefCell<Option<Result<AudioBuffer, String>>>>;
 
 pub struct Audio {
@@ -19,8 +21,8 @@ pub struct Audio {
     song: Slot,
     /// Whether the song's decoding has been reported (song_loaded).
     reported: bool,
-    don: Slot,
-    ka: Slot,
+    /// In the order of skin::SOUNDS.
+    effects: Vec<Slot>,
     /// The song as it plays: its node, when it starts on the context's clock, and from where.
     playing: Option<(AudioBufferSourceNode, f64, f64)>,
     /// The song's playback rate; its pitch goes with it.
@@ -38,6 +40,25 @@ macro_rules! skin_sound {
     };
 }
 
+/// skin::SOUNDS, in its order.
+const EFFECTS: [&[u8]; skin::SOUNDS.len()] = [
+    skin_sound!("don.ogg"),
+    skin_sound!("ka.ogg"),
+    skin_sound!("balloon_pop.ogg"),
+    skin_sound!("kusudama_pop.ogg"),
+    skin_sound!("combo/50_1p.ogg"),
+    skin_sound!("combo/100_1p.ogg"),
+    skin_sound!("combo/200_1p.ogg"),
+    skin_sound!("combo/300_1p.ogg"),
+    skin_sound!("combo/400_1p.ogg"),
+    skin_sound!("combo/500_1p.ogg"),
+    skin_sound!("combo/600_1p.ogg"),
+    skin_sound!("combo/700_1p.ogg"),
+    skin_sound!("combo/800_1p.ogg"),
+    skin_sound!("combo/900_1p.ogg"),
+    skin_sound!("combo/1000_1p.ogg"),
+];
+
 impl Audio {
     /// `volume` scales everything: 0 (the page's `?mute`) keeps the whole path running silently.
     pub fn open(volume: f32, rate: f64) -> Result<Audio> {
@@ -54,13 +75,13 @@ impl Audio {
             context,
             song: Slot::default(),
             reported: false,
-            don: Slot::default(),
-            ka: Slot::default(),
+            effects: EFFECTS.iter().map(|_| Slot::default()).collect(),
             playing: None,
             rate,
         };
-        audio.decode(Uint8Array::from(skin_sound!("don.ogg")).buffer(), audio.don.clone());
-        audio.decode(Uint8Array::from(skin_sound!("ka.ogg")).buffer(), audio.ka.clone());
+        for (bytes, slot) in EFFECTS.iter().zip(&audio.effects) {
+            audio.decode(Uint8Array::from(*bytes).buffer(), slot.clone());
+        }
         Ok(audio)
     }
 
@@ -157,9 +178,9 @@ impl Audio {
         (self.running() && now >= *when).then(|| offset + (now - when) * self.rate)
     }
 
-    pub fn hit(&self, ka: bool) {
-        let slot = if ka { &self.ka } else { &self.don };
-        let Some(Ok(buffer)) = slot.borrow().clone() else { return };
+    /// Plays one of skin::SOUNDS.
+    pub fn play(&self, sound: usize) {
+        let Some(Ok(buffer)) = self.effects[sound].borrow().clone() else { return };
         if !self.running() {
             return;
         }

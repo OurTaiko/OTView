@@ -14,7 +14,7 @@ use ourtaiko_tja::scoring::ShinuchiScoring;
 use ourtaiko_tja::{BranchRoute, TaikoChart, TjaError, canonical, lines, parser, song_info};
 
 pub use record::Record;
-pub use session::{Judged, Judgment, PlaySession, Summary};
+pub use session::{Face, Judged, Judgment, PlaySession, Summary};
 
 /// A block of a file, read and ready to be played.
 #[derive(Clone, Debug)]

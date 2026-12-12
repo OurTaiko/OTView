@@ -6,7 +6,7 @@
 using System.Text.Json;
 using OurTaiko;
 
-namespace OurTaikoView;
+namespace OuRustTaiko;
 
 public sealed class ReplayRecord
 {

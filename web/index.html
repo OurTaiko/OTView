@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, height=device-height, initial-scale=1.0, user-scalable=0" />
-    <title>OurTaikoView (Rust / gpui)</title>
+    <title>OuRustTaiko</title>
     <style>
       html, body { margin: 0; height: 100%; background: #171717; overflow: hidden; }
     </style>
@@ -17,7 +17,7 @@
       if (new URLSearchParams(location.search).has("webgl")) {
         Object.defineProperty(Navigator.prototype, "gpu", { get: () => undefined, configurable: true });
       }
-      const { default: init } = await import("./ourtaiko-view.js");
+      const { default: init } = await import("./ourusttaiko.js");
       await init();
     </script>
   </body>

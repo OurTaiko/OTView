@@ -3,7 +3,7 @@
 using System.Runtime.InteropServices;
 using System.Text;
 
-namespace OurTaikoView;
+namespace OuRustTaiko;
 
 public static unsafe class Exports
 {

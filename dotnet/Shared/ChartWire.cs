@@ -4,7 +4,7 @@
 using System.Text;
 using OurTaiko;
 
-namespace OurTaikoView;
+namespace OuRustTaiko;
 
 public static class ChartWire
 {

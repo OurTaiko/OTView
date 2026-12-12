@@ -12,6 +12,13 @@ if ! "$bindgen" --version 2>/dev/null | grep -q " $version\$"; then
 fi
 cargo build --release --target wasm32-unknown-unknown
 rm -rf target/web
-"$bindgen" --target web --out-dir target/web --no-typescript target/wasm32-unknown-unknown/release/ourtaiko-view.wasm
+"$bindgen" --target web --out-dir target/web --no-typescript target/wasm32-unknown-unknown/release/ourusttaiko.wasm
 cp web/index.html web/host.html target/web/
+# The backdrop and the title font are fetched by the page: read from the game's checkout, as the
+# skin is (only target/web, which is not in the repository, has the copies).
+game=../OurTaikoPlay/Assets/OurTaiko
+cp -R "${OURTAIKO_STAGE:-$game/Resources/Stage}" target/web/stage
+find target/web/stage -name '*.meta' -delete
+mkdir target/web/fonts
+cp "$game/Fonts/大江户勘亭流.otf" target/web/fonts/title.otf
 ls -l target/web

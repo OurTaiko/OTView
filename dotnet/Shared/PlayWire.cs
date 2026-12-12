@@ -4,12 +4,12 @@
 using System.Text;
 using OurTaiko;
 
-namespace OurTaikoView;
+namespace OuRustTaiko;
 
 public static class PlayWire
 {
     // The numbers before the events, and the numbers of one event.
-    public const int Header = 24, EventSize = 5;
+    public const int Header = 26, EventSize = 5;
 
     sealed class Seat
     {
@@ -135,6 +135,8 @@ public static class PlayWire
         var shift = JudgeShift.At(s.Chart.JudgeMoves, time);
         answer[18] = gogo.Active ? 1 : 0; answer[19] = gogo.StartedAt; answer[20] = s.LaneAlphaAt(time);
         answer[21] = shift.X; answer[22] = shift.Y; answer[23] = s.ClearThreshold;
+        // The tempo, and the face the notes show (NoteExpression: rest, open, angry, closed).
+        answer[24] = s.BpmAt(time); answer[25] = s.NoteExpressionFrame(time);
         seat.Events.CopyTo(answer, Header);
         seat.Events.Clear();
         return answer;

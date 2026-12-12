@@ -2,7 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <title>OurTaikoView (Rust / gpui): host page</title>
+    <title>OuRustTaiko: host page</title>
     <style>
       body { margin: 16px; font: 14px system-ui, sans-serif; background: #202020; color: #ddd; }
       iframe { width: 960px; height: 540px; border: 1px solid #555; display: block; }
@@ -36,7 +36,7 @@
       const log = (line) => { const box = document.getElementById("log"); box.textContent += line + "\n"; box.scrollTop = box.scrollHeight; };
       frame.src = "./index.html?parentOrigin=" + encodeURIComponent(location.origin) + (query.has("mute") ? "&mute" : "") +
         // Passed on as they are: the playback speed and the branch route (n, e, m, auto).
-        ["speed", "route", "webgl"].filter((key) => query.has(key)).map((key) => "&" + key + "=" + encodeURIComponent(query.get(key))).join("");
+        ["speed", "route", "webgl", "stage", "info"].filter((key) => query.has(key)).map((key) => "&" + key + "=" + encodeURIComponent(query.get(key))).join("");
       const post = (type, payload, transfer) => {
         const requestId = crypto.randomUUID();
         frame.contentWindow.postMessage({ channel: "ourtaiko-view", type, requestId, payload }, location.origin, transfer || []);
