@@ -128,7 +128,6 @@ export class Controls {
   private readonly tip = el('div', 'otp-tip')
   private readonly playButton = el('button')
   private readonly time = el('div', 'otp-time')
-  private readonly badge = el('div', 'otp-badge')
   private readonly volumeButton = el('button')
   private readonly volumeSlider = el('input')
   private readonly rateButton = el('button', 'otp-rate')
@@ -212,7 +211,7 @@ export class Controls {
     this.fullButton.addEventListener('click', () => this.fullscreen())
 
     const row = el('div', 'otp-row')
-    row.append(this.playButton, restart, this.time, this.badge, el('div', 'otp-spacer'), volume, this.rateButton, settings, this.fullButton)
+    row.append(this.playButton, restart, this.time, el('div', 'otp-spacer'), volume, this.rateButton, settings, this.fullButton)
     this.bar.append(this.progress, row)
     this.buildPanel()
     this.buildGuide()
@@ -472,7 +471,7 @@ export class Controls {
     else void this.root.requestFullscreen?.().catch(() => undefined)
   }
 
-  /** What changes rarely: the buttons' faces, the badge, the result. */
+  /** What changes rarely: the buttons' faces, the result. */
   private sync(): void {
     const w = this.words
     const state = this.player?.state
@@ -485,10 +484,6 @@ export class Controls {
     this.rateButton.textContent = `${state.rate}×`
     for (const item of this.menu.querySelectorAll('button')) {
       item.setAttribute('aria-checked', String(Number(item.dataset.speed) === state.rate))
-    }
-    if (state.info) {
-      const stars = state.info.level > 0 ? ` ★${state.info.level}` : ''
-      this.badge.textContent = `${state.info.replay ? w.replay : w.auto} · ${state.info.course}${stars}`
     }
     if (state.blocked && !state.playing) this.setNote(w.blocked)
     else if (this.note.textContent === w.blocked) this.setNote('')
@@ -683,7 +678,7 @@ export class Controls {
         player.pause()
       }
       const to = down.time + (moved / shield.clientWidth) * DRAG_SPAN
-      player.seek(to)
+      player.scrub(to)
       this.place((Math.min(Math.max(to, player.begin), player.end) - player.begin) / (player.end - player.begin))
       this.flash(clockText(player.time), true)
     })
@@ -724,7 +719,7 @@ export class Controls {
           this.wheelWasPlaying = player.state.playing
           player.pause()
         }
-        player.seek(player.time + delta * 0.01)
+        player.scrub(player.time + delta * 0.01)
         this.flash(clockText(player.time), true)
         window.clearTimeout(this.resumeAfterWheel)
         this.resumeAfterWheel = window.setTimeout(() => {

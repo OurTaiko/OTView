@@ -38,6 +38,17 @@
 }
 
 /* Takes the clicks, drags and wheel meant for the picture. */
+/* The page's nameplate, over the picture where the game has it (Player.setNameplate places it). */
+.otp-nameplate {
+  position: absolute;
+  pointer-events: none;
+}
+
+.otp-nameplate > * {
+  position: absolute;
+  inset: 0;
+}
+
 .otp-shield {
   position: absolute;
   inset: 0;
@@ -301,18 +312,6 @@
 
 .otp-time span {
   color: var(--dim);
-}
-
-.otp-badge {
-  padding: 2px 8px;
-  border-radius: 999px;
-  border: 1px solid var(--line);
-  color: var(--dim);
-  font-size: 12px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  min-width: 0;
 }
 
 .otp-spacer {
@@ -654,7 +653,6 @@
 }
 
 @media (max-width: 560px) {
-  .otp-badge,
   .otp-volume input {
     display: none;
   }

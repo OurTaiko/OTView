@@ -49,6 +49,10 @@
   跟着拍子快一倍。什么时候做什么动作照游戏的 `DonLaneDriver.cs`（在本仓库的 `don/driver.ts`）；动作怎么
   推进照游戏的 `Chara3D.Update`／`SetBeat`（在网站那份代码里）。它画到一块不在页面里的画布上，再作为贴图放进
   Pixi 的场景，这样能夹在舞台和轨道之间。咚没有的动作（比如网站现在的动作文件里没有彩球的）播放器不会去要。
+- **名牌也是页面传进来的。** 画名牌（称号的底条、特效、角标，段位，名字）的代码和素材都在网站那边；页面把
+  画好名牌的元素交给播放器（`Player.create` 的 `nameplate`，或之后 `setNameplate`），播放器只管把它放在游戏放名牌的
+  地方：轨道左下、鼓的左边，游戏里 408×96 的那块（`nameplateFrame`，照游戏的 `NoteLane.prefab`），跟画面一起缩放。
+  页面要把整块 408×96 的名牌画满这个元素；不给就没有名牌。
 - 倍速会连音高一起变（Web Audio 的缓冲播放就是这样）。
 - 回放记录里的游玩选项（流速、镜像等）按记录应用；页面的倍速只是观看速度，不改判定。
 
@@ -123,9 +127,11 @@ const player = await Player.create(host, { assets, stageRoot, fonts: { title: '"
 controls.attach(player)
 await player.open({ text, course: 'Oni', side: 'p2', replay }) // side：双人谱面放哪一侧，不给就是 1P 那侧
 player.seek(42) // 评论里点时间跳转之类，直接调
+// 名牌：页面自己的一个元素，里面按游戏 408×96 的名牌画满；播放器把它放到轨道上游戏放名牌的位置
+player.setNameplate(plateElement)
 ```
 
-离开页面时 `controls.destroy()`、`player.destroy()`，再 `don.dispose()`（咚是网站的，播放器不销毁它）。
+离开页面时 `controls.destroy()`、`player.destroy()`，再 `don.dispose()`（咚是网站的，播放器不销毁它；名牌的元素也还给页面）。
 
 OurTaikoNet 的谱面预览和成绩回放就是这样用的（它的 `web/src/kit/chart-player.tsx`）。
 
@@ -133,7 +139,7 @@ OurTaikoNet 的谱面预览和成绩回放就是这样用的（它的 `web/src/k
 [OurTaiko/OTView 的 release](https://github.com/OurTaiko/OTView/releases) 里，使用方按那个文件的地址引用，例如：
 
 ```
-"otview": "https://github.com/OurTaiko/OTView/releases/download/v0.4.0/otview-0.4.0.tgz"
+"otview": "https://github.com/OurTaiko/OTView/releases/download/v0.5.0/otview-0.5.0.tgz"
 ```
 
 发新版本：改 `package.json` 的版本号，提交并推送，`pnpm build:lib`，`pnpm pack`，打 tag `v<版本>`，把打出的文件放到这个 tag 的

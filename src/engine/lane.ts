@@ -4,8 +4,8 @@
 
 import { Container, Text } from 'pixi.js'
 import { Judgment, Kind, type ChartInfo, type Frame } from './core'
-import { ARC_SECONDS, JUDGE_X, JUDGE_Y, arc, ball, cells, stretch, type Effects } from './effects'
-import { Painter, curve, type Sheet } from './painter'
+import { ARC_FRAME, ARC_SECONDS, JUDGE_X, JUDGE_Y, arc, ball, cells, stretch, trail, type Effects } from './effects'
+import { Painter, curve, smooth, type Sheet } from './painter'
 import type { Skin } from './skin'
 
 export const DESIGN_W = 1920
@@ -188,51 +188,40 @@ export class Lane {
     const circle = this.picture('lane/lane_hit_circle.png')
     out.at(circle.texture, jx - circle.width / 2, jy - circle.height / 2)
     if (frame.gogo) {
-      // Eight cels of 33.34 ms, four to a row. It flares up large and settles at 1.351 of its
-      // size (GogoEntry.anim, GogoFire.anim).
+      // Eight cels of 33.34 ms, four to a row, their light added to the lane. It flares up large
+      // and bright in two frames, stays so for two, and settles at 1.351 of its size, fast at
+      // first (GogoEntry.anim, GogoFire.anim).
       const fire = this.picture('gogo_time/fire.png')
       const cel = Math.floor(Math.max(sinceGogo, 0) / 0.03334) % 8
-      const side =
-        440 *
-        curve(
-          [
-            [0.0667, 3.474],
-            [0.3334, 1.351],
-          ],
-          sinceGogo,
-        )
-      out.put(fire.cell(cel, 4, 8), jx + 8 - side / 2, jy + 1 - side / 2, side, side, 0.699)
+      const up = smooth(sinceGogo / 0.03334)
+      const down = Math.min(Math.max((sinceGogo - 0.06668) / 0.26672, 0), 1)
+      const side = 440 * (1.351 + 2.123 * (up - down * (2 - down)))
+      const alpha = 0.699 + 0.121 * (up - smooth(down))
+      out.put(fire.cell(cel, 4, 8), jx + 8 - side / 2, jy - 1 - side / 2, side, side, alpha, 0xffffff, true)
     }
     // The fireworks under the lane when GOGO starts; they finish even if it does not last.
     const cel = sinceGogo / 0.01667
     if (cel >= 0 && cel < 30) {
+      // Six in a fan: the outer ones lean inwards, and the right half is the left one mirrored.
       const burst = this.picture(`gogo_time/explosion/explosion_${Math.floor(cel)}.png`).texture
-      for (const [x, y] of [
-        [150, 717],
-        [472, 714],
-        [795, 714],
-        [1117, 714],
-        [1440, 714],
-        [1762, 717],
+      for (const [x, y, width, degrees] of [
+        [152, 729, 392, 11.775],
+        [480, 726, 392, 5.8875],
+        [800, 726, 392, 0],
+        [1120, 726, 392, 0],
+        [1440, 726, -392, -5.8875],
+        [1768, 729, -392, -11.775],
       ]) {
-        out.put(burst, x - 196, y - 381, 392, 762)
+        out.turned(burst, x, y, width, 762, degrees)
       }
     }
     // The face of the last hit, under the notes (HitFace.anim).
-    const hit = effects.hit && time - effects.hit.start >= 0 && time - effects.hit.start < 0.35 ? effects.hit : null
+    const hit = effects.hit && time - effects.hit.start >= 0 && time - effects.hit.start < 0.2833 ? effects.hit : null
     const sinceHit = hit ? time - hit.start : 0
     if (hit) {
+      // Whole at the hit, it fades evenly until it is gone.
       const flash = this.picture(`hit_effect/hit_effect_${hit.good ? 'good' : 'ok'}${hit.big ? '_big' : ''}.png`)
-      const alpha = curve(
-        [
-          [0, 0.5],
-          [0.0667, 1],
-          [0.2833, 1],
-          [0.35, 0.5],
-        ],
-        sinceHit,
-      )
-      out.at(flash.texture, jx - flash.width / 2, jy - flash.height / 2, alpha)
+      out.at(flash.texture, jx - flash.width / 2, jy - flash.height / 2, 1 - sinceHit / 0.2833)
     }
 
     for (const bar of frame.bars) {
@@ -242,18 +231,34 @@ export class Lane {
 
     this.notes(frame, effects, time)
 
-    if (hit && sinceHit < 0.2) {
-      // The ring over the notes, four cels (HitRing*.anim).
+    // The ring over the notes, its light added to them: four cels, a big note's a little faster
+    // and longer, growing from 0.4 of its size in its first 50 ms (HitRing*.anim, HitRingView).
+    const ringed = hit ? (hit.big ? { cels: [0.04, 0.06, 0.08], fades: 0.15, gone: 0.25 } : { cels: [0.0545, 0.0727, 0.0909], fades: 0.1667, gone: 0.2 }) : null
+    if (hit && ringed && sinceHit < ringed.gone) {
       const sheet = this.picture(`hit_effect/outer_${hit.good ? 'good' : 'ok'}${hit.big ? '_big' : ''}.png`)
-      const ring = sheet.cell([0.0545, 0.0727, 0.0909].filter((at) => sinceHit >= at).length, 4, 4)
+      const ring = sheet.cell(ringed.cels.filter((at) => sinceHit >= at).length, 4, 4)
       const alpha = curve(
         [
-          [0.1667, 1],
-          [0.2, 0],
+          [ringed.fades, 1],
+          [ringed.gone, 0],
         ],
         sinceHit,
       )
-      out.at(ring, jx - ring.width / 2, jy - ring.height / 2, alpha)
+      const scale = hit.big ? 0.4 + 0.6 * Math.min(sinceHit / 0.05, 1) : 1
+      out.put(ring, jx - (ring.width * scale) / 2, jy - (ring.height * scale) / 2, ring.width * scale, ring.height * scale, alpha, 0xffffff, true)
+    }
+    // A big hit's rays, over the ring: one bursting out at once, and for 良 a second, an echo of
+    // it, a tenth of a second later. A small hit after it takes the ring and leaves these.
+    const rays = effects.rays
+    const sinceRays = rays ? time - rays.start : -1
+    if (rays && sinceRays >= 0 && sinceRays < 0.3) {
+      const ray = this.picture(`hit_effect/outer_effect_${rays.good ? 'good' : 'ok'}.png`).texture
+      const burst = (t: number, from: number, to: number, alpha: number) => {
+        const side = 336 * (from + (to - from) * t * (2 - t))
+        out.put(ray, jx - side / 2, jy - side / 2, side, side, Math.min(alpha, 1), 0xffffff, true)
+      }
+      if (sinceRays < 0.1167) burst(sinceRays / 0.1167, 0.575, 1, (0.1167 - sinceRays) / 0.05)
+      if (rays.good && sinceRays >= 0.1) burst((sinceRays - 0.1) / 0.2, 0.247, 0.856, 1 - Math.abs(sinceRays - 0.2) / 0.1)
     }
 
     this.hud(frame, effects, time, now, replay)
@@ -485,10 +490,12 @@ export class Lane {
       const name = judged.judgment === Judgment.Good ? 'good' : judged.judgment === Judgment.Ok ? 'ok' : 'bad'
       const picture = this.picture(`hit_effect/judge_${name}.png`)
       // Standing on the judge's frame, it stretches upwards as the numbers do (a 40th of the
-      // stretch on an 80 px picture) and fades (JudgmentFade.anim).
+      // stretch on an 80 px picture); it is whole for a sixth of a second and gone a twelfth
+      // later (JudgmentFade.anim).
       const t = now - judged.at
       const height = picture.height * (1 + stretch(t) / 80)
-      out.put(picture.texture, jx - picture.width / 2, jy - 90 - height, picture.width, height, 1 - t / 0.25)
+      const alpha = Math.min(1, (0.25 - t) * 12)
+      out.put(picture.texture, jx - picture.width / 2, jy - 90 - height, picture.width, height, alpha)
     }
 
     // A drumroll's hits so far, in a fan over the drum; it goes a while after the last one.
@@ -590,6 +597,18 @@ export class Lane {
     // (GaugeHitEffect.anim: yellow, orange, red while it grows and fades).
     const atlas = this.picture(NOTES)
     const half = NOTE_SIZE / 2
+    // The sparks big ones left, each where the note was, under the notes still flying.
+    const sparks = this.picture('hit_effect/firework.png')
+    for (const left of effects.trails) {
+      const frames = (time - left.start) / ARC_FRAME
+      for (let n = 0; n < trail.COUNT; n++) {
+        const age = frames - trail.starts(n)
+        if (age < 0) break
+        if (age >= trail.FRAMES) continue
+        const [x, y] = arc(trail.progress(n), left.shiftX, left.shiftY)
+        out.at(sparks.cell(Math.floor(age), 4, 16), x - 128, LANE_TOP + y - 128)
+      }
+    }
     for (const note of effects.flying) {
       const progress = Math.min(Math.max((time - note.start) / ARC_SECONDS, 0), 1)
       const [x, y] = arc(progress, note.shiftX, note.shiftY)

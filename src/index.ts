@@ -16,12 +16,13 @@
 // where the skin is fetched from: the package's `skin` folder, which the page serves as
 // `${assets}skin/`. The stage is not in the package: `stageRoot` is where the published one is
 // (the distribution root's stage/otanim/); without it the stage is read from under `assets` too.
-// Nor are fonts: `fonts` names the page's own (see Fonts). `don` is the page's Don (see Don): the
-// package has none of its own.
+// Nor are fonts: `fonts` names the page's own (see Fonts). `don` is the page's Don (see Don) and
+// `nameplate` its nameplate, an element laid where the game has the plate (see nameplateFrame):
+// the package has neither of its own.
 
 import './ui/style.css'
 
-export { Player } from './engine/player'
+export { Player, nameplateFrame } from './engine/player'
 export type { Chart, PlayerOptions, PlayerState, Stats } from './engine/player'
 export type { Fonts } from './engine/lane'
 export { Core } from './engine/core'

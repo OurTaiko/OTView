@@ -74,29 +74,44 @@ export const ball = {
   alpha: (popped: number | null) => 1 - (popped === null ? 0 : Math.min(Math.max((popped - 0.666) / 0.15, 0), 1)),
 }
 
-/** A flying note: 30 frames of 16.67 ms along a circle from the judge to the soul. */
-export const ARC_SECONDS = 30 * 0.01667
+/** A flying note: 30 frames of 16.67 ms along a curve from the judge to the soul. */
+export const ARC_FRAME = 0.01667
+export const ARC_SECONDS = 30 * ARC_FRAME
 
 /**
  * The note's centre in the lane's own coordinates, `progress` (0–1) of the way. A judge moved by
  * #JPOSSCROLL (`shift`) is where it leaves from; the displacement fades along the way.
  */
 export function arc(progress: number, shiftX: number, shiftY: number): [number, number] {
-  const [startX, startY, endX, endY, pivotX, pivotY] = [618, 110, 1834, -30, 1269.22, 415.14]
-  const fromRadius = Math.hypot(startX - pivotX, startY - pivotY)
-  const toRadius = Math.hypot(endX - pivotX, endY - pivotY)
-  const from = Math.atan2(startY - pivotY, startX - pivotX)
-  let to = Math.atan2(endY - pivotY, endX - pivotX)
-  if (to - from > Math.PI) to -= 2 * Math.PI
-  else if (to - from < -Math.PI) to += 2 * Math.PI
-  const radius = (fromRadius + toRadius) / 2
-  const angle = from + (to - from) * progress
-  const left = 1 - progress
-  return [pivotX + radius * Math.cos(angle) + shiftX * left, pivotY + radius * Math.sin(angle) + shiftY * left]
+  // NoteArcPath.Position: a cubic whose handles go with their ends, so a moved judge moves the
+  // way the note leaves and not where it lands.
+  const t = Math.min(Math.max(progress, 0), 1)
+  const u = 1 - t
+  const [a, b] = [3 * u * u * t, 3 * u * t * t]
+  const [near, far] = [u * u * u + a, b + t * t * t]
+  return [near * (618 + shiftX) + a * 196.8 + far * 1834 - b * 300.4, near * (110 + shiftY) - a * 474.8 + far * -30 - b * 419.3]
+}
+
+/**
+ * The sparks a big note leaves where it has passed (NoteArcView.ShowTrails): nine of them, the
+ * first five frames into the flight and one every three after, each at a point of the way and
+ * thirteen frames long. They outlast the flight.
+ */
+export const trail = {
+  COUNT: 9,
+  FRAMES: 13,
+  /** How many frames into the flight the n-th spark starts. */
+  starts: (n: number) => 5 + 3 * n,
+  /** How far along the way it is. */
+  progress: (n: number) => (2.58 + 3.085 * n) / 30,
+  /** Frames from a big note's leaving until its last spark is out. */
+  LASTS: 5 + 3 * 8 + 13,
 }
 
 /** A note on its way to the gauge: its sprite in the notes' atlas. */
 export type Flying = { sprite: string; start: number; shiftX: number; shiftY: number }
+/** Where a big note left from and when, for its sparks. */
+export type Trail = { start: number; shiftX: number; shiftY: number }
 /** A hit at the judge, for the face and the ring. */
 export type Hit = { good: boolean; big: boolean; start: number }
 /** A long note being hit: when its first and last hits were, and when it burst. */
@@ -107,9 +122,12 @@ const DARK_AFTER = 6
 
 export class Effects {
   flying: Flying[] = []
+  trails: Trail[] = []
   /** The last note that reached the gauge, and when. */
   landed: { sprite: string; at: number } | null = null
   hit: Hit | null = null
+  /** The last big hit, for the rays around the ring: a small hit after it does not end them. */
+  rays: { good: boolean; start: number } | null = null
   /** Points added to the score, and when (`now`). */
   additions: { points: number; at: number }[] = []
   scoreChanged: number | null = null
@@ -189,6 +207,7 @@ export class Effects {
     if (good) {
       const big = note.kind === Kind.BigDon || note.kind === Kind.BigKa || note.kind === Kind.Kadon
       this.hit = { good: event.judgment === Judgment.Good, big, start: time }
+      if (big) this.rays = { good: event.judgment === Judgment.Good, start: time }
     }
     const small = this.lastKa ? 'Note2' : 'Note1'
     let sprite: string
@@ -210,7 +229,10 @@ export class Effects {
       sprite = 'Note3'
     } else if (note.kind === Kind.BigRoll) sprite = this.lastKa ? 'Note4' : 'Note3'
     else sprite = small
-    this.flying.push({ sprite, start: time, shiftX: frame.judgeX - JUDGE_X, shiftY: frame.judgeY - JUDGE_Y })
+    const from = { start: time, shiftX: frame.judgeX - JUDGE_X, shiftY: frame.judgeY - JUDGE_Y }
+    this.flying.push({ sprite, ...from })
+    // Big ones (a popped balloon flies as one) leave sparks behind.
+    if (sprite === 'Note3' || sprite === 'Note4' || sprite === 'Note16') this.trails.push(from)
   }
 
   /** After a step of the play: what changed starts moving, what is over goes. */
@@ -241,6 +263,9 @@ export class Effects {
         if (time - note.start >= ARC_SECONDS) this.landed = { sprite: note.sprite, at: note.start + ARC_SECONDS }
       }
       this.flying = this.flying.filter((note) => time - note.start < ARC_SECONDS)
+    }
+    if (this.trails.length && time - this.trails[0].start >= trail.LASTS * ARC_FRAME) {
+      this.trails = this.trails.filter((left) => time - left.start < trail.LASTS * ARC_FRAME)
     }
   }
 }

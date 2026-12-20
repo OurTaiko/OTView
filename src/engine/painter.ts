@@ -20,9 +20,8 @@ export class Painter {
     for (let i = this.used; i < this.pool.length && this.pool[i].visible; i++) this.pool[i].visible = false
   }
 
-  /** A texture over a rectangle. A negative width mirrors it about the rectangle's left edge + |w|. */
-  put(texture: Texture, x: number, y: number, w: number, h: number, alpha = 1, tint = 0xffffff): void {
-    if (alpha <= 0 || w === 0 || h === 0) return
+  /** The next sprite, as a plain one: what the last frame made of it is undone. */
+  private next(texture: Texture, alpha: number, tint: number, add: boolean): Sprite {
     let sprite = this.pool[this.used]
     if (!sprite) {
       sprite = new Sprite(texture)
@@ -31,13 +30,39 @@ export class Painter {
     }
     this.used += 1
     if (sprite.texture !== texture) sprite.texture = texture
+    sprite.anchor.set(0)
+    sprite.rotation = 0
+    sprite.alpha = Math.min(alpha, 1)
+    sprite.tint = tint
+    sprite.blendMode = add ? 'add' : 'normal'
+    sprite.visible = true
+    return sprite
+  }
+
+  /**
+   * A texture over a rectangle. A negative width mirrors it about the rectangle's left edge + |w|.
+   * `add`: its light is added to what is under it (the game's UI Additive material).
+   */
+  put(texture: Texture, x: number, y: number, w: number, h: number, alpha = 1, tint = 0xffffff, add = false): void {
+    if (alpha <= 0 || w === 0 || h === 0) return
+    const sprite = this.next(texture, alpha, tint, add)
     const mirrored = w < 0
     const width = Math.abs(w)
     sprite.scale.set((mirrored ? -width : width) / texture.width, h / texture.height)
     sprite.position.set(mirrored ? x + width : x, y)
-    sprite.alpha = Math.min(alpha, 1)
-    sprite.tint = tint
-    sprite.visible = true
+  }
+
+  /**
+   * A texture `w` by `h` about its middle at (cx, cy), turned clockwise by `degrees`; a negative
+   * width mirrors it first.
+   */
+  turned(texture: Texture, cx: number, cy: number, w: number, h: number, degrees: number, alpha = 1, add = false): void {
+    if (alpha <= 0 || w === 0 || h === 0) return
+    const sprite = this.next(texture, alpha, 0xffffff, add)
+    sprite.anchor.set(0.5)
+    sprite.scale.set(w / texture.width, h / texture.height)
+    sprite.position.set(cx, cy)
+    sprite.rotation = (degrees * Math.PI) / 180
   }
 
   /** A texture at its own size. */
@@ -95,6 +120,12 @@ export class Sheet {
     const h = this.height / rows
     return this.part((index % columns) * w, Math.floor(index / columns) * h, w, h)
   }
+}
+
+/** 0 to 1 over 0 to 1, slow at both ends: a curve between two keys with flat tangents. */
+export function smooth(t: number): number {
+  const s = Math.min(Math.max(t, 0), 1)
+  return s * s * (3 - 2 * s)
 }
 
 /** A curve of straight pieces through (seconds, value); flat before the first and after the last. */

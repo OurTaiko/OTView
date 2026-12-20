@@ -25,6 +25,11 @@ export type PlayerOptions = {
   /** The page's fonts for what is written over the lane; without them a plain sans-serif. */
   fonts?: Fonts
   /**
+   * The player's nameplate, made by the page (see nameplateFrame). It can also be given, changed
+   * or taken away later with setNameplate; without one the lane has none.
+   */
+  nameplate?: HTMLElement | null
+  /**
    * Where the published stage files are: the distribution root's `stage/otanim/` (an index.json
    * and the files it names), ending with a slash. Several roots holding the same files, a mirror
    * before the root it copies, are tried in turn. Without it the stage is `${assets}stage/`, plain
@@ -76,6 +81,17 @@ export type Stats = { fps: number; frameMs: number; sprites: number }
 const RED = 0xa52c24
 /** How long before the play's end (core.ts END_AFTER after its last note) the Don starts its cheer, in seconds. */
 const CHEER_BEFORE_END = 1.2
+/**
+ * Where the lane has the player's nameplate, in the picture's 1920x1080: the game's (its NoteLane
+ * prefab puts the 408x96 plate at -44, -161 of the lane, over the drum's left side; the plate's
+ * art starts 42 in, at the picture's edge). An element given as the nameplate is laid over this
+ * box and fills it, so the page draws the whole 408x96 plate into it.
+ */
+export const nameplateFrame = { x: -44, y: LANE_TOP + 161, width: 408, height: 96 } as const
+
+/** A scrub this far ahead at most is played through, in steps this long (chart seconds). */
+const SCRUB_THROUGH = 2
+const SCRUB_STEP = 1 / 60
 
 export class Player {
   private readonly scene = new Container()
@@ -108,6 +124,9 @@ export class Player {
   private readonly frameTimes: number[] = []
   private stats: Stats = { fps: 0, frameMs: 0, sprites: 0 }
   private destroyed = false
+  private sized: ResizeObserver | null = null
+  /** The box the page's nameplate is in. */
+  private plate: HTMLElement | null = null
 
   private constructor(
     private readonly app: Application,
@@ -141,6 +160,16 @@ export class Player {
     const skin = await Skin.load(options.assets)
     const player = new Player(app, skin, options)
     player.furnish()
+    // Pixi follows the frame only when the window changes size; a page can give the player's box
+    // another size without that (a side bar folding away), and what is laid over the picture
+    // (the nameplate) follows the box at once.
+    if (typeof ResizeObserver === 'function') {
+      player.sized = new ResizeObserver(() => {
+        app.resize()
+        player.dirty = true
+      })
+      player.sized.observe(frame)
+    }
     player.raf = requestAnimationFrame(player.frame)
     return player
   }
@@ -161,6 +190,28 @@ export class Player {
       )
     }
     if (don) this.setDon(don)
+    if (this.options.nameplate) this.setNameplate(this.options.nameplate)
+  }
+
+  /**
+   * The nameplate on the lane, or null for none: an element of the page's, laid over the picture
+   * where the game has the plate (nameplateFrame) and scaled with it. It is the page's to draw
+   * and to keep; the player only places it, and lets go of it when another comes or it is destroyed.
+   */
+  setNameplate(element: HTMLElement | null): void {
+    this.plate?.remove()
+    this.plate = null
+    if (!element || this.destroyed) return
+    const slot = document.createElement('div')
+    slot.className = 'otp-nameplate'
+    const { x, y, width, height } = nameplateFrame
+    slot.style.left = `${(x / DESIGN_W) * 100}%`
+    slot.style.top = `${(y / DESIGN_H) * 100}%`
+    slot.style.width = `${(width / DESIGN_W) * 100}%`
+    slot.style.height = `${(height / DESIGN_H) * 100}%`
+    slot.append(element)
+    this.app.canvas.parentElement?.append(slot)
+    this.plate = slot
   }
 
   /**
@@ -354,6 +405,28 @@ export class Player {
     if (wasEnded) this.changed()
   }
 
+  /**
+   * To a chart time as the play is dragged along by hand (the wheel, a drag over the picture). A
+   * little way forward of a paused play is played through, unheard, so the notes are struck and
+   * fly as they pass the judge; the play's own clock goes on by as much, and stands again when
+   * the hand does. Anything else (backward, far ahead, a running play) is a seek.
+   */
+  scrub(time: number): void {
+    const core = this.core
+    if (!core) return
+    const to = Math.min(Math.max(time, this.begin), this.end)
+    const from = this.transport.time
+    if (this.transport.playing || this.ended || to <= from || to - from > SCRUB_THROUGH) return this.seek(to)
+    const steps = Math.ceil((to - from) / SCRUB_STEP)
+    for (let i = 1; i <= steps && !this.ended; i++) {
+      const at = i === steps ? to : from + i * SCRUB_STEP
+      this.clock += (at - this.transport.time) / this.transport.rate
+      this.transport.move(at)
+      this.advance()
+    }
+    this.dirty = true
+  }
+
   /** How fast the play runs; the song's pitch goes with it. */
   setRate(rate: number): void {
     this.transport.move(this.transport.time, rate)
@@ -420,10 +493,15 @@ export class Player {
     this.drawnAt = real
   }
 
-  /** Brings the play on to the transport's time. */
+  /** A running play is brought on to the transport's time. */
   private step(): void {
+    if (this.transport.playing) this.advance()
+  }
+
+  /** Brings the play on to the transport's time: what was judged on the way is shown. */
+  private advance(): void {
     const { core, effects } = this
-    if (!core || !effects || !this.transport.playing) return
+    if (!core || !effects) return
     const over = this.transport.time >= core.info.end
     const time = Math.min(this.transport.time, core.info.end)
     const { judged, presses } = core.advance(time)
@@ -505,6 +583,9 @@ export class Player {
     this.core?.dispose()
     this.backdrop?.destroy()
     this.don?.destroy()
+    this.sized?.disconnect()
+    // The nameplate goes back to the page as it came: out of its box.
+    this.plate?.replaceChildren()
     // the picture's box, which `create` put into the host
     const frame = this.app.canvas.parentElement
     this.app.destroy({ removeView: true }, { children: true })
