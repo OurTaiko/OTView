@@ -27,7 +27,12 @@ export type Settings = {
   stats: boolean
   autoplay: boolean
   guideSeen: boolean
+  /** Frames a second of an exported video. */
+  videoFps: number
 }
+
+/** The frame rates a video can be made at. */
+const VIDEO_FPS = [30, 60, 120]
 
 const defaults: Settings = {
   spread: 1,
@@ -42,6 +47,7 @@ const defaults: Settings = {
   stats: false,
   autoplay: false,
   guideSeen: false,
+  videoFps: 60,
 }
 
 export function readSettings(): Settings {
@@ -138,6 +144,10 @@ export class Controls {
   private readonly exporter = el('div', 'otp-export otp-veil')
   private readonly exportBar = el('div', 'otp-export-fill')
   private readonly exportText = el('p', 'otp-export-text')
+  /** The video's frame rate, chosen before it is made; the meter shows while it is. */
+  private readonly exportChoice = el('div', 'otp-field otp-export-fps')
+  private readonly exportMeter = el('div', 'otp-export-bar')
+  private readonly exportStart = el('button', 'otp-primary')
   /** Stops the video being made. */
   private exportStop: AbortController | null = null
   private raf = 0
@@ -328,7 +338,7 @@ export class Controls {
       const video = el('button', 'otp-link', w.exportVideo)
       video.addEventListener('click', () => {
         this.panel.hidden = true
-        void this.exportVideo()
+        this.openExport()
       })
       last.append(video)
     }
@@ -340,21 +350,65 @@ export class Controls {
     this.exporter.hidden = true
     const card = el('div', 'otp-card')
     card.setAttribute('role', 'dialog')
-    card.setAttribute('aria-label', w.exporting)
-    const meter = el('div', 'otp-export-bar')
+    card.setAttribute('aria-label', w.exportVideo)
+    const meter = this.exportMeter
     meter.setAttribute('role', 'progressbar')
     meter.setAttribute('aria-valuemin', '0')
     meter.setAttribute('aria-valuemax', '100')
     meter.append(this.exportBar)
+    // The frame rate: a row of choices, the one set pressed.
+    const rates = el('div', 'otp-export-rates')
+    rates.setAttribute('role', 'radiogroup')
+    rates.setAttribute('aria-label', w.exportFps)
+    for (const fps of VIDEO_FPS) {
+      const choice = el('button', '', `${fps}`)
+      choice.setAttribute('role', 'radio')
+      choice.dataset.fps = String(fps)
+      choice.addEventListener('click', () => {
+        this.settings.videoFps = fps
+        writeSettings(this.settings)
+        this.showFps()
+      })
+      rates.append(choice)
+    }
+    this.exportChoice.append(el('span', '', w.exportFps), rates)
+    this.exportStart.textContent = w.exportStart
+    this.exportStart.addEventListener('click', () => void this.exportVideo())
     const footer = el('footer')
-    const cancel = el('button', 'otp-primary', w.exportCancel)
-    cancel.addEventListener('click', () => this.exportStop?.abort())
-    footer.append(this.exportText, cancel)
-    card.append(el('h2', '', w.exporting), el('p', 'otp-export-hint', w.exportHint), meter, footer)
+    const cancel = el('button', 'otp-link', w.exportCancel)
+    cancel.addEventListener('click', () => {
+      if (this.exportStop) this.exportStop.abort()
+      else this.closeExport()
+    })
+    footer.append(this.exportText, cancel, this.exportStart)
+    card.append(el('h2', '', w.exportVideo), el('p', 'otp-export-hint', w.exportHint), this.exportChoice, meter, footer)
     this.exporter.append(card)
   }
 
-  /** Makes a video of the play and hands it to the browser to save. */
+  private showFps(): void {
+    const chosen = VIDEO_FPS.includes(this.settings.videoFps) ? this.settings.videoFps : 60
+    for (const choice of this.exportChoice.querySelectorAll<HTMLButtonElement>('[data-fps]')) {
+      choice.setAttribute('aria-checked', String(Number(choice.dataset.fps) === chosen))
+    }
+  }
+
+  /** The export's dialog, open on the choice of frame rate. */
+  private openExport(): void {
+    if (!this.player?.state.info || this.exportStop) return
+    this.showFps()
+    this.exportChoice.hidden = this.exportStart.hidden = false
+    this.exportMeter.hidden = true
+    this.exportText.textContent = ''
+    this.exporter.hidden = false
+    this.exportStart.focus()
+  }
+
+  private closeExport(): void {
+    this.exporter.hidden = true
+    this.root.focus()
+  }
+
+  /** Makes a video of the play at the frame rate chosen and hands it to the browser to save. */
   private async exportVideo(): Promise<void> {
     const player = this.player
     const info = player?.state.info
@@ -362,17 +416,20 @@ export class Controls {
     const w = this.words
     const stop = new AbortController()
     this.exportStop = stop
-    const meter = this.exportBar.parentElement
+    const meter = this.exportMeter
     const show = (done: number | null) => {
       const percent = done === null ? 0 : Math.floor(done * 100)
       this.exportBar.style.width = `${percent}%`
-      meter?.setAttribute('aria-valuenow', String(percent))
+      meter.setAttribute('aria-valuenow', String(percent))
       this.exportText.textContent = done === null ? w.exportPreparing : `${percent}%`
     }
     show(null)
+    this.exportChoice.hidden = this.exportStart.hidden = true
+    meter.hidden = false
     this.exporter.hidden = false
+    const fps = VIDEO_FPS.includes(this.settings.videoFps) ? this.settings.videoFps : 60
     try {
-      const video = await player.exportVideo({ signal: stop.signal, onProgress: show })
+      const video = await player.exportVideo({ signal: stop.signal, onProgress: show, fps })
       const name = `${(info.title || 'chart').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').trim() || 'chart'}${video.extension}`
       const url = URL.createObjectURL(video.blob)
       const link = el('a')
@@ -388,8 +445,7 @@ export class Controls {
       }
     } finally {
       this.exportStop = null
-      this.exporter.hidden = true
-      this.root.focus()
+      this.closeExport()
     }
   }
 
@@ -864,6 +920,7 @@ export class Controls {
           break
         case 'Escape':
           this.menu.hidden = this.panel.hidden = true
+          if (!this.exportStop && !this.exporter.hidden) this.closeExport()
           break
         default:
           used = false

@@ -83,6 +83,33 @@ export const ball = range(5, (i) => `kusudama/kusudama/${i}.png`)
 /** The sheets cut into named sprites. */
 export const sheets = new Set(['notes/notes_atlas.png', 'notes/moji.png', 'lane/lane_difficulty.png'])
 
+/**
+ * The score rank's icons, 白粋 to 極 (the game's ScoreRank/1_White … 7_Kiwami): fetched once the
+ * play's score reaches the first of them.
+ */
+export const rankIcons = [74, 76, 78, 80, 82, 84, 86].map((n) => `rank_result_anim/s${n}.png`)
+
+/**
+ * The game's clips the player plays (its Generated/Clips): sync-skin bakes each into the skin's
+ * `Clips/<name>.json` and brings the pictures it shows, which are fetched only when it is played.
+ * The endings, one for each crown (EndingView), and the score rank's badge (PlayScoreRankView).
+ */
+export const clips = ['EndingFail', 'EndingClear', 'EndingFullCombo', 'EndingDonderful', 'PlayScoreRank'] as const
+export type ClipName = (typeof clips)[number]
+
+/**
+ * The ending's sounds, under the skin's `Sounds` (EndingView): one for each crown, and the voice
+ * of a full combo or better.
+ */
+export const endingSounds = {
+  fail: 'game/fail.ogg',
+  clear: 'game/clear.ogg',
+  fullCombo: 'game/full_combo.ogg',
+  donderful: 'game/donderful_combo.ogg',
+  fullComboVoice: 'game/full_combo_voice.ogg',
+  donderfulVoice: 'game/donderful_combo_voice.ogg',
+} as const
+
 /** The sounds, under the skin's `Sounds`. */
 export const sounds = {
   don: 'don.ogg',
@@ -91,19 +118,29 @@ export const sounds = {
   kusudama: 'kusudama_pop.ogg',
 } as const
 
-/** The voice that calls a combo out: 50, then each hundred up to 1000. */
+/**
+ * The most a combo is called out at: the game has a voice for 50 and for each hundred up to this
+ * (its LaneHud's ComboAnnounceView.voices, 51 of them), and none beyond.
+ */
+const VOICES_UP_TO = 5000
+
+/** The voice that calls a combo out: 50, then each hundred up to 5000. */
 export function comboVoice(combo: number): string | null {
   if (combo === 50) return 'combo/50_1p.ogg'
-  if (combo >= 100 && combo % 100 === 0) return `combo/${Math.min(combo, 1000)}_1p.ogg`
+  if (combo >= 100 && combo <= VOICES_UP_TO && combo % 100 === 0) return `combo/${combo}_1p.ogg`
   return null
 }
 
-/** Every file of the skin the player reads, as paths under the skin's folder. */
+/**
+ * Every file of the skin the player reads, as paths under the skin's folder; the pictures the
+ * clips show are not listed here but in the baked clips (clip.ts `clipPictures`).
+ */
 export function skinFiles(): string[] {
-  const voices = [50, ...Array.from({ length: 10 }, (_, i) => (i + 1) * 100)].map((combo) => comboVoice(combo) as string)
+  const voices = [50, ...Array.from({ length: VOICES_UP_TO / 100 }, (_, i) => (i + 1) * 100)].map((combo) => comboVoice(combo) as string)
   return [
-    ...[...pictures, ...ball].map((name) => `Graphics/game/${name}`),
+    ...[...pictures, ...ball, ...rankIcons].map((name) => `Graphics/game/${name}`),
     ...[...sheets].map((name) => `Graphics/game/${name}.meta`),
-    ...[...Object.values(sounds), ...voices].map((name) => `Sounds/${name}`),
+    ...[...Object.values(sounds), ...Object.values(endingSounds), ...voices].map((name) => `Sounds/${name}`),
+    ...clips.map((name) => `Clips/${name}.json`),
   ]
 }

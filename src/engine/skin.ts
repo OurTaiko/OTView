@@ -3,10 +3,11 @@
 // lists it). Sprite rectangles come from the Unity `.meta` beside each sheet.
 
 import { Assets, Texture } from 'pixi.js'
+import type { Clip } from './clip'
 import { Sheet, type Rect } from './painter'
-import { ball, pictures, sheets } from './skin-files'
+import { ball, pictures, sheets, type ClipName } from './skin-files'
 
-export { comboVoice, sounds } from './skin-files'
+export { comboVoice, endingSounds, sounds } from './skin-files'
 
 /**
  * The sprites of a Unity texture `.meta`: each sprite's `name:` and the x, y, width and height
@@ -39,6 +40,7 @@ export function spritesOf(meta: string, pictureHeight: number): Map<string, Rect
 
 export class Skin {
   private readonly sheets = new Map<string, Sheet>()
+  private readonly clips = new Map<string, Promise<Clip>>()
   private ballAsked = false
 
   private constructor(private readonly base: string) {}
@@ -76,6 +78,22 @@ export class Skin {
   /** A picture that may not have arrived (the kusudama's ball). */
   find(name: string): Sheet | null {
     return this.sheets.get(name) ?? null
+  }
+
+  /** One of the game's clips, as sync-skin baked it (fetched once). */
+  clip(name: ClipName): Promise<Clip> {
+    let clip = this.clips.get(name)
+    if (!clip) {
+      clip = fetch(`${this.base}Clips/${name}.json`).then((response) => (response.ok ? (response.json() as Promise<Clip>) : Promise.reject(new Error(name))))
+      clip.catch(() => this.clips.delete(name))
+      this.clips.set(name, clip)
+    }
+    return clip
+  }
+
+  /** A picture under Graphics/game that is not on the list fetched at the start (a clip's, the rank's). */
+  picture(name: string): Promise<Texture> {
+    return Assets.load<Texture>(`${this.base}Graphics/game/${name}`)
   }
 
   soundUrl(name: string): string {

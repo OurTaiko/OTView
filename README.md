@@ -56,11 +56,18 @@
   放在游戏放名牌的地方：轨道左下、鼓的左边（`nameplateFrame`，照游戏的 `NoteLane.prefab`），在轨道上面、拿气球的咚
   下面（游戏的排序）。名牌上会动的东西（称号的特效）跟谱面时间走。不给就没有名牌。
 - **导出视频是逐帧画出来的，不是录屏。** `player.exportVideo()`（控制条的设置里「导出视频」）把整局从头到尾按视频的
-  时间一帧帧画（默认 1920×1080、60 帧，倍速按当前的），咚和名牌也按那一帧的时间画；声音用 `OfflineAudioContext`
+  时间一帧帧画（默认 1920×1080、60 帧，导出对话框里可选 30／60／120，倍速按当前的），咚和名牌也按那一帧的时间画；声音用 `OfflineAudioContext`
   按当前的音量和谱面偏移离线混出来。由浏览器的 WebCodecs 编码、mediabunny 封装（只在导出时才下载）：优先 MP4
   （H.264＋AAC），不行就 WebM（VP9／VP8＋Opus）。所以不掉帧、音画不会错开，花的时间看机器（本机 Chromium 里
   2 分 24 秒的谱面约 35 秒）。导出时画布临时变成视频的大小，页面上能看到正在画的帧，播放器不能操作；完了回到原处。
   没有 WebCodecs 的浏览器没有这个入口。
+- **分数段位和结束动画照游戏的动画数据放。** 分数每到一档（白粋到極，按谱面的极线算，照 `ScoreRankUtil`），
+  咚上方的徽章升起、停一会、淡出（`PlayScoreRank` 动画，跟播放器自己的时钟走）。最后一个音符两秒后游玩结束，
+  按整局的结果放对应的结束动画（失败、合格、全连、全良，照 `EndingView` 和 `ResultCrown`），同时放结束音效和
+  全连语音、歌曲在动画期间线性淡出；动画放完才算播完，所以进度条比以前长 3～5.4 秒，导出的视频也包括它。
+  这些动画是游戏 `Generated/Clips/*.anim` 里逐帧的阶梯曲线，`pnpm sync:skin` 把它们烘成 `skin/Clips/*.json`
+  （`src/engine/clip.ts` 读），按当前时间取帧，所以和屏幕刷新率、导出帧率无关。结束动画的图在打开谱面时
+  就在后台下载，只下这一局用到的那套（失败、合格各约 0.3 MB，全连约 1.2 MB，全良约 1.5 MB）。
 - 倍速会连音高一起变（Web Audio 的缓冲播放就是这样）。
 - 回放记录里的游玩选项（流速、镜像等）按记录应用；页面的倍速只是观看速度，不改判定。
 
@@ -68,9 +75,11 @@
 
 需要 Node 和 pnpm。
 
-播放器画的那部分皮肤在本仓库的 `skin/`（约 8 MB，125 个文件：轨道、音符、判定、连击、魂量表、彩球的图和打击音、连击语音），
-随包一起发。它是从游戏的默认皮肤原样拷来的，不手改：用到哪些文件列在 `src/engine/skin-files.ts`，改了这份清单或皮肤更新后跑
-`pnpm sync:skin` 重新拷（多出来的会删掉），`skin/SOURCE` 记着拷自皮肤仓库的哪个提交。
+播放器画的那部分皮肤在本仓库的 `skin/`（约 13 MB，297 个文件：轨道、音符、判定、连击、魂量表、彩球的图和打击音、50 到 5000 的连击语音，
+分数段位的图标，四种结束动画的图、音效和语音，以及烘好的动画数据），随包一起发。它是从游戏的默认皮肤拷来的，不手改：用到哪些文件列在
+`src/engine/skin-files.ts`（动画用到的图由烘好的动画数据决定），改了这份清单、皮肤或游戏的动画后跑 `pnpm sync:skin` 重新拷（多出来的会删掉）。
+游戏存的结束动画和段位图标是不压缩的 PNG（原来 60 MB 上下），拷的时候用 zlib 重新压缩，像素不变，只剩 2 MB 左右。
+`skin/SOURCE` 记着拷自皮肤仓库的哪个提交，以及动画拷自游戏仓库的哪个提交（皮肤是游戏的子模块，两边的提交不一样）。
 
 其余的不进本仓库：舞台、自带页面用的字体和测试歌曲从旁边游戏的检出 `../OurTaikoPlay` 里读（`OURTAIKO_GAME` 可改）。播放器本身不带
 字体，页面给什么用什么（`fonts`）；舞台可以读分发根上已发布的（`stageRoot`）。
@@ -139,7 +148,7 @@ player.seek(42) // 评论里点时间跳转之类，直接调
 // 名牌：页面画好的一块画布（见 Nameplate）；播放器把它放到轨道上游戏放名牌的位置
 player.setNameplate(plate)
 // 导出视频（控制条里也有）：逐帧画出来，返回文件
-const video = await player.exportVideo({ onProgress: (done) => {}, signal }) // { blob, type, extension, duration }
+const video = await player.exportVideo({ fps: 60, onProgress: (done) => {}, signal }) // { blob, type, extension, duration }
 ```
 
 离开页面时 `controls.destroy()`、`player.destroy()`，再 `don.dispose()`（咚和名牌是网站的，播放器不销毁它们）。
@@ -150,7 +159,7 @@ OurTaikoNet 的谱面预览和成绩回放就是这样用的（它的 `web/src/k
 [OurTaiko/OTView 的 release](https://github.com/OurTaiko/OTView/releases) 里，使用方按那个文件的地址引用，例如：
 
 ```
-"otview": "https://github.com/OurTaiko/OTView/releases/download/v0.6.0/otview-0.6.0.tgz"
+"otview": "https://github.com/OurTaiko/OTView/releases/download/v0.7.0/otview-0.7.0.tgz"
 ```
 
 发新版本：改 `package.json` 的版本号，提交并推送，`pnpm build:lib`，`pnpm pack`，打 tag `v<版本>`，把打出的文件放到这个 tag 的

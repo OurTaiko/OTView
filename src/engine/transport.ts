@@ -1,5 +1,5 @@
-// The player's one clock, and everything heard. The song is a single buffer source; the drum,
-// the pops and the combo's voice are known before the play starts (the core plays it through
+// The player's one clock, and everything heard. The song is a single buffer source (fading out
+// under the ending); the drum, the pops, the combo's voice and the ending's sounds are known before the play starts (the core plays it through
 // once), so they are put on the audio clock a little ahead of time rather than fired by frames.
 // What is drawn asks `time`, which follows the audio that is leaving the speakers.
 //
@@ -25,6 +25,9 @@ export class Transport {
   private effectsGain: GainNode | null = null
   private music: AudioBuffer | null = null
   private musicNode: AudioBufferSourceNode | null = null
+  private musicFade: GainNode | null = null
+  /** The chart times the song fades out between (under the ending), linearly; null for none. */
+  private fade: [number, number] | null = null
   private sounds: Sound[] = []
   private readonly buffers = new Map<number, AudioBuffer>()
   private scheduled: AudioBufferSourceNode[] = []
@@ -105,6 +108,28 @@ export class Transport {
     this.master.gain.value = this.volumes.master
     this.musicGain.gain.value = this.volumes.music
     this.effectsGain.gain.value = effectsOn ? this.volumes.effects : 0
+  }
+
+  /** The song fades out from chart time `from` to `to` (the ending's), and is silent after. */
+  setFade(from: number, to: number): void {
+    this.fade = to > from ? [from, to] : null
+    if (this.running) this.move(this.time)
+  }
+
+  /**
+   * The song's loudness (0–1) on `gain` from audio time `at`, at which the play is at chart time
+   * `place` going at `speed`.
+   */
+  private shapeFade(gain: AudioParam, at: number, place: number, speed: number): void {
+    const fade = this.fade
+    if (!fade) return
+    const [from, to] = fade
+    const level = (time: number) => Math.min(Math.max(1 - (time - from) / (to - from), 0), 1)
+    gain.setValueAtTime(level(place), at)
+    if (place >= to) return
+    const start = Math.max(from, place)
+    gain.setValueAtTime(level(start), at + (start - place) / speed)
+    gain.linearRampToValueAtTime(0, at + (to - place) / speed)
   }
 
   /** Seconds the chart (and its sounds) are behind the song; positive delays the chart. */
@@ -195,7 +220,11 @@ export class Transport {
         const node = this.context.createBufferSource()
         node.buffer = this.music
         node.playbackRate.value = this.speed
-        node.connect(this.musicGain)
+        const fade = this.context.createGain()
+        this.shapeFade(fade.gain, this.anchor, this.place, this.speed)
+        node.connect(fade)
+        fade.connect(this.musicGain)
+        this.musicFade = fade
         if (position >= 0) node.start(this.anchor, position)
         else node.start(this.anchor - position / this.speed, 0)
         this.musicNode = node
@@ -265,7 +294,10 @@ export class Transport {
         const node = offline.createBufferSource()
         node.buffer = this.music
         node.playbackRate.value = rate
-        node.connect(music)
+        const fade = offline.createGain()
+        this.shapeFade(fade.gain, 0, from, rate)
+        node.connect(fade)
+        fade.connect(music)
         if (position >= 0) node.start(0, position)
         else node.start(-position / rate, 0)
       }
@@ -295,6 +327,8 @@ export class Transport {
       }
       node.disconnect()
     }
+    this.musicFade?.disconnect()
+    this.musicFade = null
     this.musicNode = null
     this.scheduled = []
   }

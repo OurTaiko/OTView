@@ -3,9 +3,12 @@
 // in ../ui call what is public here.
 //
 // Back to front, as the game sorts them: the stage, the Don, the lane with the notes and the
-// numbers, the nameplate, the Don again while it holds a balloon, the kusudama, and what the
-// game's HUD has over all of these (the balloon and its counter, the notes flying to the gauge,
-// the points added).
+// numbers, the ending over the lane, the nameplate, the Don again while it holds a balloon, the
+// kusudama, what the game's HUD has over all of these (the balloon and its counter, the notes
+// flying to the gauge, the points added), and the score rank's badge.
+//
+// A play runs on past its end (the core's, END_AFTER after its last note) for as long as the
+// ending of its crown takes, the song fading out under it, as the game's play scene does.
 //
 // A video of the play (exportVideo) is the same picture drawn frame by frame at the video's
 // times rather than the screen's, and the same sounds mixed without being played.
@@ -16,6 +19,7 @@ import { folderStage, publishedStage } from './stage-files'
 import { Core, type ChartInfo, type Frame, type Result, type Side } from './core'
 import { DonActor, type Don, type DonState } from './don'
 import { Effects } from './effects'
+import { Ending, RankBadge, crownOf, endingHeard } from './finale'
 import { DESIGN_H, DESIGN_W, type Fonts, LANE_TOP, Lane } from './lane'
 import { Painter } from './painter'
 import { PlateFigure, type Nameplate } from './plate'
@@ -104,8 +108,9 @@ export type VideoOptions = {
 }
 
 const RED = 0xa52c24
-/** How long before the play's end (core.ts END_AFTER after its last note) the Don starts its cheer, in seconds. */
-const CHEER_BEFORE_END = 1.2
+/** The sounds of the ending (in core's Sound numbers, after those of the play): its own, and its voice. */
+const ENDING_SOUND = 4
+const ENDING_VOICE = 5
 /** How long a video waits for what is still arriving (the stage, the Don, fonts, sounds) before it starts without it. */
 const VIDEO_WAIT_MS = 15000
 
@@ -121,6 +126,10 @@ export class Player {
   private readonly middle = new Container()
   private readonly plateLayer = new Container()
   private readonly front = new Container()
+  private readonly endingLayer = new Container()
+  private readonly rankLayer = new Container()
+  private rank: RankBadge | null = null
+  private ending: Ending | null = null
   private readonly transport: Transport
   private backdrop: Backdrop | null = null
   private don: DonActor | null = null
@@ -159,7 +168,7 @@ export class Player {
     private readonly options: PlayerOptions,
   ) {
     this.transport = new Transport(options.mute ?? false)
-    this.scene.addChild(this.base.view, this.behind, this.shade.view, this.middle, this.plateLayer, this.front)
+    this.scene.addChild(this.base.view, this.behind, this.shade.view, this.middle, this.endingLayer, this.plateLayer, this.front, this.rankLayer)
     app.stage.addChild(this.scene)
   }
 
@@ -287,8 +296,10 @@ export class Player {
     return this.core?.info.begin ?? 0
   }
 
+  /** Where the play stops: after its end, its ending (at the rate it runs). */
   get end(): number {
-    return this.core?.info.end ?? 0
+    const core = this.core
+    return core ? core.info.end + (this.ending?.seconds ?? 0) * this.transport.rate : 0
   }
 
   get audible(): boolean {
@@ -319,6 +330,12 @@ export class Player {
     this.lane = new Lane(this.skin, core.info, this.options.fonts)
     this.middle.addChild(this.lane.view)
     this.front.addChild(this.lane.over)
+    this.rank?.destroy()
+    this.rank = new RankBadge(this.skin, core.info.kiwami)
+    this.rankLayer.addChild(this.rank.view)
+    void this.rank.want()
+    this.ending?.destroy()
+    this.ending = null
     this.ended = false
     this.transport.setMusic(null)
     this.listen()
@@ -334,14 +351,30 @@ export class Player {
     if (!core) return
     const heard = core.timeline()
     this.result = core.result()
+    // The ending of the crown the whole play comes to, its sound and voice at the play's end.
+    const crown = this.result ? crownOf(this.result) : 'fail'
+    if (this.ending?.crown !== crown) {
+      this.ending?.destroy()
+      this.ending = new Ending(this.skin, crown)
+      this.endingLayer.addChild(this.ending.view)
+      // Fetched now, behind everything else, so that it is there by the end.
+      void this.ending.want()
+    }
+    const ending = endingHeard(crown)
+    heard.push({ time: core.info.end, sound: ENDING_SOUND })
+    if (ending.voice) heard.push({ time: core.info.end, sound: ENDING_VOICE })
+    heard.sort((a, b) => a.time - b.time)
     this.transport.setSounds(heard)
+    this.transport.setFade(core.info.end, this.end)
     if (!this.transport.audible) return
     const files = new Map<number, string>([
       [0, sounds.don],
       [1, sounds.ka],
       [2, sounds.balloon],
       [3, sounds.kusudama],
+      [ENDING_SOUND, ending.sound],
     ])
+    if (ending.voice) files.set(ENDING_VOICE, ending.voice)
     for (const { sound } of heard) {
       const voice = sound >= 1000 ? comboVoice(sound - 1000) : null
       if (voice) files.set(sound, voice)
@@ -371,6 +404,7 @@ export class Player {
     this.transport.move(time)
     this.last = core.frame(time)
     this.effects = new Effects(this.last)
+    this.rank?.reset(this.last.score)
     this.cheered = false
     const state = this.donState()
     if (state) this.don?.reset(state)
@@ -382,7 +416,7 @@ export class Player {
     if (!frame || !core) return null
     // The time and the beat are of the same moment, now: the frame is the last the play stepped
     // to, which a pause or a seek leaves a little behind.
-    const time = Math.min(this.transport.time, core.info.end)
+    const time = Math.min(this.transport.time, this.end)
     return {
       time,
       beat: core.beatAt(time),
@@ -456,6 +490,7 @@ export class Player {
   setRate(rate: number): void {
     if (this.exporting) return
     this.transport.move(this.transport.time, rate)
+    if (this.core) this.transport.setFade(this.core.info.end, this.end)
     this.changed()
   }
 
@@ -525,7 +560,7 @@ export class Player {
     const { signal, onProgress } = options
     const rate = this.transport.rate
     const from = core.info.begin
-    const to = core.info.end
+    const to = this.end
     const stood = this.transport.time
     this.pause()
     this.exporting = true
@@ -601,6 +636,8 @@ export class Player {
     if (this.hearing) waits.push(this.hearing)
     if (this.don && this.donShown) waits.push(until(() => this.don?.ready ?? true))
     if (this.plate) waits.push(until(() => this.plate?.ready ?? true))
+    if (this.rank) waits.push(this.rank.want())
+    if (this.ending) waits.push(this.ending.want())
     await Promise.race([Promise.all(waits), until(() => false)])
   }
 
@@ -633,8 +670,9 @@ export class Player {
   private advance(): void {
     const { core, effects } = this
     if (!core || !effects) return
-    const over = this.transport.time >= core.info.end
-    const time = Math.min(this.transport.time, core.info.end)
+    const end = this.end
+    const over = this.transport.time >= end
+    const time = Math.min(this.transport.time, end)
     const { judged, presses } = core.advance(time)
     const frame = core.frame(time)
     this.last = frame
@@ -649,13 +687,13 @@ export class Player {
       }
     }
     effects.follow(frame, time, now)
+    this.rank?.follow(frame.score, now)
     if (effects.rolled > 0) {
       effects.rolled = 0
       this.backdrop?.throw()
     }
-    // The Don goes by the chart's clock, which stops at the end: its cheer is started while
-    // there is still time for it, once the last note is well behind.
-    if (!this.cheered && time >= core.info.end - CHEER_BEFORE_END) {
+    // At the play's end, as the ending starts (DonLaneDriver.OnEnding).
+    if (!this.cheered && time >= core.info.end) {
       this.cheered = true
       const at = this.donState()
       if (at) this.don?.ending(frame.clear, frame.clear && frame.bad === 0, at)
@@ -663,7 +701,7 @@ export class Player {
     if (over) {
       // The play stands at its end, as a video does.
       this.transport.pause()
-      this.transport.move(core.info.end)
+      this.transport.move(end)
       this.ended = true
       this.changed()
     }
@@ -677,7 +715,7 @@ export class Player {
     this.scene.position.set((width - DESIGN_W * scale) / 2, (height - DESIGN_H * scale) / 2)
 
     const { core, lane, effects, last } = this
-    const time = core ? Math.min(this.transport.time, core.info.end) : 0
+    const time = core ? Math.min(this.transport.time, this.end) : 0
     this.base.begin()
     this.base.fill(0, 0, DESIGN_W, DESIGN_H, RED)
     this.base.end()
@@ -699,6 +737,9 @@ export class Player {
     if (state) this.don?.update(state, video)
     if (core && lane && effects && last) lane.draw(last, effects, time, this.clock, core.info.replay)
     this.plate?.frame(core ? Math.max(time - core.info.begin, 0) : 0, video)
+    // The ending runs in real seconds, as the game's does, whatever the rate.
+    if (core) this.ending?.draw((time - core.info.end) / this.transport.rate)
+    this.rank?.draw(this.clock)
   }
 
   private measure(real: number, spent: number): void {

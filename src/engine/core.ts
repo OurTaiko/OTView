@@ -44,9 +44,11 @@ export type ChartInfo = {
   hash: string
   replay: boolean
   branches: boolean
-  /** The chart times a play runs between. */
+  /** The chart times a play runs between; the ending is played after `end`. */
   begin: number
   end: number
+  /** The 真打 kiwami line (ShinuchiScoring), which the score ranks are shares of. */
+  kiwami: number
   notes: ChartNote[]
 }
 
@@ -104,7 +106,7 @@ export type Frame = {
   hitsOf(index: number): number
 }
 
-/** 0 don, 1 ka, 2 a balloon popping, 3 the kusudama opening, and 1000 + n the combo n called out. */
+/** 0 don, 1 ka, 2 a balloon popping, 3 the kusudama opening, and 1000 + n the combo n called out (the player adds 4 and 5, the ending's sound and voice). */
 export type Sound = { time: number; sound: number }
 
 export type Result = {
@@ -112,6 +114,8 @@ export type Result = {
   good: number
   ok: number
   bad: number
+  /** Mines hit: like a 不可, they keep a play from a full combo. */
+  mines: number
   rolls: number
   maxCombo: number
   gauge: number
@@ -190,6 +194,7 @@ export class Core {
       branches: chart.branches.length > 0,
       begin: Number.isFinite(first) ? Math.min(first - LEAD_IN, 0) : 0,
       end: last + END_AFTER,
+      kiwami: this.loaded.scoring.kiwamiThreshold,
       notes: chart.notes.map((note) => ({ kind: note.kind, time: note.time, end: note.endTime, hits: note.balloonHits, moji: note.moji })),
     }
     this.seek(-LEAD_IN)
@@ -399,6 +404,7 @@ export class Core {
       good: session.good,
       ok: session.ok,
       bad: session.bad,
+      mines: session.minesHit,
       rolls: session.rolls,
       maxCombo: session.maxCombo,
       gauge: session.gauge,

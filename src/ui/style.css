@@ -392,6 +392,9 @@
 .otp-panel[hidden],
 .otp-guide[hidden],
 .otp-export[hidden],
+.otp-export-fps[hidden],
+.otp-export-bar[hidden],
+.otp-export button[hidden],
 .otp-result[hidden],
 .otp-open[hidden],
 .otp-stats[hidden] {
@@ -675,6 +678,35 @@
   line-height: 1.5;
 }
 
+.otp-export-fps {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
+  color: var(--dim);
+  font-size: 13px;
+}
+
+.otp-export-rates {
+  display: flex;
+  gap: 6px;
+}
+
+.otp-export-rates button {
+  min-width: 52px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: rgb(255 255 255 / 0.1);
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.otp-export-rates button[aria-checked='true'] {
+  background: var(--accent);
+  color: #fff;
+  font-weight: 700;
+}
+
 .otp-export-bar {
   height: 6px;
   border-radius: 3px;
@@ -689,6 +721,7 @@
 }
 
 .otp-export-text {
+  flex: 1;
   margin: 0;
   color: var(--ink);
   font-size: 13px;
