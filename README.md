@@ -1,8 +1,12 @@
 # OuRustTaiko
 
 太鼓谱面的**网页播放器**：像视频播放器那样，给它谱面和音频的地址就播，有回放记录就播那次游玩；自带进度条、倍速和设置，
-背景、舞台、3D 咚和小伙伴都有。不接入游玩（不能敲），也不走 Unity 播放器（`OurTaikoView_Web`）那套 `ourtaiko-view` 协议——
-嵌入方只要一个 `<iframe allow="autoplay; fullscreen">`。
+背景、舞台、3D 咚和小伙伴都有。不接入游玩（不能敲），也不走 Unity 播放器（`OurTaikoView_Web`）那套 `ourtaiko-view` 协议。
+
+两种用法：
+
+- **作为包**（`ourusttaiko`）放进网站自己的页面里：网站给它一个元素、素材的地址，和网站自己的咚（见「作为包使用」）。
+- **本仓库自带的页面**：给地址参数就播，是包的一个使用者，本地试用和开发用它。
 
 整个仓库是 TypeScript：画面用 PixiJS，读谱和判定也是 TypeScript（照 C# 的 TJAParser 和游戏的 `PlaySession` 写，逐项对照过）。
 2026-12-20 之前这里是 Rust（gpui 播放器，后来是编成 wasm 的读谱和判定），都已删掉，要看从 Git 历史里取；仓库名里的 Rust 只是名字了。
@@ -24,8 +28,10 @@
 |---|---|---|
 | 读谱 | `src/chart/` | C# TJAParser（`Runtime/`）的 TypeScript 版：读行、解析、谱面模型、规范文本与内容哈希、真打配点、音符下的文字、轨道位置。只有播放用得到的部分，没有编辑器那一侧 |
 | 判定 | `src/play/` | 游戏 `PlaySession` 的 TypeScript 版：判定窗口、长音符、Kadon、Ad-Lib、地雷、分歧条件、真打计分、魂槽、练习起点、回放记录。回放要和游戏判得一样，所以整套都在 |
-| 引擎 | `src/engine/` | 不知道页面长什么样。`core.ts` 把一张谱和它的一次游玩带到任意时间；`player.ts` 把各样拼起来；`transport.ts` 是唯一的时钟（Web Audio）；`lane.ts`、`effects.ts` 画轨道和特效；`backdrop.ts`、`otanim.ts` 画背景与舞台（游戏的 `.otanim`）；`don.ts`、`don/` 是 3D 咚和小伙伴 |
-| 页面 | `src/ui/`、`src/main.ts` | 控制条、设置、快捷键、手势、三种语言；全是盖在画布上的普通 HTML |
+| 引擎 | `src/engine/` | 不知道页面长什么样。`core.ts` 把一张谱和它的一次游玩带到任意时间；`player.ts` 把各样拼起来；`transport.ts` 是唯一的时钟（Web Audio）；`lane.ts`、`effects.ts` 画轨道和特效；`backdrop.ts`、`otanim.ts` 画背景与舞台（游戏的 `.otanim`）；`don.ts`、`don/` 决定咚做什么动作、站在哪，并把它的画布放进场景；咚本身不在这里，是页面传进来的（见下） |
+| 控制条 | `src/ui/` | 控制条、设置、快捷键、手势、三种语言；全是盖在画布上的普通 HTML |
+| 包的入口 | `src/index.ts` | 包对外给的东西：`Player`、`Controls`、`wordsFor`、`Don` 等 |
+| 本仓库的页面 | `src/main.ts`、`src/page/`、`index.html` | 读地址参数、取谱面和音频、做一只咚传给播放器。不进包 |
 | 对照 | `tests/`、`reference/play/`、`tools/reference-chart.sh` | 和 C# 比（见下） |
 
 几条要点：
@@ -34,16 +40,23 @@
   「重开一局，静默判到那个时间」，远不到一帧；暂停后继续、拖进度条、换倍速是同一个动作。
 - **声音不由画面触发。** 自动演奏和回放都是开谱时就知道全部击打，所以咚、咔、气球、连击语音都提前
   排到音频时钟上；画面问的是「现在扬声器里放到哪了」。
-- **3D 咚**用的是 OurTaikoNet 网站里现成的 three.js 渲染（`web/src/kit/don3d`，按别名 `@don3d` 从旁边的
-  检出里引用，不复制），画到一块不在页面里的画布上，再作为贴图放进 Pixi 的场景，这样它能夹在舞台和轨道
-  之间。动作规则照游戏的 `DonLaneDriver.cs`。模型和目录从 `net.ourtaiko.org` 的公开接口取。
+- **播放器没有自己的咚，咚是页面传进来的。** 全站只有一份咚的代码，在 OurTaikoNet 网站的
+  `web/src/kit/don3d`；网站的页面用它做一只咚（`externalClock: true`），交给播放器（`Player.create` 的
+  `don`，或之后 `setDon`）。播放器要的只是 `src/engine/don/types.ts` 里 `Don` 那几样：一块画布、按名字做动作、
+  在给定的时间画一次。穿什么由做它的页面定；播放器不销毁它。
+- **咚没有自己的时钟。** 播放器每帧给它谱面时间和拍子、让它画一次，所以暂停就停，跳转就到位，两倍速时
+  跟着拍子快一倍。什么时候做什么动作照游戏的 `DonLaneDriver.cs`（在本仓库的 `don/driver.ts`）；动作怎么
+  推进照游戏的 `Chara3D.Update`／`SetBeat`（在网站那份代码里）。它画到一块不在页面里的画布上，再作为贴图放进
+  Pixi 的场景，这样能夹在舞台和轨道之间。咚没有的动作（比如网站现在的动作文件里没有彩球的）播放器不会去要。
 - 倍速会连音高一起变（Web Audio 的缓冲播放就是这样）。
 - 回放记录里的游玩选项（流速、镜像等）按记录应用；页面的倍速只是观看速度，不改判定。
 
 ## 开发
 
-需要 Node 和 pnpm。美术、声音、字体都不进本仓库，从旁边的检出里读：游戏 `../OurTaikoPlay`（`OURTAIKO_GAME` 可改）、
-网站 `../OurTaikoNet`（`OURTAIKO_DON3D` 可改 don3d 的目录）。
+需要 Node 和 pnpm。美术、声音、字体都不进本仓库，从旁边游戏的检出 `../OurTaikoPlay` 里读（`OURTAIKO_GAME` 可改）。
+本仓库的页面（`pnpm dev`、`pnpm build`、`pnpm check`）还要旁边 OurTaikoNet 的检出：页面的咚读的是
+`../OurTaikoNet/web/src/kit/don3d`（`OURTAIKO_DON3D` 可改），并且要是带 `externalClock` 的版本。包（`pnpm build:lib`）
+不需要它。
 
 ```bash
 pnpm install
@@ -68,6 +81,40 @@ pnpm build
 
 产物在 `dist/`：页面、脚本，以及拷到 `dist/assets/` 的皮肤、舞台和字体（一百多 MB，其中大半播放器用不到）。
 正式部署时更该把素材放在别处，用环境变量 `VITE_ASSETS` 指过去（以 `/` 结尾）。
+
+## 作为包使用
+
+```bash
+pnpm build:lib
+```
+
+产物在 `lib/`（不进 Git）：`index.js`、`style.css` 和类型。里面没有页面、没有咚、没有 three.js、没有美术；
+`pixi.js` 留给使用方打包。网站那边大致这样用：
+
+```ts
+import { Controls, Player, donFrame, wordsFor } from 'ourusttaiko'
+import 'ourusttaiko/style.css'
+import { createDonRenderer } from '@sitekit/don3d/renderer' // 网站自己的咚
+
+const don = createDonRenderer(document.createElement('canvas'), {
+  catalog,
+  root,
+  frame: donFrame,
+  externalClock: true, // 不自己跑，播放器让它画才画
+  preserveDrawingBuffer: true, // 播放器要把它的画布当贴图读
+})
+void don.setLook(look) // 穿什么是网站的事，比如回放里那位玩家的装扮
+
+const controls = new Controls(host, wordsFor('ja')) // host：一个有大小的元素
+const player = await Player.create(host, { assets, don }) // assets：皮肤、舞台、字体的地址，以 / 结尾
+controls.attach(player)
+await player.open({ text, course: 'Oni', replay })
+player.seek(42) // 评论里点时间跳转之类，直接调
+```
+
+离开页面时 `player.destroy()`，再 `don.dispose()`（咚是网站的，播放器不销毁它）。
+
+本仓库现在没有远端，也没有发布到包仓库：OurTaikoNet 的 CI 要装得到这个包，得先定它放哪（Git 远端或包仓库）。
 
 ## 与 C# 对照
 
@@ -94,9 +141,10 @@ pnpm test
 
 ## 还没有的
 
-- 嵌入方控制播放器的接口（比如评论里点时间跳转）：现在只有地址参数。
+- 咚的动作只有网站动作文件里的 52 个；游戏后来加的（彩球等）和动作自带的表情，要等网站那边换上新的动作文件并读表情轨。
 - 歌词、背景视频（`BGMOVIE`）、双人谱面的 2P 一侧。
 
 ## 许可
 
-GPL-3.0-or-later（与 TJAParser 和游戏相同）。
+GPL-3.0-or-later（与 TJAParser 和游戏相同）。本仓库里没有 OurTaikoNet 的代码；本仓库的页面在构建时读它的咚
+（AGPL-3.0-or-later），所以构建出来的页面（`dist/`）里有那部分，包（`lib/`）里没有。

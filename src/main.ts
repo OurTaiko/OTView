@@ -1,6 +1,6 @@
 // The page: a chart player that is given addresses and plays what is there, like a video
-// player is given a video. Nothing here is specific to a site; a site embeds this page in an
-// iframe (allow="autoplay; fullscreen") with:
+// player is given a video. It is one user of the package (index.ts), as a site's own page would
+// be: it puts the player into an element and hands it a Don. Nothing here is specific to a site.
 //
 //   ?chart=<url of a .tja>           the chart
 //   &audio=<url>                     its song; left out, the WAVE the chart names beside it
@@ -12,11 +12,7 @@
 //
 // Opened without a chart it asks for files, which never leave the browser.
 
-import './ui/style.css'
-import { Core, type Song } from './engine/core'
-import { Player } from './engine/player'
-import { Controls } from './ui/controls'
-import { wordsFor } from './ui/strings'
+import { Controls, Core, Player, wordsFor, type Song } from './index'
 
 const query = new URLSearchParams(location.search)
 const flag = (name: string) => query.has(name) && query.get(name) !== '0' && query.get(name) !== 'false'
@@ -147,15 +143,19 @@ function askForFiles(player: Player): void {
 }
 
 async function main(): Promise<void> {
-  // The Don's look, by the catalog's ids; what is left out is the plain Don's.
-  const look = Object.fromEntries(['costume', 'head', 'body', 'puchi'].flatMap((part) => (query.get(part) ? [[part, query.get(part) as string]] : [])))
-  const player = await Player.create(root, {
-    assets,
-    mute,
-    stage: !query.has('stage') || flag('stage'),
-    don: !query.has('don') || flag('don') ? { look } : false,
-  })
+  const player = await Player.create(root, { assets, mute, stage: !query.has('stage') || flag('stage') })
   controls.attach(player)
+  if (!query.has('don') || flag('don')) {
+    // The Don's look, by the catalog's ids; what is left out is the plain Don's.
+    const look = Object.fromEntries(['costume', 'head', 'body', 'puchi'].flatMap((part) => (query.get(part) ? [[part, query.get(part) as string]] : [])))
+    // It arrives when it arrives; the lane does not wait for it.
+    import('./page/don')
+      .then(({ makeDon }) => makeDon(look))
+      .then(
+        (don) => player.setDon(don),
+        (error: unknown) => console.warn('The Don could not be loaded.', error),
+      )
+  }
   // For whoever tests the page from its console.
   Object.assign(window, { player })
   const chart = query.get('chart')

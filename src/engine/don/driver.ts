@@ -11,12 +11,29 @@
 //   on screen (BalloonCounterView), which the game's driver asks the lane for, are kept here.
 // - A seek (reset) stands the Don at rest for the state it lands in instead of at the song's start.
 
-import type { DonMotionName } from '@don3d/chara'
 import type { DonJudged, DonState } from './types'
 
-/** The kusudama's motions: the game plays them; the website's renderer does not have them. */
-export type KusudamaMotion = 'Kusu1PNoBeat' | 'Kusu1PIn' | 'Kusu1PLoop' | 'Kusu1PFailure'
-export type DonMotion = DonMotionName | KusudamaMotion
+/** The motions the play calls for, by the game's names (Chara3D.Anim). A Don may not have them all. */
+export type DonMotion =
+  | 'Normal'
+  | 'NormLoop'
+  | 'NormUp'
+  | 'NormDown'
+  | 'Sabi'
+  | 'SabiStart'
+  | 'FullGage'
+  | 'Miss'
+  | 'Miss6'
+  | 'Combo'
+  | 'FullCombo'
+  | 'BalloonNoBeat'
+  | 'BalloonLoop'
+  | 'BalloonSuccess'
+  | 'BalloonFailure'
+  | 'Kusu1PNoBeat'
+  | 'Kusu1PIn'
+  | 'Kusu1PLoop'
+  | 'Kusu1PFailure'
 
 /** Chara3D.SetTint as the driver uses it: black 0.35 over a miss streak, gold added on a full gauge. */
 export type DonTint = 'none' | 'missStreak' | 'fullGauge'

@@ -337,6 +337,11 @@ export class Core {
     }
   }
 
+  /** The chart's beat at a time on the route played (the game's PlaySession.BeatAt). */
+  beatAt(time: number): number {
+    return this.session.beatAt(time)
+  }
+
   /** The times of the bar lines on the route shown, in order. */
   measures(): number[] {
     const times: number[] = []

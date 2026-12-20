@@ -1,8 +1,12 @@
-// The Don and its companion as the Pixi scene shows them: the website's three.js renderer
-// (OurTaikoNet web/src/kit/don3d) draws both into a canvas of its own that is never put on the
-// page, and that canvas is the texture of two sprites, one under the lane and one over it, of
-// which one shows at a time (the game's DonView, and the two sorting orders DonLaneDriver moves it
-// between).
+// The Don and its companion as the Pixi scene shows them: the Don the page handed over (./types
+// Don) draws both into a canvas of its own that is never put on the page, and that canvas is the
+// texture of two sprites, one under the lane and one over it, of which one shows at a time (the
+// game's DonView, and the two sorting orders DonLaneDriver moves it between).
+//
+// The Don has no clock of its own. `time` is the chart's (the audio's while there is sound), set
+// by whoever drives the play before anything else is asked, with the chart's beat at that time;
+// the renderer is drawn at that time from `frame`, so a paused play is a still Don, a seek moves
+// it, and at twice the speed it dances twice as fast, on the beat.
 //
 // Where it stands, from the game:
 // - DonView.Create: the Don's rect is 640 × 640 layout units with its pivot at (0.5, 0.2), and the
@@ -15,16 +19,17 @@
 // of the feet and 180 above them.
 
 import { CanvasSource, ColorMatrixFilter, Container, Sprite, Texture } from 'pixi.js'
-import { loadBase } from '@don3d/assets'
-import type { DonCatalog, DonLook, DonRoot } from '@don3d/catalog'
-import { baseAnim, DonAnim, DonAnimator, donRestBpm, type DonMotionName } from '@don3d/chara'
-import { motionFrameRate } from '@don3d/motions'
-import { createDonRenderer, type DonRenderer } from '@don3d/renderer'
 import type { DonBody, DonMotion, DonTint } from './driver'
+import { donFrame, type Don } from './types'
 
 /** DonView.Create's defaults: the side of the area the Don may cover, and how far up it the feet are. */
-const area = 640
-const feet = 0.2
+const area = donFrame.width
+const feet = donFrame.pivotY
+/**
+ * The motions are keyframed at 60 a second: on a faster screen the Don is drawn every other
+ * refresh (three quarters of the interval, so that a 60 Hz screen's uneven refreshes all draw).
+ */
+const minFrameMs = (0.75 * 1000) / 60
 /** NoteLane's top in the 1920×1080 layout. */
 const laneTop = 276
 /** DonLaneDriver.SpotP1 and SpotBalloon, from the lane's top left. */
@@ -36,10 +41,6 @@ const canvasMin = 160
 const canvasMax = 1536
 /** Frames the scene has to be shown at another size before the canvas is remade: a window being dragged does not remake it every frame. */
 const resizeAfterFrames = 12
-/** Frames a remade canvas is left alone before it is read: the renderer draws it at its own next turn. */
-const settleFrames = 3
-/** The renderer draws at most this often (its minFrameMs); the canvas is read no more often. */
-const minFrameMs = (0.75 * 1000) / motionFrameRate
 
 /**
  * A miss streak: the game's composite keeps 0.65 of the colour (Chara3D.SetTint(black, 0.35)), in
@@ -49,67 +50,49 @@ const missStreakTint = 0xd1d1d1
 /** A full gauge: the game adds Color32(125, 110, 5) inside the silhouette. */
 const gold = [125 / 255, 110 / 255, 5 / 255] as const
 
-/** The motions that loop or hold (DonAnimator.setAnim): a one-shot goes back to the last of them. */
-const loops = (motion: DonMotionName) =>
-  motion === 'Normal' || motion === 'Sabi' || motion === 'BalloonNoBeat' || motion === 'Miss6' || motion.endsWith('Loop')
-
-const isKusudama = (motion: DonMotion): motion is Exclude<DonMotion, DonMotionName> => motion.startsWith('Kusu')
+/** The motions that loop or hold (the game's Chara3D.SetAnim): a one-shot goes back to the last of them. */
+const loops = (motion: DonMotion) =>
+  motion === 'Normal' || motion === 'Sabi' || motion.endsWith('NoBeat') || motion === 'Miss6' || motion.endsWith('Loop')
 
 export class DonFigure implements DonBody {
   /** Under the lane, and over it. */
   readonly back = new Container()
   readonly front = new Container()
 
-  private readonly canvas = document.createElement('canvas')
-  private readonly renderer: DonRenderer
   private readonly source: CanvasSource
   private readonly texture: Texture
   private readonly under: Sprite
   private readonly over: Sprite
   private goldFilter: ColorMatrixFilter | null = null
 
-  /**
-   * The renderer does not say which motion it is playing, and the driver has to know whether a
-   * balloon's cheer is over. This is the renderer's own animator class given the same motions at
-   * the same times and stepped at the same pace, so it is where the renderer's is to within a
-   * frame or two. Made once the motions have loaded.
-   */
-  private shadow: DonAnimator | null = null
+  /** The chart's time in milliseconds: the clock everything here goes by. Set before asking anything. */
+  time = 0
+  /** The chart's beat at that time: what a looping motion follows. */
+  beat = 0
   /** The loop the Don is in, or goes back to. */
-  private loop: DonMotionName = 'Normal'
-  private bpm = donRestBpm
-  /** The look has loaded and the canvas has the Don in it. */
+  private loop: DonMotion = 'Normal'
+  private bpm = NaN
+  /** The Don can be drawn (its model has loaded) and is in the play's loop. */
   private ready = false
+  /** The canvas has a picture of the Don in it. */
+  private drawn = false
   private holding = false
   private side = 0
   private resizeWaited = 0
-  private settling = 0
-  private readAt = -Infinity
-  private steppedAt = -Infinity
+  /** When the canvas was last drawn, on the page's clock: a fast screen does not draw it every refresh. */
+  private drawnAt = -Infinity
   private destroyed = false
 
-  /** Throws where there is no WebGL for a second canvas. */
-  constructor(
-    catalog: DonCatalog,
-    root: DonRoot,
-    look: DonLook,
-    private readonly pixelsPerUnit?: () => number,
-  ) {
-    this.renderer = createDonRenderer(this.canvas, {
-      catalog,
-      root,
-      frame: { width: area, height: area, pivotX: 0.5, pivotY: feet, drawScale: 1 },
-      // The canvas is read as a texture at any later time, not right after the renderer drew it.
-      preserveDrawingBuffer: true,
-    })
+  /** The Don stays whoever made it's: it is sized and drawn here, and never disposed. */
+  constructor(private readonly don: Don) {
     this.side = this.wantedSide()
     this.resizeRenderer()
-    // The renderer's context is premultiplied and what it draws last is too (its composite
-    // writes colour times alpha): the canvas is handed over as it is. Of Pixi's alpha modes that
+    // The Don's canvas is premultiplied and what is drawn on it last is too (the website's
+    // renderer composites colour times alpha): it is handed over as it is. Of Pixi's alpha modes that
     // is 'premultiply-alpha-on-upload' (UNPACK_PREMULTIPLY_ALPHA_WEBGL on, under which the browser
     // leaves a premultiplied canvas alone); 'premultiplied-alpha' turns the flag off, and the
     // browser then divides the colour by alpha first, which Pixi would blend as if it had not.
-    this.source = new CanvasSource({ resource: this.canvas, resolution: 1, alphaMode: 'premultiply-alpha-on-upload', scaleMode: 'linear' })
+    this.source = new CanvasSource({ resource: don.canvas, resolution: 1, alphaMode: 'premultiply-alpha-on-upload', scaleMode: 'linear' })
     // `dynamic`: the canvas is remade at another size when the page is, and the sprites have to
     // hear of the texture's new size (they only listen to a texture that says it changes).
     this.texture = new Texture({ source: this.source, dynamic: true })
@@ -117,29 +100,6 @@ export class DonFigure implements DonBody {
     this.over = this.sprite(balloonSpot)
     this.back.addChild(this.under)
     this.front.addChild(this.over)
-
-    void this.renderer
-      .setLook(look)
-      .then(() => {
-        const error = this.renderer.state.error
-        if (error) throw error
-        // the renderer's own copy: fetched and parsed once (don3d/assets.ts keeps it)
-        return loadBase(catalog, root)
-      })
-      .then((base) => {
-        if (this.destroyed) return
-        const now = performance.now()
-        this.shadow = new DonAnimator(base.motions, base.faceTimelines, base.faceCount, now)
-        this.shadow.bpm = this.bpm
-        // Both start the loop the play is in now: what was asked for while loading reached neither whole.
-        this.renderer.setMotion(this.loop)
-        this.shadow.setAnim(DonAnim[this.loop], now)
-        this.ready = true
-        this.settling = settleFrames
-      })
-      .catch((error: unknown) => {
-        if (!this.destroyed) console.warn('The 3D Don could not be loaded; the play goes on without it.', error)
-      })
   }
 
   private sprite(spot: { x: number; y: number }): Sprite {
@@ -152,12 +112,12 @@ export class DonFigure implements DonBody {
   // ---- what the driver asks ----
 
   setAnim(motion: DonMotion): void {
-    // The website's renderer knows the game's first 26 motions; the kusudama's came later. During
-    // a kusudama the Don stays in the motion it was in.
-    if (isKusudama(motion)) return
+    // A Don that does not have the motion (the kusudama's came to the game later) stays in the one
+    // it was in.
+    if (!this.don.has(motion)) return
     if (loops(motion)) this.loop = motion
-    this.renderer.setMotion(motion)
-    this.shadow?.setAnim(DonAnim[motion], performance.now())
+    // Before the Don can be drawn it is asked for nothing: it starts in the loop, in `frame`.
+    if (this.ready) this.don.setMotion(motion, this.time)
   }
 
   setTint(tint: DonTint): void {
@@ -182,73 +142,77 @@ export class DonFigure implements DonBody {
 
   stand(holdingBalloon: boolean): void {
     this.holding = holdingBalloon
-    this.under.visible = this.ready && !holdingBalloon
-    this.over.visible = this.ready && holdingBalloon
+    this.under.visible = this.drawn && !holdingBalloon
+    this.over.visible = this.drawn && holdingBalloon
   }
 
   get isBalloonResult(): boolean {
-    if (!this.shadow) return false
-    const motion = baseAnim(this.shadow.animIndex)
-    return motion === DonAnim.BalloonSuccess || motion === DonAnim.BalloonFailure
+    const motion = this.don.running
+    return motion === 'BalloonSuccess' || motion === 'BalloonFailure'
   }
 
   // ---- once a frame ----
 
-  /**
-   * The Don's tempo; 0 holds it where it is (a paused play). The renderer's `freeze` is not used
-   * for that: it takes a point of the loop to jump to, and the frame the Don is at is not known.
-   * A tempo of 0 stops the motion and an animated companion at their frame, and they go on from
-   * it; a two-frame companion keeps bobbing, as it does in the game whatever the tempo.
-   */
+  /** `time` was set somewhere else (a seek): the Don is drawn as it would be had the play been played up to there. */
+  jumped(): void {
+    this.don.jumped()
+  }
+
+  /** The Don's tempo, in beats a minute of chart time. */
   setBpm(bpm: number): void {
     const tempo = Number.isFinite(bpm) ? Math.abs(bpm) : 0
     if (tempo === this.bpm) return
     this.bpm = tempo
-    this.renderer.setBpm(tempo)
-    if (this.shadow) this.shadow.bpm = tempo
+    this.don.setBpm(tempo)
   }
 
-  /** Brings the sprites' picture up to what the renderer last drew. Before Pixi renders. */
+  /** Draws the Don as it is at `time` and brings the sprites' picture up to it. Before Pixi renders. */
   frame(): void {
     if (this.destroyed) return
-    const now = performance.now()
-    if (this.shadow && now - this.steppedAt >= minFrameMs) {
-      this.steppedAt = now
-      this.shadow.update(now, now)
-    }
+    let resized = false
     const side = this.wantedSide()
     if (side === this.side) this.resizeWaited = 0
     else if (++this.resizeWaited >= resizeAfterFrames) {
-      // The canvas is emptied as it is resized; the texture keeps the old picture until the
-      // renderer has drawn the new one.
       this.side = side
       this.resizeWaited = 0
+      // empties the canvas; it is drawn again below, before anything reads it
       this.resizeRenderer()
-      this.settling = settleFrames
+      resized = true
     }
-    if (!this.ready) return
-    if (this.settling > 0) {
-      this.settling -= 1
+    if (!this.ready) {
+      // Its model is still loading, or its maker is dressing it again.
+      if (this.don.running === null) return
+      // It starts in the loop the play is in now: of what was asked for while it loaded, the last
+      // may have been a one-shot with no loop to go back to.
+      this.don.setMotion(this.loop, this.time)
+      this.don.jumped()
+      this.ready = true
+    } else if (this.don.running === null) {
+      this.ready = false
       return
     }
-    if (now - this.readAt < minFrameMs) return
-    this.readAt = now
+    const now = performance.now()
+    if (!resized && this.drawn && now - this.drawnAt < minFrameMs) return
+    // false: nothing is different from the picture the canvas has (a paused play)
+    if (!this.don.draw(this.time, this.beat)) return
+    this.drawnAt = now
     // update() also takes the canvas's size when that changed
     this.source.update()
     if (this.texture.frame.width !== this.source.width) this.texture.update()
     const scale = area / this.source.width
     this.under.scale.set(scale)
     this.over.scale.set(scale)
+    if (!this.drawn) {
+      this.drawn = true
+      this.stand(this.holding)
+    }
   }
 
   /** The canvas's side in pixels for the size the scene is shown at. */
   private wantedSide(): number {
-    let shown = this.pixelsPerUnit?.()
-    if (shown === undefined) {
-      // logical pixels a unit on the stage (1 until the containers are on one), times the screen's
-      const matrix = (this.holding ? this.front : this.back).worldTransform
-      shown = Math.hypot(matrix.a, matrix.b) * (window.devicePixelRatio || 1)
-    }
+    // logical pixels a unit on the stage (1 until the containers are on one), times the screen's
+    const matrix = (this.holding ? this.front : this.back).worldTransform
+    let shown = Math.hypot(matrix.a, matrix.b) * (window.devicePixelRatio || 1)
     if (!Number.isFinite(shown) || shown <= 0) shown = 1
     return Math.min(canvasMax, Math.max(canvasMin, Math.round(area * shown)))
   }
@@ -257,13 +221,12 @@ export class DonFigure implements DonBody {
     // As the website sizes it: CSS pixels and the pixel ratio, from which the renderer works out
     // how far to supersample (twice the CSS pixels).
     const ratio = window.devicePixelRatio || 1
-    this.renderer.resize(this.side / ratio, this.side / ratio, ratio)
+    this.don.resize(this.side / ratio, this.side / ratio, ratio)
   }
 
   destroy(): void {
     if (this.destroyed) return
     this.destroyed = true
-    this.renderer.dispose()
     this.back.destroy({ children: true })
     this.front.destroy({ children: true })
     this.texture.destroy(true)

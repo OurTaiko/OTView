@@ -1,0 +1,28 @@
+// The package: a chart player a page puts into an element of its own, as the page of this
+// repository (main.ts) does.
+//
+//   import { Controls, Player, wordsFor } from 'ourusttaiko'
+//   import 'ourusttaiko/style.css'
+//
+//   const controls = new Controls(host, wordsFor('ja'))
+//   const player = await Player.create(host, { assets, don })
+//   controls.attach(player)
+//   await player.open({ text, course })
+//
+// `host` is an element with a size; the picture is the largest 16:9 box that fits it. `assets` is
+// where the skin, the stage and the fonts are fetched from: they are not in the package. `don` is
+// the page's Don (see Don): the package has none of its own.
+
+import './ui/style.css'
+
+export { Player } from './engine/player'
+export type { Chart, PlayerOptions, PlayerState, Stats } from './engine/player'
+export { Core } from './engine/core'
+export type { ChartInfo, Frame, Result, Song } from './engine/core'
+export { donFrame } from './engine/don'
+export type { Don } from './engine/don'
+export type { Volumes } from './engine/transport'
+export { Controls, clockText, readSettings } from './ui/controls'
+export type { Settings } from './ui/controls'
+export { wordsFor } from './ui/strings'
+export type { Words } from './ui/strings'

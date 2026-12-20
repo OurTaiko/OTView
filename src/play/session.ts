@@ -349,11 +349,15 @@ export class PlaySession {
     return tempo === undefined ? this.chart.bpm : tempo.bpm
   }
 
+  /** The beat at a chart time: authored beat anchors keep the phase through OFFSET, tempo changes and delays. */
+  beatAt(time: number): number {
+    const tempo = this.tempoAt(time)
+    return tempo === undefined ? ((time + this.chart.offset) * this.chart.bpm) / 60 : tempo.beat + (Math.max(0, time - tempo.resumeTime) * tempo.bpm) / 60
+  }
+
   /** The face the notes show at a time with the combo as it stands (the game's NoteExpression). */
   faceAt(time: number): Face {
-    const tempo = this.tempoAt(time)
-    const beat =
-      tempo === undefined ? ((time + this.chart.offset) * this.chart.bpm) / 60 : tempo.beat + (Math.max(0, time - tempo.resumeTime) * tempo.bpm) / 60
+    const beat = this.beatAt(time)
     if (!Number.isFinite(beat)) return Face.Rest
     const starts = this.faceStarts
     let start: number

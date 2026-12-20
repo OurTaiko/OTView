@@ -5,3 +5,4 @@ dist/
 reference/out/
 reference/**/bin/
 reference/**/obj/
+lib/

@@ -1,21 +1,4 @@
-/* The player's page: one 16:9 picture with the controls laid over its lower edge. */
-
-:root {
-  color-scheme: dark;
-}
-
-html,
-body {
-  margin: 0;
-  height: 100%;
-  background: #000;
-  overflow: hidden;
-}
-
-#player {
-  position: fixed;
-  inset: 0;
-}
+/* The player in its host element: one 16:9 picture with the controls laid over its lower edge. */
 
 .otp {
   --accent: #ff5a1f;

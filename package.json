@@ -4,21 +4,36 @@
   "version": "0.1.0",
   "type": "module",
   "license": "GPL-3.0-or-later",
+  "description": "A taiko chart player for the web (PixiJS): plays a TJA chart, or a recorded play of it, in an element of the page.",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "import": "./lib/index.js"
+    },
+    "./style.css": "./lib/style.css"
+  },
+  "files": [
+    "lib"
+  ],
+  "sideEffects": [
+    "**/*.css"
+  ],
   "scripts": {
     "dev": "vite",
     "check": "tsc --noEmit",
     "reference": "sh tools/reference-chart.sh",
     "test": "vitest run",
     "build": "tsc --noEmit && vite build",
+    "build:lib": "vite build --mode lib && tsc -p tsconfig.lib.json",
     "preview": "vite preview"
   },
   "dependencies": {
-    "pixi.js": "^8.24.0",
-    "three": "0.186.1"
+    "pixi.js": "^8.24.0"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
     "@types/three": "~0.186.0",
+    "three": "0.186.1",
     "typescript": "^7.1.2",
     "vite": "^8.4.4",
     "vitest": "^5.1.2"

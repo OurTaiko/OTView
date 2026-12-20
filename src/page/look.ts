@@ -1,14 +1,28 @@
-// The catalog of what a Don can wear, and the look this player dresses it in.
+// The catalog of what a Don can wear, and the look this page dresses it in.
 
 import type { DonCatalog, DonLook, DonRoot } from '@don3d/catalog'
-import type { DonLookChoice } from './types'
+
+/** Parts of a look by the catalog's ids, as the page's address gives them. */
+export type DonLookChoice = {
+  /** A whole costume; chosen, it is worn instead of a head and a body. */
+  costume?: string
+  head?: string
+  body?: string
+  /** The companion; none without it. */
+  puchi?: string
+  /** Makeup and the background the Don stands in. */
+  paint?: string
+  background?: string
+  /** Body, face and rim as "#RRGGBB"; 1P's without them. */
+  colors?: readonly string[]
+}
 
 export const defaultCatalogUrl = 'https://net.ourtaiko.org/api/v2/don/catalog'
 export const defaultRoot = 'https://distrib.ourtaiko.org/'
 
 /**
  * The catalog as the site's API answers it (public, readable from any origin). The website reads it
- * through its own API client (don3d/catalog-request.ts), which this player does not have.
+ * through its own API client (don3d/catalog-request.ts), which this page does not have.
  */
 export async function fetchCatalog(url: string): Promise<DonCatalog> {
   const response = await fetch(url, { headers: { Accept: 'application/json' }, credentials: 'omit' })

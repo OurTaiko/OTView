@@ -9,6 +9,8 @@ import { defineConfig, type Plugin } from 'vite'
 // under /assets and copied beside a build.
 const here = dirname(fileURLToPath(import.meta.url))
 const game = resolve(here, process.env.OURTAIKO_GAME ?? '../OurTaikoPlay', 'Assets/OurTaiko')
+// The Don is the website's and is not in this repository either: the page here (not the package)
+// reads its sources from OurTaikoNet's checkout (OURTAIKO_DON3D to name another).
 const don3d = resolve(here, process.env.OURTAIKO_DON3D ?? '../OurTaikoNet/web/src/kit/don3d')
 
 /** What the page asks for under /assets, and where it is in the game's checkout. */
@@ -78,10 +80,10 @@ function gameAssets(): Plugin {
 
 /**
  * The site's don3d sources ask their neighbour `../distribution` where files are; that one drags
- * in the site's API client and React. Here they get this project's few lines instead.
+ * in the site's API client and React. Here they get this page's few lines instead.
  */
 function don3dDistribution(): Plugin {
-  const standIn = resolve(here, 'src/engine/don/distribution.ts')
+  const standIn = resolve(here, 'src/page/distribution.ts')
   return {
     name: 'ourtaiko-don3d-distribution',
     enforce: 'pre',
@@ -91,15 +93,29 @@ function don3dDistribution(): Plugin {
   }
 }
 
-export default defineConfig({
-  base: './',
-  plugins: [gameAssets(), don3dDistribution()],
-  resolve: {
-    alias: { '@don3d': don3d },
-    // The 3D Don's sources live in OurTaikoNet's checkout and have no node_modules of their own
-    // beside them here: their `three` is this project's.
-    dedupe: ['three'],
-  },
-  server: { port: 8770, strictPort: true, fs: { allow: [here, don3d] } },
-  build: { target: 'es2022', assetsDir: 'bundle' },
-})
+// `vite build --mode lib` builds the package (src/index.ts into lib/): the player without a page,
+// a Don or any art, with pixi.js left for whoever uses it to bundle once. Anything else is the
+// page: the dev server, and `vite build` into dist/ with the art copied beside it.
+export default defineConfig(({ mode }) =>
+  mode === 'lib'
+    ? {
+        build: {
+          target: 'es2022',
+          outDir: 'lib',
+          copyPublicDir: false,
+          lib: { entry: resolve(here, 'src/index.ts'), formats: ['es'], fileName: 'index', cssFileName: 'style' },
+          rollupOptions: { external: ['pixi.js'] },
+        },
+      }
+    : {
+        base: './',
+        plugins: [gameAssets(), don3dDistribution()],
+        resolve: {
+          alias: { '@don3d': don3d },
+          // The Don's sources live in OurTaikoNet's checkout: their `three` is this project's.
+          dedupe: ['three'],
+        },
+        server: { port: 8770, strictPort: true, fs: { allow: [here, don3d] } },
+        build: { target: 'es2022', assetsDir: 'bundle' },
+      },
+)

@@ -8,7 +8,7 @@
 import { Application, Container } from 'pixi.js'
 import { Backdrop } from './backdrop'
 import { Core, type ChartInfo, type Frame, type Result } from './core'
-import type { DonActor, DonOptions, DonState } from './don'
+import { DonActor, type Don, type DonState } from './don'
 import { Effects } from './effects'
 import { DESIGN_H, DESIGN_W, LANE_TOP, Lane, loadFonts } from './lane'
 import { Painter } from './painter'
@@ -20,9 +20,13 @@ export type PlayerOptions = {
   assets: string
   /** Nothing is heard and no audio is set up (a test run). */
   mute?: boolean
-  /** Whether the stage behind the lane and the 3D Don are shown. */
+  /** Whether the stage behind the lane is shown. */
   stage?: boolean
-  don?: boolean | DonOptions
+  /**
+   * The Don beside the lane, made and dressed by the page (see Don). It can also be given, changed
+   * or taken away later with setDon; without one the lane is shown without a Don.
+   */
+  don?: Don | null
 }
 
 export type Chart = {
@@ -52,6 +56,8 @@ export type PlayerState = {
 export type Stats = { fps: number; frameMs: number; sprites: number }
 
 const RED = 0xa52c24
+/** How long before the play's end (core.ts END_AFTER after its last note) the Don starts its cheer, in seconds. */
+const CHEER_BEFORE_END = 1.2
 
 export class Player {
   private readonly scene = new Container()
@@ -63,12 +69,15 @@ export class Player {
   private readonly transport: Transport
   private backdrop: Backdrop | null = null
   private don: DonActor | null = null
+  private donShown = true
   private core: Core | null = null
   private lane: Lane | null = null
   private effects: Effects | null = null
   private last: Frame | null = null
   private route = -1
   private ended = false
+  /** The Don was told the play is ending (once a play, until a seek). */
+  private cheered = false
   private blocked = false
   private result: Result | null = null
   private dirty = true
@@ -119,9 +128,9 @@ export class Player {
     return player
   }
 
-  /** The stage and the Don arrive when they arrive; the lane does not wait for them. */
+  /** The stage arrives when it arrives; the lane does not wait for it. */
   private furnish(): void {
-    const { assets, stage = true, don = true } = this.options
+    const { assets, stage = true, don } = this.options
     if (stage) {
       Backdrop.load(assets).then(
         (backdrop) => {
@@ -133,23 +142,27 @@ export class Player {
         (error: unknown) => console.warn('The stage could not be loaded.', error),
       )
     }
+    if (don) this.setDon(don)
+  }
+
+  /**
+   * The Don to stand beside the lane, or null for none. The one there before is let go of, not
+   * disposed: a Don is its maker's.
+   */
+  setDon(don: Don | null): void {
+    if (this.destroyed) return
+    this.don?.destroy()
+    this.don = null
     if (don) {
-      // three.js comes with the Don, so both are only fetched now, beside the lane's first frames.
-      import('./don')
-        .then(({ DonActor }) => DonActor.create(don === true ? undefined : don))
-        .then(
-        (actor) => {
-          if (this.destroyed) return actor.destroy()
-          this.don = actor
-          this.behind.addChild(actor.back)
-          this.front.addChildAt(actor.front, 0)
-          const state = this.donState()
-          if (state) actor.reset(state)
-          this.dirty = true
-        },
-        (error: unknown) => console.warn('The Don could not be loaded.', error),
-      )
+      const actor = new DonActor(don)
+      this.don = actor
+      actor.back.visible = actor.front.visible = this.donShown
+      this.behind.addChild(actor.back)
+      this.front.addChildAt(actor.front, 0)
+      const state = this.donState()
+      if (state) actor.reset(state)
     }
+    this.dirty = true
   }
 
   onChange(listener: () => void): () => void {
@@ -264,22 +277,26 @@ export class Player {
     this.transport.move(time)
     this.last = core.frame(time)
     this.effects = new Effects(this.last)
+    this.cheered = false
     const state = this.donState()
     if (state) this.don?.reset(state)
     this.dirty = true
   }
 
   private donState(): DonState | null {
-    const frame = this.last
-    if (!frame) return null
+    const { core, last: frame } = this
+    if (!frame || !core) return null
+    // The time and the beat are of the same moment, now: the frame is the last the play stepped
+    // to, which a pause or a seek leaves a little behind.
+    const time = Math.min(this.transport.time, core.info.end)
     return {
-      time: this.transport.time,
+      time,
+      beat: core.beatAt(time),
       bpm: Math.abs(frame.bpm),
       gogo: frame.gogo,
       clear: frame.clear,
       full: frame.full,
       combo: frame.combo,
-      playing: this.transport.playing,
     }
   }
 
@@ -354,7 +371,10 @@ export class Player {
 
   setVisible(part: 'stage' | 'don', shown: boolean): void {
     if (part === 'stage' && this.backdrop) this.backdrop.view.visible = shown
-    if (part === 'don' && this.don) this.don.back.visible = this.don.front.visible = shown
+    if (part === 'don') {
+      this.donShown = shown
+      if (this.don) this.don.back.visible = this.don.front.visible = shown
+    }
     this.dirty = true
   }
 
@@ -406,12 +426,18 @@ export class Player {
       effects.rolled = 0
       this.backdrop?.throw()
     }
+    // The Don goes by the chart's clock, which stops at the end: its cheer is started while
+    // there is still time for it, once the last note is well behind.
+    if (!this.cheered && time >= core.info.end - CHEER_BEFORE_END) {
+      this.cheered = true
+      const at = this.donState()
+      if (at) this.don?.ending(frame.clear, frame.clear && frame.bad === 0, at)
+    }
     if (over) {
       // The play stands at its end, as a video does.
       this.transport.pause()
       this.transport.move(core.info.end)
       this.ended = true
-      this.don?.ending(frame.clear, frame.clear && frame.bad === 0)
       this.changed()
     }
   }

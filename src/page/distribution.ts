@@ -1,8 +1,7 @@
-// Stands in for the website's `kit/distribution.ts` when its 3D Don sources are bundled here.
-// `don3d/catalog.ts` imports `../distribution` for two functions that join a path to a root; the
-// real file also asks the site which mirror a visitor reads and has React hooks, neither of which
-// this player has. vite.config.ts sends that one import here (see the plugin it needs in the
-// hand-over note); nothing in this player imports this file by itself.
+// What `catalog.ts` needs of the website's `kit/distribution.ts`: two functions that join a path
+// to a root. The website's file also asks the site which mirror a visitor reads and has React
+// hooks, neither of which this page has. (vite.config.ts gives the website's don3d sources this
+// file in place of theirs.)
 
 /** The two roots a file can be read from; here both are the same. */
 export type FileRoot = { baseUrl: string; canonicalBaseUrl: string }
