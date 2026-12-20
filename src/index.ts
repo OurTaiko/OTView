@@ -5,7 +5,7 @@
 //   import 'otview/style.css'
 //
 //   const controls = new Controls(host, wordsFor('ja'), { keys: 'player' })
-//   const player = await Player.create(host, { assets, stageRoot, don })
+//   const player = await Player.create(host, { assets, stageRoot, fonts, don })
 //   controls.attach(player)
 //   await player.open({ text, course })
 //   ...
@@ -13,15 +13,17 @@
 //   player.destroy()
 //
 // `host` is an element with a size; the picture is the largest 16:9 box that fits it. `assets` is
-// where the skin and the fonts are fetched from: they are not in the package. Nor is the stage:
-// `stageRoot` is where the published one is (the distribution root's stage/otanim/); without it
-// the stage is read from under `assets` too. `don` is the page's Don (see Don): the package has
-// none of its own.
+// where the skin is fetched from: the package's `skin` folder, which the page serves as
+// `${assets}skin/`. The stage is not in the package: `stageRoot` is where the published one is
+// (the distribution root's stage/otanim/); without it the stage is read from under `assets` too.
+// Nor are fonts: `fonts` names the page's own (see Fonts). `don` is the page's Don (see Don): the
+// package has none of its own.
 
 import './ui/style.css'
 
 export { Player } from './engine/player'
 export type { Chart, PlayerOptions, PlayerState, Stats } from './engine/player'
+export type { Fonts } from './engine/lane'
 export { Core } from './engine/core'
 export type { ChartInfo, Frame, Result, Side, Song } from './engine/core'
 export { donFrame } from './engine/don'

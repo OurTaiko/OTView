@@ -1,7 +1,7 @@
 {
   "name": "otview",
   "private": true,
-  "version": "0.3.0",
+  "version": "0.4.0",
   "type": "module",
   "license": "GPL-3.0-or-later",
   "description": "A taiko chart player for the web (PixiJS): plays a TJA chart, or a recorded play of it, in an element of the page.",
@@ -10,16 +10,20 @@
       "types": "./lib/types/index.d.ts",
       "import": "./lib/index.js"
     },
-    "./style.css": "./lib/style.css"
+    "./style.css": "./lib/style.css",
+    "./skin/*": "./skin/*",
+    "./package.json": "./package.json"
   },
   "files": [
-    "lib"
+    "lib",
+    "skin"
   ],
   "sideEffects": [
     "**/*.css"
   ],
   "scripts": {
     "dev": "vite",
+    "sync:skin": "node tools/sync-skin.mjs",
     "check": "tsc --noEmit",
     "reference": "sh tools/reference-chart.sh",
     "test": "vitest run",

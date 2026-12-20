@@ -22,24 +22,22 @@ const GAUGE_LEFT = 738
 const DRUM_FLASH = 0.12
 const NOTES = 'notes/notes_atlas.png'
 
-const TITLE_FONT = 'OurTaiko Title'
-const NUMBER_FONT = 'OurTaiko Numbers'
 const FALLBACK = '"Hiragino Sans", "Noto Sans CJK JP", "Microsoft YaHei", sans-serif'
 
-/** Fetches the title's font (large, so the title is first drawn without it) and the numbers'. */
-export function loadFonts(assets: string): void {
-  const fonts: [string, string][] = [
-    [TITLE_FONT, '大江户勘亭流.otf'],
-    [NUMBER_FONT, 'DomCasualLTPro-Bold.ttf'],
-  ]
-  for (const [family, file] of fonts) {
-    const face = new FontFace(family, `url("${assets}fonts/${encodeURIComponent(file)}")`)
-    face.load().then(
-      (loaded) => document.fonts.add(loaded),
-      () => undefined,
-    )
-  }
+/**
+ * The fonts of what is written over the lane, which the page has and the player does not: each a
+ * CSS font-family value ('"My Title Font"', or a list), of fonts the page declared (@font-face,
+ * FontFace) or the visitor's system has. What is left out is written in a plain sans-serif.
+ */
+export type Fonts = {
+  /** The song's name and what is under it. */
+  title?: string
+  /** A replay's timing beside the judgement. */
+  numbers?: string
 }
+
+/** A font that has been asked for and is used once the page has it. */
+type Awaited = { family: string; size: number; sample: string; texts: Text[]; fit: boolean }
 
 export class Lane {
   /** The lane with everything on it. */
@@ -51,11 +49,12 @@ export class Lane {
   private readonly title: Text
   private readonly subtitle: Text
   private readonly timing: Text
-  private fontsSeen = 0
+  private awaited: Awaited[] = []
 
   constructor(
     private readonly skin: Skin,
     private readonly info: ChartInfo,
+    fonts: Fonts = {},
   ) {
     const outlined = (size: number) => ({
       fontFamily: FALLBACK,
@@ -73,6 +72,18 @@ export class Lane {
     this.view.addChild(this.lane.view, this.title, this.subtitle, this.timing)
     this.over = this.top.view
     this.fitTitles()
+    if (fonts.title) {
+      this.awaited.push({ family: fonts.title, size: 57, sample: info.title + info.subtitle, texts: [this.title, this.subtitle], fit: true })
+    }
+    if (fonts.numbers) this.awaited.push({ family: fonts.numbers, size: 38, sample: '+-0123456789', texts: [this.timing], fit: false })
+    for (const font of this.awaited) {
+      // A font the page only declared is not fetched until something is written in it.
+      try {
+        document.fonts.load(`${font.size}px ${font.family}`, font.sample).catch(() => undefined)
+      } catch {
+        // not a font-family value: arrived() drops it
+      }
+    }
     if (info.notes.some((note) => note.kind === Kind.Kusudama)) skin.wantBall()
   }
 
@@ -132,18 +143,24 @@ export class Lane {
     this.lane.put(picture.part(3, 0, picture.width - 6, picture.height), x, y, w, h, alpha)
   }
 
+  /**
+   * Whether a font is there; what is written in it is then written and measured again. (Until
+   * then the style does not name it, as text is measured once per style.)
+   */
+  private arrived(font: Awaited): boolean {
+    try {
+      if (!document.fonts.check(`${font.size}px ${font.family}`, font.sample)) return false
+    } catch {
+      return true // not a font-family value: left in the plain font
+    }
+    for (const text of font.texts) text.style.fontFamily = `${font.family}, ${FALLBACK}`
+    if (font.fit) this.fitTitles()
+    return true
+  }
+
   /** Everything at a chart time; `now` is the play's own clock. */
   draw(frame: Frame, effects: Effects, time: number, now: number, replay: boolean): void {
-    if (document.fonts.size !== this.fontsSeen) {
-      // A font arrived: what is written in it is written and measured again. (Until then the
-      // style does not name it, as text is measured once per style.)
-      this.fontsSeen = document.fonts.size
-      if (document.fonts.check(`57px "${TITLE_FONT}"`)) {
-        for (const text of [this.title, this.subtitle]) text.style.fontFamily = `"${TITLE_FONT}", ${FALLBACK}`
-        this.fitTitles()
-      }
-      if (document.fonts.check(`38px "${NUMBER_FONT}"`)) this.timing.style.fontFamily = `"${NUMBER_FONT}", ${FALLBACK}`
-    }
+    if (this.awaited.length) this.awaited = this.awaited.filter((font) => !this.arrived(font))
     const out = this.lane
     out.begin()
     // The strip behind the cover is dark however much of the lane #LANE_ALPHA takes away.

@@ -14,6 +14,7 @@
 // Opened without a chart it asks for files, which never leave the browser.
 
 import { Controls, Core, Player, wordsFor, type Song } from './index'
+import { gameFonts } from './page/fonts'
 
 const query = new URLSearchParams(location.search)
 const flag = (name: string) => query.has(name) && query.get(name) !== '0' && query.get(name) !== 'false'
@@ -146,6 +147,7 @@ function askForFiles(player: Player): void {
 async function main(): Promise<void> {
   const player = await Player.create(root, {
     assets,
+    fonts: gameFonts(assets),
     mute,
     stage: !query.has('stage') || flag('stage'),
     stageRoot: query.get('stageRoot') ?? undefined,

@@ -11,17 +11,19 @@ import { folderStage, publishedStage } from './stage-files'
 import { Core, type ChartInfo, type Frame, type Result, type Side } from './core'
 import { DonActor, type Don, type DonState } from './don'
 import { Effects } from './effects'
-import { DESIGN_H, DESIGN_W, LANE_TOP, Lane, loadFonts } from './lane'
+import { DESIGN_H, DESIGN_W, type Fonts, LANE_TOP, Lane } from './lane'
 import { Painter } from './painter'
 import { Skin, comboVoice, sounds } from './skin'
 import { Transport, type Volumes } from './transport'
 
 export type PlayerOptions = {
   /**
-   * Where the skin and the fonts are fetched from, and the stage too unless stageRoot says where
-   * that is; ends with a slash.
+   * Where the skin is fetched from (the package's `skin` folder, served as `${assets}skin/`), and
+   * the stage too unless stageRoot says where that is; ends with a slash.
    */
   assets: string
+  /** The page's fonts for what is written over the lane; without them a plain sans-serif. */
+  fonts?: Fonts
   /**
    * Where the published stage files are: the distribution root's `stage/otanim/` (an index.json
    * and the files it names), ending with a slash. Several roots holding the same files, a mirror
@@ -136,7 +138,6 @@ export class Player {
     })
     app.canvas.classList.add('otp-canvas')
     frame.append(app.canvas)
-    loadFonts(options.assets)
     const skin = await Skin.load(options.assets)
     const player = new Player(app, skin, options)
     player.furnish()
@@ -240,7 +241,7 @@ export class Player {
     this.core?.dispose()
     this.lane?.destroy()
     this.core = core
-    this.lane = new Lane(this.skin, core.info)
+    this.lane = new Lane(this.skin, core.info, this.options.fonts)
     this.middle.addChild(this.lane.view)
     this.front.addChild(this.lane.over)
     this.ended = false

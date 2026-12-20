@@ -54,7 +54,14 @@
 
 ## 开发
 
-需要 Node 和 pnpm。美术、声音、字体都不进本仓库，从旁边游戏的检出 `../OurTaikoPlay` 里读（`OURTAIKO_GAME` 可改）。
+需要 Node 和 pnpm。
+
+播放器画的那部分皮肤在本仓库的 `skin/`（约 8 MB，125 个文件：轨道、音符、判定、连击、魂量表、彩球的图和打击音、连击语音），
+随包一起发。它是从游戏的默认皮肤原样拷来的，不手改：用到哪些文件列在 `src/engine/skin-files.ts`，改了这份清单或皮肤更新后跑
+`pnpm sync:skin` 重新拷（多出来的会删掉），`skin/SOURCE` 记着拷自皮肤仓库的哪个提交。
+
+其余的不进本仓库：舞台、自带页面用的字体和测试歌曲从旁边游戏的检出 `../OurTaikoPlay` 里读（`OURTAIKO_GAME` 可改）。播放器本身不带
+字体，页面给什么用什么（`fonts`）；舞台可以读分发根上已发布的（`stageRoot`）。
 本仓库的页面（`pnpm dev`、`pnpm build`、`pnpm check`）还要旁边 OurTaikoNet 的检出：页面的咚读的是
 `../OurTaikoNet/web/src/kit/don3d`（`OURTAIKO_DON3D` 可改），并且要是带 `externalClock` 的版本。包（`pnpm build:lib`）
 不需要它。
@@ -80,7 +87,7 @@ http://localhost:8770/?mute&chart=/assets/sample/1%20TestPulse.tja
 pnpm build
 ```
 
-产物在 `dist/`：页面、脚本，以及拷到 `dist/assets/` 的皮肤、舞台和字体（一百多 MB，其中大半播放器用不到）。
+产物在 `dist/`：页面、脚本，以及拷到 `dist/assets/` 的皮肤、舞台和字体（约 47 MB，大半是舞台）。
 正式部署时更该把素材放在别处，用环境变量 `VITE_ASSETS` 指过去（以 `/` 结尾）。
 
 ## 作为包使用
@@ -89,8 +96,9 @@ pnpm build
 pnpm build:lib
 ```
 
-产物在 `lib/`（不进 Git）：`index.js`、`style.css` 和类型。里面没有页面、没有咚、没有 three.js、没有美术；
-`pixi.js` 留给使用方打包。网站那边大致这样用：
+产物在 `lib/`（不进 Git）：`index.js`、`style.css` 和类型。里面没有页面、没有咚、没有 three.js；`pixi.js` 留给使用方打包。
+包里除了 `lib/` 还有 `skin/`：使用方把这个文件夹原样放到自己能访问的地址下（`<assets>skin/`），把 `assets` 告诉播放器。
+舞台和字体不在包里。网站那边大致这样用：
 
 ```ts
 import { Controls, Player, donFrame, wordsFor } from 'otview'
@@ -108,9 +116,10 @@ void don.setLook(look) // 穿什么是网站的事，比如回放里那位玩家
 
 // host：一个有大小的元素。keys: 'player'：快捷键只在播放器有焦点或全屏时生效，不抢页面的按键
 const controls = new Controls(host, wordsFor('ja'), { keys: 'player' })
-// assets：皮肤和字体的地址，以 / 结尾。stageRoot：已发布的舞台文件在哪（分发根的 stage/otanim/），
-// 可以给几个（镜像在前、源在后）；不给就从 assets 下的 stage/ 读散装文件
-const player = await Player.create(host, { assets, stageRoot, don })
+// assets：包里的 skin/ 放在哪（它下面要有 skin/），以 / 结尾。stageRoot：已发布的舞台文件在哪（分发根的
+// stage/otanim/），可以给几个（镜像在前、源在后）；不给就从 assets 下的 stage/ 读散装文件。
+// fonts：曲名和数字用页面的哪个字体（CSS 的 font-family 值，页面自己声明或系统里有的）；不给就是普通的无衬线字体
+const player = await Player.create(host, { assets, stageRoot, fonts: { title: '"My Title Font"' }, don })
 controls.attach(player)
 await player.open({ text, course: 'Oni', side: 'p2', replay }) // side：双人谱面放哪一侧，不给就是 1P 那侧
 player.seek(42) // 评论里点时间跳转之类，直接调
@@ -124,7 +133,7 @@ OurTaikoNet 的谱面预览和成绩回放就是这样用的（它的 `web/src/k
 [OurTaiko/OTView 的 release](https://github.com/OurTaiko/OTView/releases) 里，使用方按那个文件的地址引用，例如：
 
 ```
-"otview": "https://github.com/OurTaiko/OTView/releases/download/v0.3.0/otview-0.3.0.tgz"
+"otview": "https://github.com/OurTaiko/OTView/releases/download/v0.4.0/otview-0.4.0.tgz"
 ```
 
 发新版本：改 `package.json` 的版本号，提交并推送，`pnpm build:lib`，`pnpm pack`，打 tag `v<版本>`，把打出的文件放到这个 tag 的

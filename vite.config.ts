@@ -4,18 +4,19 @@ import { dirname, extname, join, normalize, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { defineConfig, type Plugin } from 'vite'
 
-// The art, the sounds and the test songs are never copied into this repository: they are read
-// from the game's checkout beside it (OURTAIKO_GAME to name another), served by the dev server
-// under /assets and copied beside a build.
+// The part of the skin the player draws is in this repository (skin/, which tools/sync-skin.mjs
+// fills). The rest is not: the stage, the fonts of the page here and the test songs are read from
+// the game's checkout beside it (OURTAIKO_GAME to name another). All of it is served by the dev
+// server under /assets and copied beside a build.
 const here = dirname(fileURLToPath(import.meta.url))
 const game = resolve(here, process.env.OURTAIKO_GAME ?? '../OurTaikoPlay', 'Assets/OurTaiko')
 // The Don is the website's and is not in this repository either: the page here (not the package)
 // reads its sources from OurTaikoNet's checkout (OURTAIKO_DON3D to name another).
 const don3d = resolve(here, process.env.OURTAIKO_DON3D ?? '../OurTaikoNet/web/src/kit/don3d')
 
-/** What the page asks for under /assets, and where it is in the game's checkout. */
+/** What the page asks for under /assets, and where it is. */
 const roots: Record<string, string> = {
-  skin: join(game, 'DefaultSkin'),
+  skin: join(here, 'skin'),
   stage: join(game, 'Resources/Stage'),
   fonts: join(game, 'Fonts'),
   sample: join(game, 'Tests/Shared/Songs~'),
@@ -56,12 +57,7 @@ function gameAssets(): Plugin {
     async closeBundle() {
       // What the player reads, beside the built page; not the test songs.
       const wanted: [string, string][] = [
-        ['skin/Graphics/game', join(roots.skin, 'Graphics/game')],
-        ['skin/Sounds/don.ogg', join(roots.skin, 'Sounds/don.ogg')],
-        ['skin/Sounds/ka.ogg', join(roots.skin, 'Sounds/ka.ogg')],
-        ['skin/Sounds/balloon_pop.ogg', join(roots.skin, 'Sounds/balloon_pop.ogg')],
-        ['skin/Sounds/kusudama_pop.ogg', join(roots.skin, 'Sounds/kusudama_pop.ogg')],
-        ['skin/Sounds/combo', join(roots.skin, 'Sounds/combo')],
+        ['skin', roots.skin],
         ['stage', roots.stage],
         ['fonts/大江户勘亭流.otf', join(roots.fonts, '大江户勘亭流.otf')],
         ['fonts/DomCasualLTPro-Bold.ttf', join(roots.fonts, 'DomCasualLTPro-Bold.ttf')],
@@ -70,11 +66,8 @@ function gameAssets(): Plugin {
         if (!existsSync(from)) continue
         const target = join(out, 'assets', to)
         await mkdir(dirname(target), { recursive: true })
-        await cp(from, target, {
-          recursive: true,
-          // Unity's .meta files are only read beside the sprite sheets.
-          filter: (source) => !source.endsWith('.meta') || /(notes_atlas|moji|lane_difficulty)\.png\.meta$/.test(source),
-        })
+        // Unity's .meta files are not read (the skin's own three are, beside its sprite sheets).
+        await cp(from, target, { recursive: true, filter: (source) => from === roots.skin || !source.endsWith('.meta') })
       }
     },
   }
