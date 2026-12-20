@@ -63,6 +63,13 @@ const zh = {
   mean: '平均',
   failedToLoad: '谱面无法加载',
   twice: '2× 快进中',
+  exportVideo: '导出视频',
+  exporting: '正在导出视频',
+  exportHint: '逐帧生成画面和声音，可能比播放本身更久；完成前请让本页留在前台。',
+  exportPreparing: '正在准备…',
+  exportCancel: '取消',
+  exportFailed: '视频导出失败',
+  exportUnsupported: '这个浏览器不能导出视频',
 }
 
 type Words = typeof zh
@@ -130,6 +137,13 @@ const en: Words = {
   mean: 'mean',
   failedToLoad: 'The chart could not be loaded',
   twice: '2× while held',
+  exportVideo: 'Export video',
+  exporting: 'Exporting video',
+  exportHint: 'The picture and the sound are made frame by frame, which may take longer than the play itself. Keep this page in front until it is done.',
+  exportPreparing: 'Getting ready…',
+  exportCancel: 'Cancel',
+  exportFailed: 'The video could not be made',
+  exportUnsupported: 'This browser cannot export a video',
 }
 
 const ja: Words = {
@@ -195,6 +209,13 @@ const ja: Words = {
   mean: '平均',
   failedToLoad: '譜面を読み込めませんでした',
   twice: '2 倍速で再生中',
+  exportVideo: '動画を書き出す',
+  exporting: '動画を書き出し中',
+  exportHint: '映像と音声を 1 コマずつ作るため、再生より時間がかかることがあります。終わるまでこのページを前面に置いてください。',
+  exportPreparing: '準備中…',
+  exportCancel: 'キャンセル',
+  exportFailed: '動画を書き出せませんでした',
+  exportUnsupported: 'このブラウザでは動画を書き出せません',
 }
 
 /** The words for a language tag (`?lang=`, else the browser's). */

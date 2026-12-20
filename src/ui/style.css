@@ -38,17 +38,6 @@
 }
 
 /* Takes the clicks, drags and wheel meant for the picture. */
-/* The page's nameplate, over the picture where the game has it (Player.setNameplate places it). */
-.otp-nameplate {
-  position: absolute;
-  pointer-events: none;
-}
-
-.otp-nameplate > * {
-  position: absolute;
-  inset: 0;
-}
-
 .otp-shield {
   position: absolute;
   inset: 0;
@@ -402,6 +391,7 @@
 .otp-menu[hidden],
 .otp-panel[hidden],
 .otp-guide[hidden],
+.otp-export[hidden],
 .otp-result[hidden],
 .otp-open[hidden],
 .otp-stats[hidden] {
@@ -668,4 +658,39 @@
   .otp *::after {
     transition: none !important;
   }
+}
+
+/* The help and the video, side by side at the foot of the settings. */
+.otp-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+
+/* Making a video: how far it has come, and a way to stop it. */
+.otp-export .otp-export-hint {
+  margin: 0 0 14px;
+  color: var(--dim);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.otp-export-bar {
+  height: 6px;
+  border-radius: 3px;
+  background: rgb(255 255 255 / 0.18);
+  overflow: hidden;
+}
+
+.otp-export-fill {
+  width: 0;
+  height: 100%;
+  background: var(--accent);
+}
+
+.otp-export-text {
+  margin: 0;
+  color: var(--ink);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
 }

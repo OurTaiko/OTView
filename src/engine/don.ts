@@ -23,8 +23,9 @@ export class DonActor {
 
   private readonly figure: DonFigure
 
-  constructor(don: Don) {
-    this.figure = new DonFigure(don)
+  /** `ratio`: the renderer's pixels to a logical pixel of the stage. */
+  constructor(don: Don, ratio: () => number) {
+    this.figure = new DonFigure(don, ratio)
     this.back = this.figure.back
     this.front = this.figure.front
     this.driver = new DonDriver(this.figure)
@@ -36,13 +37,18 @@ export class DonActor {
     this.driver.judged(event, state)
   }
 
-  /** Once a frame, before Pixi renders. */
-  update(state: DonState): void {
+  /** Once a frame, before Pixi renders. `now`: a frame of a video (see DonFigure.frame). */
+  update(state: DonState, now = false): void {
     this.at(state)
     // Chara.Bpm = |BpmAt(time)|
     this.figure.setBpm(state.bpm)
     this.driver.update(state)
-    this.figure.frame()
+    this.figure.frame(now)
+  }
+
+  /** Whether the Don can be drawn (its model has loaded). */
+  get ready(): boolean {
+    return this.figure.loaded
   }
 
   /** After a seek or restart: forget streaks and long notes, stand at rest for this state. */

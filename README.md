@@ -1,7 +1,7 @@
 # OTView
 
 太鼓谱面的**网页播放器**：像视频播放器那样，给它谱面和音频的地址就播，有回放记录就播那次游玩；自带进度条、倍速和设置，
-背景、舞台、3D 咚和小伙伴都有。不接入游玩（不能敲），也不走 Unity 播放器（`OurTaikoView_Web`）那套 `ourtaiko-view` 协议。
+背景、舞台、3D 咚和小伙伴都有，还能把整局导出成视频文件。不接入游玩（不能敲），也不走 Unity 播放器（`OurTaikoView_Web`）那套 `ourtaiko-view` 协议。
 
 两种用法：
 
@@ -49,10 +49,18 @@
   跟着拍子快一倍。什么时候做什么动作照游戏的 `DonLaneDriver.cs`（在本仓库的 `don/driver.ts`）；动作怎么
   推进照游戏的 `Chara3D.Update`／`SetBeat`（在网站那份代码里）。它画到一块不在页面里的画布上，再作为贴图放进
   Pixi 的场景，这样能夹在舞台和轨道之间。咚没有的动作（比如网站现在的动作文件里没有彩球的）播放器不会去要。
-- **名牌也是页面传进来的。** 画名牌（称号的底条、特效、角标，段位，名字）的代码和素材都在网站那边；页面把
-  画好名牌的元素交给播放器（`Player.create` 的 `nameplate`，或之后 `setNameplate`），播放器只管把它放在游戏放名牌的
-  地方：轨道左下、鼓的左边，游戏里 408×96 的那块（`nameplateFrame`，照游戏的 `NoteLane.prefab`），跟画面一起缩放。
-  页面要把整块 408×96 的名牌画满这个元素；不给就没有名牌。
+- **名牌也是页面传进来的，和咚一样是一块画布。** 画名牌（称号的底条、特效、角标，段位，名字）的代码和素材都在
+  网站那边；页面把名牌画进一块不在页面里的画布，交给播放器（`Player.create` 的 `nameplate`，或之后
+  `setNameplate`）。播放器要的是 `src/engine/plate.ts` 里 `Nameplate` 那几样：画布、它画的是游戏 408×96 名牌画布的
+  哪一块（`bounds`，可以伸出名牌，比如图标和闪光）、按播放器给的大小改画布、在给定的时间画一次。播放器把它当贴图
+  放在游戏放名牌的地方：轨道左下、鼓的左边（`nameplateFrame`，照游戏的 `NoteLane.prefab`），在轨道上面、拿气球的咚
+  下面（游戏的排序）。名牌上会动的东西（称号的特效）跟谱面时间走。不给就没有名牌。
+- **导出视频是逐帧画出来的，不是录屏。** `player.exportVideo()`（控制条的设置里「导出视频」）把整局从头到尾按视频的
+  时间一帧帧画（默认 1920×1080、60 帧，倍速按当前的），咚和名牌也按那一帧的时间画；声音用 `OfflineAudioContext`
+  按当前的音量和谱面偏移离线混出来。由浏览器的 WebCodecs 编码、mediabunny 封装（只在导出时才下载）：优先 MP4
+  （H.264＋AAC），不行就 WebM（VP9／VP8＋Opus）。所以不掉帧、音画不会错开，花的时间看机器（本机 Chromium 里
+  2 分 24 秒的谱面约 35 秒）。导出时画布临时变成视频的大小，页面上能看到正在画的帧，播放器不能操作；完了回到原处。
+  没有 WebCodecs 的浏览器没有这个入口。
 - 倍速会连音高一起变（Web Audio 的缓冲播放就是这样）。
 - 回放记录里的游玩选项（流速、镜像等）按记录应用；页面的倍速只是观看速度，不改判定。
 
@@ -100,7 +108,8 @@ pnpm build
 pnpm build:lib
 ```
 
-产物在 `lib/`（不进 Git）：`index.js`、`style.css` 和类型。里面没有页面、没有咚、没有 three.js；`pixi.js` 留给使用方打包。
+产物在 `lib/`（不进 Git）：`index.js`、`style.css` 和类型。里面没有页面、没有咚、没有 three.js；`pixi.js` 和
+`mediabunny`（导出视频用，只在导出时动态加载）留给使用方打包。
 包里除了 `lib/` 还有 `skin/`：使用方把这个文件夹原样放到自己能访问的地址下（`<assets>skin/`），把 `assets` 告诉播放器。
 舞台和字体不在包里。网站那边大致这样用：
 
@@ -127,11 +136,13 @@ const player = await Player.create(host, { assets, stageRoot, fonts: { title: '"
 controls.attach(player)
 await player.open({ text, course: 'Oni', side: 'p2', replay }) // side：双人谱面放哪一侧，不给就是 1P 那侧
 player.seek(42) // 评论里点时间跳转之类，直接调
-// 名牌：页面自己的一个元素，里面按游戏 408×96 的名牌画满；播放器把它放到轨道上游戏放名牌的位置
-player.setNameplate(plateElement)
+// 名牌：页面画好的一块画布（见 Nameplate）；播放器把它放到轨道上游戏放名牌的位置
+player.setNameplate(plate)
+// 导出视频（控制条里也有）：逐帧画出来，返回文件
+const video = await player.exportVideo({ onProgress: (done) => {}, signal }) // { blob, type, extension, duration }
 ```
 
-离开页面时 `controls.destroy()`、`player.destroy()`，再 `don.dispose()`（咚是网站的，播放器不销毁它；名牌的元素也还给页面）。
+离开页面时 `controls.destroy()`、`player.destroy()`，再 `don.dispose()`（咚和名牌是网站的，播放器不销毁它们）。
 
 OurTaikoNet 的谱面预览和成绩回放就是这样用的（它的 `web/src/kit/chart-player.tsx`）。
 
@@ -139,7 +150,7 @@ OurTaikoNet 的谱面预览和成绩回放就是这样用的（它的 `web/src/k
 [OurTaiko/OTView 的 release](https://github.com/OurTaiko/OTView/releases) 里，使用方按那个文件的地址引用，例如：
 
 ```
-"otview": "https://github.com/OurTaiko/OTView/releases/download/v0.5.1/otview-0.5.1.tgz"
+"otview": "https://github.com/OurTaiko/OTView/releases/download/v0.6.0/otview-0.6.0.tgz"
 ```
 
 发新版本：改 `package.json` 的版本号，提交并推送，`pnpm build:lib`，`pnpm pack`，打 tag `v<版本>`，把打出的文件放到这个 tag 的

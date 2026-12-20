@@ -159,6 +159,19 @@ export class Lane {
     return true
   }
 
+  /** Resolves once the page's fonts asked for are there, or could not be had. */
+  async fontsLoaded(): Promise<void> {
+    await Promise.all(
+      this.awaited.map((font) => {
+        try {
+          return document.fonts.load(`${font.size}px ${font.family}`, font.sample).catch(() => undefined)
+        } catch {
+          return undefined
+        }
+      }),
+    )
+  }
+
   /** Everything at a chart time; `now` is the play's own clock. */
   draw(frame: Frame, effects: Effects, time: number, now: number, replay: boolean): void {
     if (this.awaited.length) this.awaited = this.awaited.filter((font) => !this.arrived(font))

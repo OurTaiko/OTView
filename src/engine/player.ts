@@ -3,8 +3,12 @@
 // in ../ui call what is public here.
 //
 // Back to front, as the game sorts them: the stage, the Don, the lane with the notes and the
-// numbers, the Don again while it holds a balloon, the kusudama, and what the game's HUD has over
-// all of these (the balloon and its counter, the notes flying to the gauge, the points added).
+// numbers, the nameplate, the Don again while it holds a balloon, the kusudama, and what the
+// game's HUD has over all of these (the balloon and its counter, the notes flying to the gauge,
+// the points added).
+//
+// A video of the play (exportVideo) is the same picture drawn frame by frame at the video's
+// times rather than the screen's, and the same sounds mixed without being played.
 
 import { Application, Container } from 'pixi.js'
 import { Backdrop } from './backdrop'
@@ -14,8 +18,14 @@ import { DonActor, type Don, type DonState } from './don'
 import { Effects } from './effects'
 import { DESIGN_H, DESIGN_W, type Fonts, LANE_TOP, Lane } from './lane'
 import { Painter } from './painter'
+import { PlateFigure, type Nameplate } from './plate'
 import { Skin, comboVoice, sounds } from './skin'
 import { Transport, type Volumes } from './transport'
+import { VideoWriter, type Video } from './video'
+
+export { nameplateFrame } from './plate'
+export type { Nameplate } from './plate'
+export type { Video } from './video'
 
 export type PlayerOptions = {
   /**
@@ -26,10 +36,10 @@ export type PlayerOptions = {
   /** The page's fonts for what is written over the lane; without them a plain sans-serif. */
   fonts?: Fonts
   /**
-   * The player's nameplate, made by the page (see nameplateFrame). It can also be given, changed
-   * or taken away later with setNameplate; without one the lane has none.
+   * The player's nameplate, drawn by the page (see Nameplate). It can also be given, changed or
+   * taken away later with setNameplate; without one the lane has none.
    */
-  nameplate?: HTMLElement | null
+  nameplate?: Nameplate | null
   /**
    * Where the published stage files are: the distribution root's `stage/otanim/` (an index.json
    * and the files it names), ending with a slash. Several roots holding the same files, a mirror
@@ -67,6 +77,8 @@ export type PlayerState = {
   playing: boolean
   /** The play reached its end and stands there. */
   ended: boolean
+  /** A video of it is being made (exportVideo): the play is not the page's to move meanwhile. */
+  exporting: boolean
   rate: number
   /** 0–2 for a fixed route, -1 for the chart's own conditions. */
   route: number
@@ -79,16 +91,23 @@ export type PlayerState = {
 /** The numbers of the frame last drawn, for the page's own panel. */
 export type Stats = { fps: number; frameMs: number; sprites: number }
 
+export type VideoOptions = {
+  /** Pixels; 1920 by 1080 if left out. */
+  width?: number
+  height?: number
+  /** Frames a second; 60 if left out. */
+  fps?: number
+  /** How far it has come, 0–1, after each frame. */
+  onProgress?: (done: number) => void
+  /** Stops making it: exportVideo then rejects with an AbortError. */
+  signal?: AbortSignal
+}
+
 const RED = 0xa52c24
 /** How long before the play's end (core.ts END_AFTER after its last note) the Don starts its cheer, in seconds. */
 const CHEER_BEFORE_END = 1.2
-/**
- * Where the lane has the player's nameplate, in the picture's 1920x1080: the game's (its NoteLane
- * prefab puts the 408x96 plate at -44, -161 of the lane, over the drum's left side; the plate's
- * art starts 42 in, at the picture's edge). An element given as the nameplate is laid over this
- * box and fills it, so the page draws the whole 408x96 plate into it.
- */
-export const nameplateFrame = { x: -44, y: LANE_TOP + 161, width: 408, height: 96 } as const
+/** How long a video waits for what is still arriving (the stage, the Don, fonts, sounds) before it starts without it. */
+const VIDEO_WAIT_MS = 15000
 
 /** A scrub this far ahead at most is played through, in steps this long (chart seconds). */
 const SCRUB_THROUGH = 2
@@ -100,6 +119,7 @@ export class Player {
   private readonly shade = new Painter()
   private readonly behind = new Container()
   private readonly middle = new Container()
+  private readonly plateLayer = new Container()
   private readonly front = new Container()
   private readonly transport: Transport
   private backdrop: Backdrop | null = null
@@ -126,8 +146,12 @@ export class Player {
   private stats: Stats = { fps: 0, frameMs: 0, sprites: 0 }
   private destroyed = false
   private sized: ResizeObserver | null = null
-  /** The box the page's nameplate is in. */
-  private plate: HTMLElement | null = null
+  private plate: PlateFigure | null = null
+  /** The stage and the sounds while they are fetched: a video waits for them. */
+  private staging: Promise<unknown> | null = null
+  private hearing: Promise<unknown> | null = null
+  /** A video is being made: the screen's frames are not drawn. */
+  private exporting = false
 
   private constructor(
     private readonly app: Application,
@@ -135,7 +159,7 @@ export class Player {
     private readonly options: PlayerOptions,
   ) {
     this.transport = new Transport(options.mute ?? false)
-    this.scene.addChild(this.base.view, this.behind, this.shade.view, this.middle, this.front)
+    this.scene.addChild(this.base.view, this.behind, this.shade.view, this.middle, this.plateLayer, this.front)
     app.stage.addChild(this.scene)
   }
 
@@ -162,10 +186,10 @@ export class Player {
     const player = new Player(app, skin, options)
     player.furnish()
     // Pixi follows the frame only when the window changes size; a page can give the player's box
-    // another size without that (a side bar folding away), and what is laid over the picture
-    // (the nameplate) follows the box at once.
+    // another size without that (a side bar folding away).
     if (typeof ResizeObserver === 'function') {
       player.sized = new ResizeObserver(() => {
+        if (player.exporting) return
         app.resize()
         player.dirty = true
       })
@@ -180,7 +204,7 @@ export class Player {
     const { assets, stage = true, stageRoot, don } = this.options
     if (stage) {
       const roots = stageRoot === undefined ? [] : typeof stageRoot === 'string' ? [stageRoot] : stageRoot
-      Backdrop.load(roots.length ? publishedStage(roots) : folderStage(`${assets}stage/`)).then(
+      this.staging = Backdrop.load(roots.length ? publishedStage(roots) : folderStage(`${assets}stage/`)).then(
         (backdrop) => {
           if (this.destroyed) return backdrop.destroy()
           this.backdrop = backdrop
@@ -195,25 +219,23 @@ export class Player {
   }
 
   /**
-   * The nameplate on the lane, or null for none: an element of the page's, laid over the picture
-   * where the game has the plate (nameplateFrame) and scaled with it. It is the page's to draw
-   * and to keep; the player only places it, and lets go of it when another comes or it is destroyed.
+   * The nameplate on the lane, or null for none: drawn by the page (see Nameplate), shown where
+   * the game has the plate (nameplateFrame). The one there before is let go of, not disposed: a
+   * plate is its maker's.
    */
-  setNameplate(element: HTMLElement | null): void {
-    this.plate?.remove()
+  setNameplate(plate: Nameplate | null): void {
+    if (this.destroyed) return
+    this.plate?.destroy()
     this.plate = null
-    if (!element || this.destroyed) return
-    const slot = document.createElement('div')
-    slot.className = 'otp-nameplate'
-    const { x, y, width, height } = nameplateFrame
-    slot.style.left = `${(x / DESIGN_W) * 100}%`
-    slot.style.top = `${(y / DESIGN_H) * 100}%`
-    slot.style.width = `${(width / DESIGN_W) * 100}%`
-    slot.style.height = `${(height / DESIGN_H) * 100}%`
-    slot.append(element)
-    this.app.canvas.parentElement?.append(slot)
-    this.plate = slot
+    if (plate) {
+      this.plate = new PlateFigure(plate, this.ratio)
+      this.plateLayer.addChild(this.plate.view)
+    }
+    this.dirty = true
   }
+
+  /** The renderer's pixels to a logical pixel of the stage. */
+  private readonly ratio = (): number => this.app.renderer.resolution
 
   /**
    * The Don to stand beside the lane, or null for none. The one there before is let go of, not
@@ -224,7 +246,7 @@ export class Player {
     this.don?.destroy()
     this.don = null
     if (don) {
-      const actor = new DonActor(don)
+      const actor = new DonActor(don, this.ratio)
       this.don = actor
       actor.back.visible = actor.front.visible = this.donShown
       this.behind.addChild(actor.back)
@@ -249,6 +271,7 @@ export class Player {
       info: this.core?.info ?? null,
       playing: this.transport.playing,
       ended: this.ended,
+      exporting: this.exporting,
       rate: this.transport.rate,
       route: this.route,
       blocked: this.blocked,
@@ -323,13 +346,14 @@ export class Player {
       const voice = sound >= 1000 ? comboVoice(sound - 1000) : null
       if (voice) files.set(sound, voice)
     }
-    for (const [sound, file] of files) {
+    const fetched = [...files].map(([sound, file]) =>
       fetch(this.skin.soundUrl(file))
         .then((response) => (response.ok ? response.arrayBuffer() : Promise.reject(new Error(file))))
         .then((bytes) => this.transport.decode(bytes))
         .then((buffer) => buffer && this.transport.setBuffer(sound, buffer))
-        .catch(() => undefined)
-    }
+        .catch(() => undefined),
+    )
+    this.hearing = Promise.all(fetched)
   }
 
   /** The song's bytes; false if the browser cannot read them as audio (or nothing is heard at all). */
@@ -371,7 +395,7 @@ export class Player {
   }
 
   async start(): Promise<void> {
-    if (!this.core || this.transport.playing) return
+    if (!this.core || this.transport.playing || this.exporting) return
     if (this.ended) {
       this.ended = false
       this.settle(this.begin)
@@ -397,7 +421,7 @@ export class Player {
 
   /** To a chart time: the play is there as if it had been played up to it. */
   seek(time: number): void {
-    if (!this.core) return
+    if (!this.core || this.exporting) return
     const to = Math.min(Math.max(time, this.begin), this.end)
     const wasEnded = this.ended
     this.ended = false
@@ -414,7 +438,7 @@ export class Player {
    */
   scrub(time: number): void {
     const core = this.core
-    if (!core) return
+    if (!core || this.exporting) return
     const to = Math.min(Math.max(time, this.begin), this.end)
     const from = this.transport.time
     if (this.transport.playing || this.ended || to <= from || to - from > SCRUB_THROUGH) return this.seek(to)
@@ -430,12 +454,14 @@ export class Player {
 
   /** How fast the play runs; the song's pitch goes with it. */
   setRate(rate: number): void {
+    if (this.exporting) return
     this.transport.move(this.transport.time, rate)
     this.changed()
   }
 
   /** A fixed route for a chart with branches (0–2), or -1 for its own conditions. A recorded play keeps its own. */
   setRoute(route: number): void {
+    if (this.exporting) return
     this.route = route
     const core = this.core
     if (!core || core.info.replay) return
@@ -475,9 +501,113 @@ export class Player {
     this.dirty = true
   }
 
+  /** Whether this browser can make a video of the play (it has WebCodecs). */
+  static get canExportVideo(): boolean {
+    return VideoWriter.supported
+  }
+
+  /**
+   * A video of the whole play, from its beginning to its end at the rate it is set to, as the
+   * picture shows it (the stage, the Don and the nameplate as they are set now) and with what
+   * would be heard (the volumes and the offset as set now; nothing muted). It is drawn frame by
+   * frame, not recorded: it takes as long as the machine takes, and every frame is there. Meanwhile
+   * the canvas shows the frames being made and the play cannot be moved; afterwards it stands
+   * where it stood, paused. Rejects with 'VIDEO_UNSUPPORTED' where the browser cannot encode a
+   * video, and with an AbortError when `signal` stops it.
+   */
+  async exportVideo(options: VideoOptions = {}): Promise<Video> {
+    const core = this.core
+    if (!core) throw new Error('NOT_LOADED')
+    if (this.exporting) throw new Error('VIDEO_BUSY')
+    const width = Math.max(2, Math.round((options.width ?? 1920) / 2) * 2)
+    const height = Math.max(2, Math.round((options.height ?? 1080) / 2) * 2)
+    const fps = options.fps ?? 60
+    const { signal, onProgress } = options
+    const rate = this.transport.rate
+    const from = core.info.begin
+    const to = core.info.end
+    const stood = this.transport.time
+    this.pause()
+    this.exporting = true
+    this.changed()
+    const app = this.app
+    const box = app.canvas.parentElement
+    const resolution = app.renderer.resolution
+    let writer: VideoWriter | null = null
+    // Stopped by the page, or the player has another chart now or is gone.
+    const stopped = () => {
+      if (signal?.aborted) throw signal.reason instanceof Error ? signal.reason : new DOMException('The video was stopped.', 'AbortError')
+      if (this.destroyed || this.core !== core) throw new DOMException('The video was stopped.', 'AbortError')
+    }
+    try {
+      await this.readyForVideo(signal)
+      stopped()
+      const audio = await this.transport.render(from, to, rate)
+      stopped()
+      // The canvas is the video's size while it is made; on the page it still fills its box.
+      ;(app as unknown as { resizeTo: HTMLElement | null }).resizeTo = null
+      app.renderer.resize(width, height, 1)
+      app.canvas.style.width = app.canvas.style.height = '100%'
+      writer = await VideoWriter.open(app.canvas, width, height, fps, audio)
+      this.ended = false
+      this.settle(from)
+      this.backdrop?.restart()
+      const frames = Math.max(1, Math.ceil(((to - from) / rate) * fps))
+      for (let i = 0; i <= frames; i++) {
+        stopped()
+        if (i > 0) {
+          // The play's own clock is real seconds: a video's.
+          this.clock += 1 / fps
+          this.transport.move(Math.min(from + (i / fps) * rate, to))
+          this.advance()
+        }
+        this.draw(true)
+        app.renderer.render(app.stage)
+        await writer.frame(i / fps, 1 / fps)
+        onProgress?.((i + 1) / (frames + 1))
+      }
+      return await writer.finish((frames + 1) / fps)
+    } catch (error) {
+      await writer?.cancel()
+      throw error
+    } finally {
+      if (!this.destroyed) {
+        if (box) {
+          app.renderer.resize(box.clientWidth, box.clientHeight, resolution)
+          ;(app as unknown as { resizeTo: HTMLElement | null }).resizeTo = box
+        }
+        this.exporting = false
+        if (this.core === core) {
+          this.ended = false
+          this.settle(stood)
+        }
+        this.dirty = true
+        this.changed()
+      }
+    }
+  }
+
+  /** Waits for what is still arriving (fonts, the stage, sounds, the Don, the nameplate), a while at most. */
+  private async readyForVideo(signal?: AbortSignal): Promise<void> {
+    const started = performance.now()
+    const until = (check: () => boolean) =>
+      new Promise<void>((resolve) => {
+        const look = () => (check() || signal?.aborted || performance.now() - started > VIDEO_WAIT_MS ? resolve() : setTimeout(look, 100))
+        look()
+      })
+    const waits: Promise<unknown>[] = []
+    if (this.lane) waits.push(this.lane.fontsLoaded())
+    if (this.staging) waits.push(this.staging)
+    if (this.hearing) waits.push(this.hearing)
+    if (this.don && this.donShown) waits.push(until(() => this.don?.ready ?? true))
+    if (this.plate) waits.push(until(() => this.plate?.ready ?? true))
+    await Promise.race([Promise.all(waits), until(() => false)])
+  }
+
   private readonly frame = (): void => {
     if (this.destroyed) return
     this.raf = requestAnimationFrame(this.frame)
+    if (this.exporting) return
     const real = performance.now() / 1000
     const playing = this.transport.playing
     // Paused, a frame is only drawn when something changed, and now and then for what is still
@@ -539,7 +669,8 @@ export class Player {
     }
   }
 
-  private draw(): void {
+  /** `video`: a frame of a video, for which everything is drawn as it is now, whatever the page's clock. */
+  private draw(video = false): void {
     const { width, height } = this.app.screen
     const scale = Math.min(width / DESIGN_W, height / DESIGN_H)
     this.scene.scale.set(scale)
@@ -565,8 +696,9 @@ export class Player {
     if (shade < 1) this.shade.fill(0, 0, DESIGN_W, LANE_TOP, 0x000000, 1 - shade)
     this.shade.end()
     const state = this.donState()
-    if (state) this.don?.update(state)
+    if (state) this.don?.update(state, video)
     if (core && lane && effects && last) lane.draw(last, effects, time, this.clock, core.info.replay)
+    this.plate?.frame(core ? Math.max(time - core.info.begin, 0) : 0, video)
   }
 
   private measure(real: number, spent: number): void {
@@ -584,9 +716,8 @@ export class Player {
     this.core?.dispose()
     this.backdrop?.destroy()
     this.don?.destroy()
+    this.plate?.destroy()
     this.sized?.disconnect()
-    // The nameplate goes back to the page as it came: out of its box.
-    this.plate?.replaceChildren()
     // the picture's box, which `create` put into the host
     const frame = this.app.canvas.parentElement
     this.app.destroy({ removeView: true }, { children: true })

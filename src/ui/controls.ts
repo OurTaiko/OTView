@@ -1,6 +1,6 @@
 // The controls over the picture, as a video site has them: the progress bar, play and pause,
-// the time, the speed, the settings, fullscreen; the keys and the gestures on the picture. All of
-// it is ordinary HTML over the canvas; the player draws nothing of it.
+// the time, the speed, the settings, fullscreen; the keys and the gestures on the picture; making
+// a video of the play. All of it is ordinary HTML over the canvas; the player draws nothing of it.
 
 import type { Player } from '../engine/player'
 import type { Words } from './strings'
@@ -135,6 +135,11 @@ export class Controls {
   private readonly menu = el('div', 'otp-menu')
   private readonly panel = el('div', 'otp-panel')
   private readonly guide = el('div', 'otp-guide otp-veil')
+  private readonly exporter = el('div', 'otp-export otp-veil')
+  private readonly exportBar = el('div', 'otp-export-fill')
+  private readonly exportText = el('p', 'otp-export-text')
+  /** Stops the video being made. */
+  private exportStop: AbortController | null = null
   private raf = 0
   private idleTimer = 0
   private toastTimer = 0
@@ -215,7 +220,8 @@ export class Controls {
     this.bar.append(this.progress, row)
     this.buildPanel()
     this.buildGuide()
-    this.root.append(this.shield, this.center, this.result, this.toast, this.stats, this.bar, this.menu, this.panel, this.guide)
+    this.buildExport()
+    this.root.append(this.shield, this.center, this.result, this.toast, this.stats, this.bar, this.menu, this.panel, this.guide, this.exporter)
   }
 
   private buildPanel(): void {
@@ -315,9 +321,76 @@ export class Controls {
       this.panel.hidden = true
       this.guide.hidden = false
     })
-    const last = el('div', 'otp-field')
+    const last = el('div', 'otp-field otp-links')
     last.append(help)
+    // Where the browser has WebCodecs (Player.canExportVideo; the player is not here yet).
+    if (typeof VideoEncoder === 'function') {
+      const video = el('button', 'otp-link', w.exportVideo)
+      video.addEventListener('click', () => {
+        this.panel.hidden = true
+        void this.exportVideo()
+      })
+      last.append(video)
+    }
     this.panel.append(last)
+  }
+
+  private buildExport(): void {
+    const w = this.words
+    this.exporter.hidden = true
+    const card = el('div', 'otp-card')
+    card.setAttribute('role', 'dialog')
+    card.setAttribute('aria-label', w.exporting)
+    const meter = el('div', 'otp-export-bar')
+    meter.setAttribute('role', 'progressbar')
+    meter.setAttribute('aria-valuemin', '0')
+    meter.setAttribute('aria-valuemax', '100')
+    meter.append(this.exportBar)
+    const footer = el('footer')
+    const cancel = el('button', 'otp-primary', w.exportCancel)
+    cancel.addEventListener('click', () => this.exportStop?.abort())
+    footer.append(this.exportText, cancel)
+    card.append(el('h2', '', w.exporting), el('p', 'otp-export-hint', w.exportHint), meter, footer)
+    this.exporter.append(card)
+  }
+
+  /** Makes a video of the play and hands it to the browser to save. */
+  private async exportVideo(): Promise<void> {
+    const player = this.player
+    const info = player?.state.info
+    if (!player || !info || this.exportStop) return
+    const w = this.words
+    const stop = new AbortController()
+    this.exportStop = stop
+    const meter = this.exportBar.parentElement
+    const show = (done: number | null) => {
+      const percent = done === null ? 0 : Math.floor(done * 100)
+      this.exportBar.style.width = `${percent}%`
+      meter?.setAttribute('aria-valuenow', String(percent))
+      this.exportText.textContent = done === null ? w.exportPreparing : `${percent}%`
+    }
+    show(null)
+    this.exporter.hidden = false
+    try {
+      const video = await player.exportVideo({ signal: stop.signal, onProgress: show })
+      const name = `${(info.title || 'chart').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').trim() || 'chart'}${video.extension}`
+      const url = URL.createObjectURL(video.blob)
+      const link = el('a')
+      link.href = url
+      link.download = name
+      link.click()
+      // The browser has begun saving it by now; the address is let go of a while later.
+      window.setTimeout(() => URL.revokeObjectURL(url), 60_000)
+    } catch (error) {
+      if (!stop.signal.aborted) {
+        console.warn('The video could not be made.', error)
+        this.flash(error instanceof Error && error.message === 'VIDEO_UNSUPPORTED' ? w.exportUnsupported : w.exportFailed)
+      }
+    } finally {
+      this.exportStop = null
+      this.exporter.hidden = true
+      this.root.focus()
+    }
   }
 
   private buildGuide(): void {
@@ -360,6 +433,7 @@ export class Controls {
    * outside it. The player is its owner's to destroy.
    */
   destroy(): void {
+    this.exportStop?.abort()
     this.gone.abort()
     this.watcher.disconnect()
     cancelAnimationFrame(this.raf)
@@ -367,7 +441,7 @@ export class Controls {
     window.clearTimeout(this.idleTimer)
     window.clearTimeout(this.resumeAfterWheel)
     this.player = null
-    for (const part of [this.shield, this.center, this.result, this.toast, this.stats, this.bar, this.menu, this.panel, this.guide]) part.remove()
+    for (const part of [this.shield, this.center, this.result, this.toast, this.stats, this.bar, this.menu, this.panel, this.guide, this.exporter]) part.remove()
     this.root.classList.remove('otp', 'otp-loading', 'otp-playing', 'otp-idle')
   }
 
@@ -547,7 +621,7 @@ export class Controls {
     this.root.classList.remove('otp-idle')
     window.clearTimeout(this.idleTimer)
     this.idleTimer = window.setTimeout(() => {
-      const open = !this.menu.hidden || !this.panel.hidden || !this.guide.hidden
+      const open = !this.menu.hidden || !this.panel.hidden || !this.guide.hidden || !this.exporter.hidden
       if (this.player?.state.playing && !open && !this.scrubbing) this.root.classList.add('otp-idle')
     }, IDLE_MS)
   }

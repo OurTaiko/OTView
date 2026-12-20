@@ -17,13 +17,14 @@
 // `${assets}skin/`. The stage is not in the package: `stageRoot` is where the published one is
 // (the distribution root's stage/otanim/); without it the stage is read from under `assets` too.
 // Nor are fonts: `fonts` names the page's own (see Fonts). `don` is the page's Don (see Don) and
-// `nameplate` its nameplate, an element laid where the game has the plate (see nameplateFrame):
-// the package has neither of its own.
+// `nameplate` its nameplate (see Nameplate), each drawn by the page into a canvas the player
+// shows in its picture: the package has neither of its own. `player.exportVideo()` makes a video
+// file of the play, picture and sound, frame by frame (where the browser has WebCodecs).
 
 import './ui/style.css'
 
 export { Player, nameplateFrame } from './engine/player'
-export type { Chart, PlayerOptions, PlayerState, Stats } from './engine/player'
+export type { Chart, Nameplate, PlayerOptions, PlayerState, Stats, Video, VideoOptions } from './engine/player'
 export type { Fonts } from './engine/lane'
 export { Core } from './engine/core'
 export type { ChartInfo, Frame, Result, Side, Song } from './engine/core'

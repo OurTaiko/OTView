@@ -240,6 +240,48 @@ export class Transport {
     }
   }
 
+  /**
+   * Everything heard from chart time `from` to `to` at `rate`, mixed as the speakers would have
+   * it (the volumes and the lead as they are now), without playing it: a video's sound. Null
+   * with no audio at all.
+   */
+  async render(from: number, to: number, rate = 1, sampleRate = 48000): Promise<AudioBuffer | null> {
+    if (!this.context || !(to > from) || !(rate > 0)) return null
+    const length = Math.ceil(((to - from) / rate) * sampleRate)
+    const offline = new OfflineAudioContext({ numberOfChannels: 2, length, sampleRate })
+    const master = offline.createGain()
+    const music = offline.createGain()
+    const effects = offline.createGain()
+    master.gain.value = this.volumes.master
+    music.gain.value = this.volumes.music
+    effects.gain.value = this.effectsOn ? this.volumes.effects : 0
+    music.connect(master)
+    effects.connect(master)
+    master.connect(offline.destination)
+    // As start() has it, with the play starting at `from` at the context's 0.
+    if (this.music) {
+      const position = from + this.lead
+      if (position < this.music.duration) {
+        const node = offline.createBufferSource()
+        node.buffer = this.music
+        node.playbackRate.value = rate
+        node.connect(music)
+        if (position >= 0) node.start(0, position)
+        else node.start(-position / rate, 0)
+      }
+    }
+    for (let i = this.firstFrom(from); i < this.sounds.length && this.sounds[i].time < to; i++) {
+      const { time, sound } = this.sounds[i]
+      const buffer = this.buffers.get(sound)
+      if (!buffer) continue
+      const node = offline.createBufferSource()
+      node.buffer = buffer
+      node.connect(effects)
+      node.start((time - from) / rate)
+    }
+    return offline.startRendering()
+  }
+
   private silence(): void {
     if (this.timer !== null) window.clearInterval(this.timer)
     this.timer = null

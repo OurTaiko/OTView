@@ -89,8 +89,9 @@ function don3dDistribution(): Plugin {
 }
 
 // `vite build --mode lib` builds the package (src/index.ts into lib/): the player without a page,
-// a Don or any art, with pixi.js left for whoever uses it to bundle once. Anything else is the
-// page: the dev server, and `vite build` into dist/ with the art copied beside it.
+// a Don or any art, with pixi.js (and mediabunny, which only making a video fetches) left for
+// whoever uses it to bundle once. Anything else is the page: the dev server, and `vite build`
+// into dist/ with the art copied beside it.
 export default defineConfig(({ mode }) =>
   mode === 'lib'
     ? {
@@ -99,7 +100,7 @@ export default defineConfig(({ mode }) =>
           outDir: 'lib',
           copyPublicDir: false,
           lib: { entry: resolve(here, 'src/index.ts'), formats: ['es'], fileName: 'index', cssFileName: 'style' },
-          rollupOptions: { external: ['pixi.js'] },
+          rollupOptions: { external: ['pixi.js', 'mediabunny'] },
         },
       }
     : {

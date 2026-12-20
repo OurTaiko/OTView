@@ -83,8 +83,14 @@ export class DonFigure implements DonBody {
   private drawnAt = -Infinity
   private destroyed = false
 
-  /** The Don stays whoever made it's: it is sized and drawn here, and never disposed. */
-  constructor(private readonly don: Don) {
+  /**
+   * The Don stays whoever made it's: it is sized and drawn here, and never disposed. `ratio`: the
+   * renderer's pixels to a logical pixel of the stage.
+   */
+  constructor(
+    private readonly don: Don,
+    private readonly ratio: () => number,
+  ) {
     this.side = this.wantedSide()
     this.resizeRenderer()
     // The Don's canvas is premultiplied and what is drawn on it last is too (the website's
@@ -146,6 +152,11 @@ export class DonFigure implements DonBody {
     this.over.visible = this.drawn && holdingBalloon
   }
 
+  /** The Don can be drawn (its model has loaded, it is not being dressed again). */
+  get loaded(): boolean {
+    return this.don.running !== null
+  }
+
   get isBalloonResult(): boolean {
     const motion = this.don.running
     return motion === 'BalloonSuccess' || motion === 'BalloonFailure'
@@ -166,13 +177,17 @@ export class DonFigure implements DonBody {
     this.don.setBpm(tempo)
   }
 
-  /** Draws the Don as it is at `time` and brings the sprites' picture up to it. Before Pixi renders. */
-  frame(): void {
+  /**
+   * Draws the Don as it is at `time` and brings the sprites' picture up to it. Before Pixi renders.
+   * `now`: a frame of a video, which is drawn whatever the page's clock says and takes the size it
+   * should have at once.
+   */
+  frame(now = false): void {
     if (this.destroyed) return
     let resized = false
     const side = this.wantedSide()
     if (side === this.side) this.resizeWaited = 0
-    else if (++this.resizeWaited >= resizeAfterFrames) {
+    else if (now || ++this.resizeWaited >= resizeAfterFrames) {
       this.side = side
       this.resizeWaited = 0
       // empties the canvas; it is drawn again below, before anything reads it
@@ -191,11 +206,11 @@ export class DonFigure implements DonBody {
       this.ready = false
       return
     }
-    const now = performance.now()
-    if (!resized && this.drawn && now - this.drawnAt < minFrameMs) return
+    const real = performance.now()
+    if (!now && !resized && this.drawn && real - this.drawnAt < minFrameMs) return
     // false: nothing is different from the picture the canvas has (a paused play)
     if (!this.don.draw(this.time, this.beat)) return
-    this.drawnAt = now
+    this.drawnAt = real
     // update() also takes the canvas's size when that changed
     this.source.update()
     if (this.texture.frame.width !== this.source.width) this.texture.update()
@@ -212,7 +227,7 @@ export class DonFigure implements DonBody {
   private wantedSide(): number {
     // logical pixels a unit on the stage (1 until the containers are on one), times the screen's
     const matrix = (this.holding ? this.front : this.back).worldTransform
-    let shown = Math.hypot(matrix.a, matrix.b) * (window.devicePixelRatio || 1)
+    let shown = Math.hypot(matrix.a, matrix.b) * this.ratio()
     if (!Number.isFinite(shown) || shown <= 0) shown = 1
     return Math.min(canvasMax, Math.max(canvasMin, Math.round(area * shown)))
   }
@@ -220,7 +235,7 @@ export class DonFigure implements DonBody {
   private resizeRenderer(): void {
     // As the website sizes it: CSS pixels and the pixel ratio, from which the renderer works out
     // how far to supersample (twice the CSS pixels).
-    const ratio = window.devicePixelRatio || 1
+    const ratio = this.ratio()
     this.don.resize(this.side / ratio, this.side / ratio, ratio)
   }
 
