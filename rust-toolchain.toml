@@ -1,3 +1,0 @@
-# gpui tracks the latest stable Rust; 0.3.0 was developed against 1.100.0.
-[toolchain]
-channel = "1.100.0"

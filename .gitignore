@@ -1,2 +1,7 @@
-/target
 .DS_Store
+node_modules/
+dist/
+# What the C# reference programs write and are built into (tests/, tools/reference-chart.sh).
+reference/out/
+reference/**/bin/
+reference/**/obj/

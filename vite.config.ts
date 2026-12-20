@@ -1,0 +1,105 @@
+import { createReadStream, existsSync, statSync } from 'node:fs'
+import { cp, mkdir } from 'node:fs/promises'
+import { dirname, extname, join, normalize, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { defineConfig, type Plugin } from 'vite'
+
+// The art, the sounds and the test songs are never copied into this repository: they are read
+// from the game's checkout beside it (OURTAIKO_GAME to name another), served by the dev server
+// under /assets and copied beside a build.
+const here = dirname(fileURLToPath(import.meta.url))
+const game = resolve(here, process.env.OURTAIKO_GAME ?? '../OurTaikoPlay', 'Assets/OurTaiko')
+const don3d = resolve(here, process.env.OURTAIKO_DON3D ?? '../OurTaikoNet/web/src/kit/don3d')
+
+/** What the page asks for under /assets, and where it is in the game's checkout. */
+const roots: Record<string, string> = {
+  skin: join(game, 'DefaultSkin'),
+  stage: join(game, 'Resources/Stage'),
+  fonts: join(game, 'Fonts'),
+  sample: join(game, 'Tests/Shared/Songs~'),
+}
+
+const types: Record<string, string> = {
+  '.png': 'image/png',
+  '.ogg': 'audio/ogg',
+  '.json': 'application/json',
+  '.otanim': 'application/octet-stream',
+  '.otf': 'font/otf',
+  '.ttf': 'font/ttf',
+  '.tja': 'text/plain; charset=utf-8',
+  '.meta': 'text/plain; charset=utf-8',
+}
+
+function gameAssets(): Plugin {
+  let out = ''
+  return {
+    name: 'ourtaiko-game-assets',
+    configResolved(config) {
+      out = resolve(config.root, config.build.outDir)
+    },
+    configureServer(server) {
+      server.middlewares.use('/assets', (request, response, next) => {
+        const path = decodeURIComponent((request.url ?? '').split('?')[0])
+        const [, root, ...rest] = path.split('/')
+        const base = roots[root]
+        const file = base ? normalize(join(base, ...rest)) : ''
+        if (!base || !file.startsWith(base) || !existsSync(file) || !statSync(file).isFile()) return next()
+        response.setHeader('Content-Type', types[extname(file)] ?? 'application/octet-stream')
+        response.setHeader('Cache-Control', 'no-cache')
+        createReadStream(file).pipe(response)
+      })
+    },
+    async closeBundle() {
+      // What the player reads, beside the built page; not the test songs.
+      const wanted: [string, string][] = [
+        ['skin/Graphics/game', join(roots.skin, 'Graphics/game')],
+        ['skin/Sounds/don.ogg', join(roots.skin, 'Sounds/don.ogg')],
+        ['skin/Sounds/ka.ogg', join(roots.skin, 'Sounds/ka.ogg')],
+        ['skin/Sounds/balloon_pop.ogg', join(roots.skin, 'Sounds/balloon_pop.ogg')],
+        ['skin/Sounds/kusudama_pop.ogg', join(roots.skin, 'Sounds/kusudama_pop.ogg')],
+        ['skin/Sounds/combo', join(roots.skin, 'Sounds/combo')],
+        ['stage', roots.stage],
+        ['fonts/大江户勘亭流.otf', join(roots.fonts, '大江户勘亭流.otf')],
+        ['fonts/DomCasualLTPro-Bold.ttf', join(roots.fonts, 'DomCasualLTPro-Bold.ttf')],
+      ]
+      for (const [to, from] of wanted) {
+        if (!existsSync(from)) continue
+        const target = join(out, 'assets', to)
+        await mkdir(dirname(target), { recursive: true })
+        await cp(from, target, {
+          recursive: true,
+          // Unity's .meta files are only read beside the sprite sheets.
+          filter: (source) => !source.endsWith('.meta') || /(notes_atlas|moji|lane_difficulty)\.png\.meta$/.test(source),
+        })
+      }
+    },
+  }
+}
+
+/**
+ * The site's don3d sources ask their neighbour `../distribution` where files are; that one drags
+ * in the site's API client and React. Here they get this project's few lines instead.
+ */
+function don3dDistribution(): Plugin {
+  const standIn = resolve(here, 'src/engine/don/distribution.ts')
+  return {
+    name: 'ourtaiko-don3d-distribution',
+    enforce: 'pre',
+    resolveId(source, importer) {
+      if (source === '../distribution' && importer?.startsWith(don3d)) return standIn
+    },
+  }
+}
+
+export default defineConfig({
+  base: './',
+  plugins: [gameAssets(), don3dDistribution()],
+  resolve: {
+    alias: { '@don3d': don3d },
+    // The 3D Don's sources live in OurTaikoNet's checkout and have no node_modules of their own
+    // beside them here: their `three` is this project's.
+    dedupe: ['three'],
+  },
+  server: { port: 8770, strictPort: true, fs: { allow: [here, don3d] } },
+  build: { target: 'es2022', assetsDir: 'bundle' },
+})

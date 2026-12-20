@@ -1,65 +1,101 @@
 # OuRustTaiko
 
-OurTaikoView（内嵌谱面播放器，现行版本是 Unity WebGL 的 `OurTaikoView_Web`）的 Rust 版本，界面用 [gpui](https://github.com/zed-industries/gpui)。读一张 TJA 和它的音频，按游戏 OurTaikoPlay 的画面和判定演奏（自动、键盘、触屏或回放），并统计帧时间。原名 OurTaikoView_Rust。交接说明、功能清单和测量记录在 `OurTaikoLogs/OuRustTaiko/AGENTS.md`。
+太鼓谱面的**网页播放器**：像视频播放器那样，给它谱面和音频的地址就播，有回放记录就播那次游玩；自带进度条、倍速和设置，
+背景、舞台、3D 咚和小伙伴都有。不接入游玩（不能敲），也不走 Unity 播放器（`OurTaikoView_Web`）那套 `ourtaiko-view` 协议——
+嵌入方只要一个 `<iframe allow="autoplay; fullscreen">`。
+
+整个仓库是 TypeScript：画面用 PixiJS，读谱和判定也是 TypeScript（照 C# 的 TJAParser 和游戏的 `PlaySession` 写，逐项对照过）。
+2026-12-20 之前这里是 Rust（gpui 播放器，后来是编成 wasm 的读谱和判定），都已删掉，要看从 Git 历史里取；仓库名里的 Rust 只是名字了。
+
+```
+?chart=<.tja 的地址>           谱面
+&audio=<地址>                  音频；不给就取谱面里 WAVE 写的、与谱面同目录的文件
+&course=Oni                    难度；不给就取文件里最难的
+&replay=<游玩记录的地址>       播放这次游玩，而不是谱面自己演奏
+&t=<秒>                        从哪里开始
+&autoplay &mute &lang=zh|en|ja &stage=0 &don=0 &puchi=<小伙伴 id>
+```
+
+不带 `chart` 打开时页面会让你选或拖入本地文件（`.tja`、音频、回放 `.json`），文件不离开浏览器。
 
 ## 目录
 
-```
-crates/play/         判定：游戏 PlaySession 的 Rust 重写（判定窗口、咚咔分轨、长音符、Kadon、Ad-Lib、地雷、
-                     分歧条件、真打计分、魂槽、练习起点、回放记录）。播放器用的就是它
-（依赖）              读谱用 TJAParser-Rust（https://github.com/OurTaiko/TJAParser-Rust，按 tag 引用，
-                     构建时要能访问 GitHub）：解析、谱面模型、轨道位置、规范文本与哈希、配点
-crates/tjaparser/    只给测试用：C# 的 TJAParser（../TJAParser）和游戏的 PlaySession（../OurTaikoPlay 的
-                     Runtime/Core）经 NativeAOT 原生库包装成 Rust 接口，crates/play 的测试拿它逐步对照
-dotnet/Shared/       上面那个包装的 C# 一侧：ChartWire（对 wire.rs）、PlayWire（对 play.rs）、ReplayWire
-dotnet/native/       原生库工程（crates/tjaparser/build.rs 构建）
-src/                 播放器：main.rs（入口与选项）、player.rs（谱面、时钟、绘制、帧时间）、
-                     backdrop.rs（舞台：读游戏的 .otanim，背景、舞者、飞过的东西）、
-                     effects.rs（命中后的动画、气球与彩球）、skin.rs（皮肤图片与字体）、
-                     audio.rs（桌面音频，rodio）、audio_web.rs（网页音频，Web Audio）、
-                     touch.rs（网页触屏）、bridge.rs（网页上与宿主页面的协议）
-tools/reference/     C# 小程序：用 TJAParser 的源码生成它自己的合成谱库和每块的哈希
-tools/compare.sh     包装与 C# 逐块对照哈希
-tools/build-web.sh   构建网页版到 target/web
-web/index.html       网页版的页面；web/host.html 是测试用的宿主页
-```
+| 部分 | 在哪里 | 做什么 |
+|---|---|---|
+| 读谱 | `src/chart/` | C# TJAParser（`Runtime/`）的 TypeScript 版：读行、解析、谱面模型、规范文本与内容哈希、真打配点、音符下的文字、轨道位置。只有播放用得到的部分，没有编辑器那一侧 |
+| 判定 | `src/play/` | 游戏 `PlaySession` 的 TypeScript 版：判定窗口、长音符、Kadon、Ad-Lib、地雷、分歧条件、真打计分、魂槽、练习起点、回放记录。回放要和游戏判得一样，所以整套都在 |
+| 引擎 | `src/engine/` | 不知道页面长什么样。`core.ts` 把一张谱和它的一次游玩带到任意时间；`player.ts` 把各样拼起来；`transport.ts` 是唯一的时钟（Web Audio）；`lane.ts`、`effects.ts` 画轨道和特效；`backdrop.ts`、`otanim.ts` 画背景与舞台（游戏的 `.otanim`）；`don.ts`、`don/` 是 3D 咚和小伙伴 |
+| 页面 | `src/ui/`、`src/main.ts` | 控制条、设置、快捷键、手势、三种语言；全是盖在画布上的普通 HTML |
+| 对照 | `tests/`、`reference/play/`、`tools/reference-chart.sh` | 和 C# 比（见下） |
 
-## 运行
+几条要点：
 
-需要 Rust 1.100（`rust-toolchain.toml` 已指定）。**播放器本身不需要 dotnet**，桌面和网页都是纯 Rust。跑测试（`cargo test`）才需要 dotnet 10 和相邻目录里的 `../TJAParser`、`../OurTaikoPlay` 检出：对照测试会只读地编译它们的源码（换别处的检出用环境变量 `TJAPARSER`、`OURTAIKOPLAY`）。皮肤不在本仓库里：默认读相邻的 `../OurTaikoPlay/Assets/OurTaiko/DefaultSkin`，也可以用环境变量 `OURTAIKO_SKIN` 指到皮肤仓库（`OTPlayNijiiroSkin`）的检出目录。舞台读游戏检出里的 `Resources/Stage`（或环境变量 `OURTAIKO_STAGE`），曲名字体读 `Fonts/大江户勘亭流.otf`，都不拷进本仓库；缺了也能跑，只是没有背景、换系统字体。
+- **时间是唯一的输入。** 一次游玩不是时间的函数（分数、魂槽、分歧都要按顺序判出来），所以跳转是
+  「重开一局，静默判到那个时间」，远不到一帧；暂停后继续、拖进度条、换倍速是同一个动作。
+- **声音不由画面触发。** 自动演奏和回放都是开谱时就知道全部击打，所以咚、咔、气球、连击语音都提前
+  排到音频时钟上；画面问的是「现在扬声器里放到哪了」。
+- **3D 咚**用的是 OurTaikoNet 网站里现成的 three.js 渲染（`web/src/kit/don3d`，按别名 `@don3d` 从旁边的
+  检出里引用，不复制），画到一块不在页面里的画布上，再作为贴图放进 Pixi 的场景，这样它能夹在舞台和轨道
+  之间。动作规则照游戏的 `DonLaneDriver.cs`。模型和目录从 `net.ourtaiko.org` 的公开接口取。
+- 倍速会连音高一起变（Web Audio 的缓冲播放就是这样）。
+- 回放记录里的游玩选项（流速、镜像等）按记录应用；页面的倍速只是观看速度，不改判定。
 
-```bash
-cargo run --release -- "../OurTaikoView_Web/Assets/OurTaiko/Tests/Shared/Songs~/1 TestPulse.tja" --auto --mute
-```
+## 开发
 
-选项：`--course Oni`、`--route n|e|m|auto`（分歧谱固定路线，默认 n；`auto` 按谱面的分歧条件）、`--auto`（自动演奏）、`--replay 记录.json`（放一份游戏的演奏记录）、`--mute`（音量 0；环境变量 `OURTAIKO_TEST_MUTE=1` 相同）、`--speed 0.1..3`（倍速，歌曲跟着变速变调，判定窗口按现实毫秒）、`--bench 秒数`（到时退出并打印帧时间）、`--stress N`（每帧多画 N 个音符，看帧时间怎么涨）、`--stage common|practice|dojo|tutorial|none`（舞台，默认 common）、`--info`（左上角显示各项数字，I 键切换）、`--background`（开窗口但不抢焦点；被别的窗口挡住时系统不给帧，画面会停住）。键盘：F、J 咚，D、K 咔，空格暂停／继续，R 重来（从练习选的小节，没选就从头），暂停时 ← → 选小节、↑ ↓ 调速度（每次 0.1）、1 2 3 选分歧路线，再按空格从所选小节开始（前面留 2 秒），Esc 退出并打印帧时间（网页上 Esc 是暂停）。
-
-构建用了 gpui 的 `runtime_shaders`（Metal 着色器在启动时编译），因此不需要 Xcode 的 Metal Toolchain 组件；装了它（`xcodebuild -downloadComponent MetalToolchain`）之后可以把 `Cargo.toml` 里的这个 feature 去掉。
-
-## 网页版
+需要 Node 和 pnpm。美术、声音、字体都不进本仓库，从旁边的检出里读：游戏 `../OurTaikoPlay`（`OURTAIKO_GAME` 可改）、
+网站 `../OurTaikoNet`（`OURTAIKO_DON3D` 可改 don3d 的目录）。
 
 ```bash
-./tools/build-web.sh
+pnpm install
 ```
 
-需要 `rustup target add wasm32-unknown-unknown`；`wasm-bindgen` 命令行按 `Cargo.lock` 的版本装进 `target/tools`。产物在 `target/web`：页面先加载一个 wasm（约 24 MB，gzip 后 12 MB，没过 `wasm-opt`），播放器起来后再取舞台（`stage/`，common 一套约 28 MB，practice 约 190 KB）和曲名字体（`fonts/title.otf`，8.6 MB），不等它们就能开始，用任意静态服务器打开，例如 `python3 -m http.server --directory target/web`。单线程构建：稳定版工具链，页面不需要跨源隔离。
+```bash
+pnpm dev
+```
 
-页面有两种用法：
+开发服务器在 `http://localhost:8770`，把游戏的皮肤、舞台、字体和测试歌曲挂在 `/assets/` 下，例如：
 
-- **触屏与鼠标**（手动模式）：和游戏的触屏鼓一样，画面底部半个鼓，鼓内是咚，鼓外任何地方都是咔，以画面中线分左右。手指一落下就判，可以两指同时按。单独打开页面时右上角有 PLAY／PAUSE 按钮。
-- **嵌在宿主页面里**（iframe）：等宿主页面按 OurTaikoView_Web 的 postMessage 协议发 `load`（谱面文本加音频字节），支持 `start`、`resume`、`pause`、`restart`、`getState`、`setDrumVolume`、`unload`，以及回放（`load` 带 `replay: true` 和 `replayData`）。`target/web/host.html` 是一个测试用的宿主页：可以选本机的 TJA 和音频，也可以点「load sample」用内置谱面和合成的节拍音轨；`host.html?mute&selftest` 会静音地自己载入并播完。
-- **单独打开** `index.html`：自动演奏构建时嵌入的测试谱，没有音乐。
+```
+http://localhost:8770/?mute&chart=/assets/sample/1%20TestPulse.tja
+```
 
-地址里的选项：`?mute`（音量 0）、`bench=10`、`stress=5000`、`speed=1.5`、`route=n|e|m|auto`、`webgl`（藏起 WebGPU，试 WebGL2 那条路）、`stage=practice`、`info`；`host.html` 会把后五个传给播放器。单独打开时还有 `course=Oni`、`manual`、`chart=谱面地址`。测量结果打在浏览器控制台。
+试运行请带 `?mute`（不建音频，时钟用页面自己的）；要走真实的音频时钟又不出声，把设置里的音量静音即可。
+浏览器控制台里有 `window.player`。
 
-皮肤图片、音效和一个只有拉丁字母的字体是构建时从相邻检出目录嵌入 wasm 的（不进本仓库）；曲名用后取的字体，取到之前中日文显示成方框。背景视频、软件解码、小咚和名牌还没有。
+```bash
+pnpm build
+```
+
+产物在 `dist/`：页面、脚本，以及拷到 `dist/assets/` 的皮肤、舞台和字体（一百多 MB，其中大半播放器用不到）。
+正式部署时更该把素材放在别处，用环境变量 `VITE_ASSETS` 指过去（以 `/` 结尾）。
 
 ## 与 C# 对照
 
-读谱和判定都以 C# 为准，各有一套对照：
+读谱和判定都以 C# 为准。对照需要 .NET SDK 10，以及旁边的 `../TJAParser`（`TJAPARSER_CSHARP`／`TJAPARSER` 可改）和 `../OurTaikoPlay`
+（`OURTAIKOPLAY` 可改）检出；只读它们的源码，构建产物都落在本仓库的 `reference/`（不进仓库）。
 
-- **判定**（本仓库）：`cargo test -p ourtaiko-play`。生成 400 张谱面（各种音符、分歧、`#SECTION`、`#LEVELHOLD`、GOGO、`#JPOSSCROLL`、`#LANE_ALPHA`），用自动演奏、生成的击打序列、练习起点、三种倍速和回放记录，同时喂给 `crates/play` 和游戏的 C# `PlaySession`，每一步之后比较分数、连击、各判定数、魂槽、分歧路线、每个音符的去留和这一步判了什么。游戏的 `Runtime/Core` 更新后重跑；有差异就照 C# 的提交改 `crates/play`。
-- **读谱**：在 TJAParser-Rust 仓库里（它的 `compare.sh`）。本仓库的 `./tools/compare.sh` 只检查 C# 包装把谱面完整地传了过来。
+```bash
+pnpm reference
+```
+
+```bash
+pnpm test
+```
+
+- **读谱**（`tests/chart.test.ts`）：`pnpm reference` 让 C# TJAParser 自带的参考程序写出它的合成谱库（640 个文件）和每个谱块读出来的东西
+  （内容哈希——盖住整份规范文本——、配点、每个音符的文字、每个长音符的精确计分时长），再加上 `tests/chart-cases/` 里 JavaScript 和 .NET
+  容易分岔的角落、游戏的测试歌曲；TypeScript 读同样的文件，必须写出同样的行。没跑过 `pnpm reference` 时这一项跳过。
+- **判定**（`tests/play.test.ts`）：生成 400 张谱面（各种音符、分歧、`#SECTION`、`#LEVELHOLD`、GOGO、`#JPOSSCROLL`、`#LANE_ALPHA`）加几十张手写的，
+  用自动演奏、生成的击打、练习起点、几种倍速和回放记录，同时喂给 `src/play` 和游戏的 C# `PlaySession`（`reference/play/` 是个小 C# 程序，
+  直接编译游戏 `Runtime/Core` 和 TJAParser 的源码，一次跑完全部），每一步比较全部状态和判出来的东西；另外逐项比较读出来的谱面、
+  回放记录的读取和魂槽。不一致时把那张谱留在 `reference/out/play/`。
+
+**游戏的 `Runtime/Core` 或 TJAParser 改了判定或读谱结果时，这里要跟着改，并重跑这两项。**
+
+## 还没有的
+
+- 嵌入方控制播放器的接口（比如评论里点时间跳转）：现在只有地址参数。
+- 歌词、背景视频（`BGMOVIE`）、双人谱面的 2P 一侧。
 
 ## 许可
 

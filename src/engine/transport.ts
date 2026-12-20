@@ -1,0 +1,271 @@
+// The player's one clock, and everything heard. The song is a single buffer source; the drum,
+// the pops and the combo's voice are known before the play starts (the core plays it through
+// once), so they are put on the audio clock a little ahead of time rather than fired by frames.
+// What is drawn asks `time`, which follows the audio that is leaving the speakers.
+//
+// Pausing remembers where; going on, seeking and changing the rate are all the same thing: stop
+// what sounds, set the place, start again from there.
+//
+// Muted (a test run, or no audio at all), nothing is heard and the clock is the page's own.
+
+import type { Sound } from './core'
+
+/** How far ahead of the clock sounds are handed to the audio thread, and how often. */
+const AHEAD = 0.25
+const EVERY = 50
+/** What starting takes: the song and the first sounds begin this long after the call. */
+const START_AFTER = 0.06
+
+export type Volumes = { master: number; music: number; effects: number }
+
+export class Transport {
+  private context: AudioContext | null = null
+  private master: GainNode | null = null
+  private musicGain: GainNode | null = null
+  private effectsGain: GainNode | null = null
+  private music: AudioBuffer | null = null
+  private musicNode: AudioBufferSourceNode | null = null
+  private sounds: Sound[] = []
+  private readonly buffers = new Map<number, AudioBuffer>()
+  private scheduled: AudioBufferSourceNode[] = []
+  private next = 0
+  private timer: number | null = null
+
+  private running = false
+  /** Where the play is while it stands still. */
+  private place = 0
+  /** While running: the audio (or page) clock's reading that chart time `place` is at. */
+  private anchor = 0
+  /** The clock shown, which follows the audio's a little each frame. */
+  private shown = 0
+  private shownAt = 0
+  private speed = 1
+  private lead = 0
+  private volumes: Volumes = { master: 1, music: 1, effects: 1 }
+  private effectsOn = true
+
+  /** `mute`: no audio at all (a test run). */
+  constructor(private readonly mute: boolean) {
+    if (mute || typeof AudioContext === 'undefined') return
+    this.context = new AudioContext({ latencyHint: 'interactive' })
+    this.master = this.context.createGain()
+    this.musicGain = this.context.createGain()
+    this.effectsGain = this.context.createGain()
+    this.musicGain.connect(this.master)
+    this.effectsGain.connect(this.master)
+    this.master.connect(this.context.destination)
+  }
+
+  get audible(): boolean {
+    return this.context !== null
+  }
+
+  get playing(): boolean {
+    return this.running
+  }
+
+  get rate(): number {
+    return this.speed
+  }
+
+  /** Decodes a fetched file; null muted or if it is not audio the browser reads. */
+  async decode(bytes: ArrayBuffer): Promise<AudioBuffer | null> {
+    if (!this.context) return null
+    try {
+      return await this.context.decodeAudioData(bytes)
+    } catch {
+      return null
+    }
+  }
+
+  /** The song; chart time 0 is its start. Heard from the next start on. */
+  setMusic(buffer: AudioBuffer | null): void {
+    this.music = buffer
+    if (this.running) this.move(this.time)
+  }
+
+  get musicLength(): number {
+    return this.music?.duration ?? 0
+  }
+
+  /** What the play makes heard, in order of time, and each sound's buffer by its number. */
+  setSounds(sounds: Sound[]): void {
+    this.sounds = sounds
+    if (this.running) this.move(this.time)
+  }
+
+  setBuffer(sound: number, buffer: AudioBuffer): void {
+    this.buffers.set(sound, buffer)
+  }
+
+  setVolumes(volumes: Partial<Volumes>, effectsOn = this.effectsOn): void {
+    this.volumes = { ...this.volumes, ...volumes }
+    this.effectsOn = effectsOn
+    if (!this.master || !this.musicGain || !this.effectsGain) return
+    this.master.gain.value = this.volumes.master
+    this.musicGain.gain.value = this.volumes.music
+    this.effectsGain.gain.value = effectsOn ? this.volumes.effects : 0
+  }
+
+  /** Seconds the chart (and its sounds) are behind the song; positive delays the chart. */
+  setLead(seconds: number): void {
+    this.lead = seconds
+    if (this.running) this.move(this.time)
+  }
+
+  /** The reading of the clock sounds are scheduled on. */
+  private clock(): number {
+    return this.context ? this.context.currentTime : performance.now() / 1000
+  }
+
+  /** The reading of that clock for what is leaving the speakers now. */
+  private heard(): number {
+    if (!this.context) return performance.now() / 1000
+    const stamp = this.context.getOutputTimestamp?.()
+    if (stamp?.performanceTime && stamp.contextTime !== undefined && stamp.contextTime > 0) {
+      return stamp.contextTime + (performance.now() - stamp.performanceTime) / 1000
+    }
+    return this.context.currentTime - (this.context.outputLatency || this.context.baseLatency || 0)
+  }
+
+  /** Chart time now. */
+  get time(): number {
+    if (!this.running) return this.place
+    const now = performance.now() / 1000
+    const wanted = Math.max(this.place + (this.heard() - this.anchor) * this.speed, this.place)
+    // Between two frames the page's clock carries it; the audio's reading, which comes in
+    // steps, only pulls it a little. Far apart (the tab slept), it is set.
+    let shown = this.shown + (now - this.shownAt) * this.speed
+    const off = wanted - shown
+    if (Math.abs(off) > 0.05) shown = wanted
+    else shown += Math.sign(off) * Math.min(Math.abs(off) * 0.1, 0.002)
+    this.shown = Math.max(shown, this.place)
+    this.shownAt = now
+    return this.shown
+  }
+
+  /**
+   * Starts from where it stands. Resolves false if the browser will not let the page be heard
+   * yet (no gesture so far): the play stays paused.
+   */
+  async play(): Promise<boolean> {
+    if (this.running) return true
+    if (this.context && this.context.state !== 'running') {
+      try {
+        await Promise.race([this.context.resume(), new Promise((resolve) => setTimeout(resolve, 400))])
+      } catch {
+        // Falls through to the check below.
+      }
+      // (Read again: `resume` changed it.)
+      if ((this.context.state as AudioContextState) !== 'running') return false
+    }
+    this.start()
+    return true
+  }
+
+  pause(): void {
+    if (!this.running) return
+    this.place = this.time
+    this.running = false
+    this.silence()
+  }
+
+  /** To a chart time, and optionally another rate; goes on playing if it was. */
+  move(time: number, rate = this.speed): void {
+    const running = this.running
+    if (running) {
+      this.running = false
+      this.silence()
+    }
+    this.place = time
+    this.speed = rate
+    if (running) this.start()
+  }
+
+  private start(): void {
+    this.running = true
+    const after = this.context ? START_AFTER : 0
+    this.anchor = this.clock() + after
+    this.shown = this.place
+    this.shownAt = performance.now() / 1000 + after
+    if (this.context && this.music && this.musicGain) {
+      // The song's place for chart time t is t + lead; before its start, it waits.
+      const position = this.place + this.lead
+      if (position < this.music.duration) {
+        const node = this.context.createBufferSource()
+        node.buffer = this.music
+        node.playbackRate.value = this.speed
+        node.connect(this.musicGain)
+        if (position >= 0) node.start(this.anchor, position)
+        else node.start(this.anchor - position / this.speed, 0)
+        this.musicNode = node
+      }
+    }
+    this.next = this.firstFrom(this.place)
+    this.schedule()
+    if (this.context) this.timer = window.setInterval(() => this.schedule(), EVERY)
+  }
+
+  private firstFrom(time: number): number {
+    let [low, high] = [0, this.sounds.length]
+    while (low < high) {
+      const middle = (low + high) >> 1
+      if (this.sounds[middle].time < time) low = middle + 1
+      else high = middle
+    }
+    return low
+  }
+
+  /** Hands the audio thread the sounds due in the next stretch; one already late is left out. */
+  private schedule(): void {
+    const context = this.context
+    if (!context || !this.effectsGain || !this.running) return
+    const now = context.currentTime
+    const until = this.place + (now + AHEAD - this.anchor) * this.speed
+    while (this.next < this.sounds.length && this.sounds[this.next].time <= until) {
+      const { time, sound } = this.sounds[this.next]
+      this.next += 1
+      const buffer = this.buffers.get(sound)
+      const when = this.anchor + (time - this.place) / this.speed
+      if (!buffer || when < now) continue
+      const node = context.createBufferSource()
+      node.buffer = buffer
+      node.connect(this.effectsGain)
+      node.start(when)
+      this.scheduled.push(node)
+      node.onended = () => {
+        const at = this.scheduled.indexOf(node)
+        if (at >= 0) this.scheduled.splice(at, 1)
+      }
+    }
+  }
+
+  private silence(): void {
+    if (this.timer !== null) window.clearInterval(this.timer)
+    this.timer = null
+    for (const node of [this.musicNode, ...this.scheduled]) {
+      if (!node) continue
+      node.onended = null
+      try {
+        node.stop()
+      } catch {
+        // Never started.
+      }
+      node.disconnect()
+    }
+    this.musicNode = null
+    this.scheduled = []
+  }
+
+  destroy(): void {
+    this.running = false
+    this.silence()
+    void this.context?.close()
+    this.context = null
+  }
+
+  /** For the page's own tests: whether nothing is heard by design. */
+  get muted(): boolean {
+    return this.mute
+  }
+}

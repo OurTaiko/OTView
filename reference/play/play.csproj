@@ -1,0 +1,39 @@
+<!-- The game's own judging, for tests/play.test.ts to hold src/play to: a console program that
+     plays what the test asks through the game's PlaySession (OurTaikoPlay Runtime/Core) on
+     charts read by TJAParser, and writes down every answer. Both are compiled from the sibling
+     checkouts, read-only: nothing is built inside them, and bin/ and obj/ stay in this folder.
+     Other checkouts: -p:TjaParser=… and -p:OurTaikoPlay=… (the test passes the TJAPARSER and
+     OURTAIKOPLAY environment variables on as these). -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>play_reference</AssemblyName>
+    <RootNamespace>OuRustTaiko</RootNamespace>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <TjaParser Condition="'$(TjaParser)' == ''">../../../TJAParser</TjaParser>
+    <!-- The game's checkout: its judging core (PlaySession and what it needs) is compiled from there. -->
+    <OurTaikoPlay Condition="'$(OurTaikoPlay)' == ''">../../../OurTaikoPlay</OurTaikoPlay>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+    <Compile Include="PlayWire.cs" />
+    <Compile Include="ReplayWire.cs" />
+    <Compile Include="PlayOptions.cs" />
+    <Compile Include="$(TjaParser)/Runtime/**/*.cs" LinkBase="Runtime" />
+    <Compile Include="$(OurTaikoPlay)/Assets/OurTaiko/Runtime/Core/PlaySession.cs" LinkBase="Core" />
+    <Compile Include="$(OurTaikoPlay)/Assets/OurTaiko/Runtime/Core/ShinuchiScore.cs" LinkBase="Core" />
+    <Compile Include="$(OurTaikoPlay)/Assets/OurTaiko/Runtime/Core/SoulGauge.cs" LinkBase="Core" />
+    <Compile Include="$(OurTaikoPlay)/Assets/OurTaiko/Runtime/Core/SoulGaugeRules.cs" LinkBase="Core" />
+    <Compile Include="$(OurTaikoPlay)/Assets/OurTaiko/Runtime/Core/BranchConditions.cs" LinkBase="Core" />
+    <Compile Include="$(OurTaikoPlay)/Assets/OurTaiko/Runtime/Core/Kusudama.cs" LinkBase="Core" />
+    <Compile Include="$(OurTaikoPlay)/Assets/OurTaiko/Runtime/Core/NoteExpression.cs" LinkBase="Core" />
+    <Compile Include="$(OurTaikoPlay)/Assets/OurTaiko/Runtime/Core/TimingStatistics.cs" LinkBase="Core" />
+    <Compile Include="$(OurTaikoPlay)/Assets/OurTaiko/Runtime/Core/PlaySettings.cs" LinkBase="Core" />
+  </ItemGroup>
+</Project>
