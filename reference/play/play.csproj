@@ -12,7 +12,7 @@
     <Nullable>disable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>play_reference</AssemblyName>
-    <RootNamespace>OuRustTaiko</RootNamespace>
+    <RootNamespace>OTView</RootNamespace>
     <InvariantGlobalization>true</InvariantGlobalization>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <TjaParser Condition="'$(TjaParser)' == ''">../../../TJAParser</TjaParser>

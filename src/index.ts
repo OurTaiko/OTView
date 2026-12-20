@@ -1,8 +1,8 @@
 // The package: a chart player a page puts into an element of its own, as the page of this
 // repository (main.ts) does.
 //
-//   import { Controls, Player, wordsFor } from 'ourusttaiko'
-//   import 'ourusttaiko/style.css'
+//   import { Controls, Player, wordsFor } from 'otview'
+//   import 'otview/style.css'
 //
 //   const controls = new Controls(host, wordsFor('ja'))
 //   const player = await Player.create(host, { assets, don })

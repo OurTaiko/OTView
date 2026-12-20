@@ -6,7 +6,7 @@ import type { Player } from '../engine/player'
 import type { Words } from './strings'
 
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2]
-const STORE = 'OuRustTaikoPlayer.v1'
+const STORE = 'OTViewPlayer.v1'
 /** Seconds a horizontal drag across the whole picture moves the play by. */
 const DRAG_SPAN = 60
 const HOLD_MS = 450

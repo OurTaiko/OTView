@@ -1,15 +1,15 @@
-# OuRustTaiko
+# OTView
 
 太鼓谱面的**网页播放器**：像视频播放器那样，给它谱面和音频的地址就播，有回放记录就播那次游玩；自带进度条、倍速和设置，
 背景、舞台、3D 咚和小伙伴都有。不接入游玩（不能敲），也不走 Unity 播放器（`OurTaikoView_Web`）那套 `ourtaiko-view` 协议。
 
 两种用法：
 
-- **作为包**（`ourusttaiko`）放进网站自己的页面里：网站给它一个元素、素材的地址，和网站自己的咚（见「作为包使用」）。
+- **作为包**（`otview`）放进网站自己的页面里：网站给它一个元素、素材的地址，和网站自己的咚（见「作为包使用」）。
 - **本仓库自带的页面**：给地址参数就播，是包的一个使用者，本地试用和开发用它。
 
 整个仓库是 TypeScript：画面用 PixiJS，读谱和判定也是 TypeScript（照 C# 的 TJAParser 和游戏的 `PlaySession` 写，逐项对照过）。
-2026-12-20 之前这里是 Rust（gpui 播放器，后来是编成 wasm 的读谱和判定），都已删掉，要看从 Git 历史里取；仓库名里的 Rust 只是名字了。
+2026-12-20 之前这里是 Rust（gpui 播放器，后来是编成 wasm 的读谱和判定），都已删掉，要看从 Git 历史里取。仓库原名 OurTaikoView_Rust，2026-12-12 改名 OuRustTaiko，2026-12-20 没有 Rust 之后改名 OTView。
 
 ```
 ?chart=<.tja 的地址>           谱面
@@ -92,8 +92,8 @@ pnpm build:lib
 `pixi.js` 留给使用方打包。网站那边大致这样用：
 
 ```ts
-import { Controls, Player, donFrame, wordsFor } from 'ourusttaiko'
-import 'ourusttaiko/style.css'
+import { Controls, Player, donFrame, wordsFor } from 'otview'
+import 'otview/style.css'
 import { createDonRenderer } from '@sitekit/don3d/renderer' // 网站自己的咚
 
 const don = createDonRenderer(document.createElement('canvas'), {
@@ -114,7 +114,7 @@ player.seek(42) // 评论里点时间跳转之类，直接调
 
 离开页面时 `player.destroy()`，再 `don.dispose()`（咚是网站的，播放器不销毁它）。
 
-本仓库现在没有远端，也没有发布到包仓库：OurTaikoNet 的 CI 要装得到这个包，得先定它放哪（Git 远端或包仓库）。
+仓库在 GitHub 的 `OurTaiko/OTView`。`lib/` 不进 Git，也没有发布到包仓库：OurTaikoNet 按 tag 引用之前，还要定包怎么构建出来（提交 `lib/`、安装时构建，或发到包仓库）。
 
 ## 与 C# 对照
 

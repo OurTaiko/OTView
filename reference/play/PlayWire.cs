@@ -3,7 +3,7 @@
 // step. The reader is tests/play.test.ts: the two change together.
 using OurTaiko;
 
-namespace OuRustTaiko;
+namespace OTView;
 
 public static class PlayWire
 {

@@ -50,7 +50,7 @@ async function show(player: Player, given: Given): Promise<void> {
   try {
     const song = await Core.song(given.chart)
     const info = await player.open({ text: given.chart, course: hardest(song), replay: given.replay })
-    document.title = info.title ? `${info.title} · OuRustTaiko` : 'OuRustTaiko'
+    document.title = info.title ? `${info.title} · OTView` : 'OTView'
     controls.opened()
     const from = Number(query.get('t'))
     if (query.has('t') && Number.isFinite(from)) player.seek(from)

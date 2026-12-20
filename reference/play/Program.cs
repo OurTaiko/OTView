@@ -26,7 +26,7 @@
 using System.Text;
 using System.Text.Json;
 using OurTaiko;
-using OuRustTaiko;
+using OTView;
 
 if (args.Length != 2)
 {
