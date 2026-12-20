@@ -2,8 +2,9 @@
 // time the transport says, on one canvas. It knows nothing of the page around it; the controls
 // in ../ui call what is public here.
 //
-// Back to front: the stage, the Don, the lane with the notes and the numbers, the Don again while
-// it holds a balloon, the kusudama.
+// Back to front, as the game sorts them: the stage, the Don, the lane with the notes and the
+// numbers, the Don again while it holds a balloon, the kusudama, and what the game's HUD has over
+// all of these (the balloon and its counter, the notes flying to the gauge, the points added).
 
 import { Application, Container } from 'pixi.js'
 import { Backdrop } from './backdrop'

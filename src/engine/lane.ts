@@ -42,7 +42,7 @@ type Awaited = { family: string; size: number; sample: string; texts: Text[]; fi
 export class Lane {
   /** The lane with everything on it. */
   readonly view = new Container()
-  /** What is over everything else: the kusudama's ball. */
+  /** What is over everything else, the Don with its balloon too: the kusudama's ball, then `overlays`. */
   readonly over: Container
   private readonly lane = new Painter()
   private readonly top = new Painter()
@@ -69,8 +69,9 @@ export class Lane {
       style: { fontFamily: FALLBACK, fontSize: 38, fill: 0xffffff, stroke: { color: 0x000000, width: 6, join: 'round' } },
     })
     this.timing.visible = false
-    this.view.addChild(this.lane.view, this.title, this.subtitle, this.timing)
-    this.over = this.top.view
+    this.view.addChild(this.lane.view, this.title, this.subtitle)
+    this.over = new Container()
+    this.over.addChild(this.top.view, this.timing)
     this.fitTitles()
     if (fonts.title) {
       this.awaited.push({ family: fonts.title, size: 57, sample: info.title + info.subtitle, texts: [this.title, this.subtitle], fit: true })
@@ -105,14 +106,14 @@ export class Lane {
   }
 
   /** A picture of the skin at its own size. */
-  private whole(name: string, x: number, y: number, alpha = 1): void {
-    this.lane.at(this.picture(name).texture, x, y, alpha)
+  private whole(name: string, x: number, y: number, alpha = 1, out = this.lane): void {
+    out.at(this.picture(name).texture, x, y, alpha)
   }
 
   /** A named sprite of a sheet at its own size. */
-  private sprite(sheet: Sheet, name: string, x: number, y: number, alpha = 1): void {
+  private sprite(sheet: Sheet, name: string, x: number, y: number, alpha = 1, out = this.lane): void {
     const texture = sheet.sprite(name)
-    if (texture) this.lane.at(texture, x, y, alpha)
+    if (texture) out.at(texture, x, y, alpha)
   }
 
   /** A number in the digits of a sheet of ten: digit `i` of `n` has its left edge at `left(i, n)`. */
@@ -261,11 +262,12 @@ export class Lane {
       if (rays.good && sinceRays >= 0.1) burst((sinceRays - 0.1) / 0.2, 0.247, 0.856, 1 - Math.abs(sinceRays - 0.2) / 0.1)
     }
 
-    this.hud(frame, effects, time, now, replay)
+    this.hud(frame, effects, time, now)
     out.end()
 
     this.top.begin()
     this.ballDraws(frame, effects, time)
+    this.overlays(frame, effects, time, now, replay)
     this.top.end()
   }
 
@@ -405,9 +407,9 @@ export class Lane {
 
   /**
    * What is drawn over the lane's left end and above it: the cover with the difficulty, the drum,
-   * the combo and the score; the judgment; a long note's counter; the gauge.
+   * the combo and the score; the judgment; the gauge. A Don holding a balloon stands over these.
    */
-  private hud(frame: Frame, effects: Effects, time: number, now: number, replay: boolean): void {
+  private hud(frame: Frame, effects: Effects, time: number, now: number): void {
     const out = this.lane
     const [jx, jy] = [frame.judgeX, frame.judgeY]
     this.whole('lane/1p_lane_cover.png', 0, LANE_TOP)
@@ -453,6 +455,160 @@ export class Lane {
     const grown = effects.scoreChanged === null ? 0 : stretch(now - effects.scoreChanged)
     const digit = (i: number, n: number) => 255 - n * 30 + i * 30
     this.number(out, 'lane/score_number.png', frame.score, digit, LANE_TOP + 5.5 - grown, 56, 64 + grown)
+    const judged = effects.judged
+    if (judged && now - judged.at >= 0 && now - judged.at < 0.25) {
+      const name = judged.judgment === Judgment.Good ? 'good' : judged.judgment === Judgment.Ok ? 'ok' : 'bad'
+      const picture = this.picture(`hit_effect/judge_${name}.png`)
+      // Standing on the judge's frame, it stretches upwards as the numbers do (a 40th of the
+      // stretch on an 80 px picture); it is whole for a sixth of a second and gone a twelfth
+      // later (JudgmentFade.anim).
+      const t = now - judged.at
+      const height = picture.height * (1 + stretch(t) / 80)
+      const alpha = Math.min(1, (0.25 - t) * 12)
+      out.put(picture.texture, jx - picture.width / 2, jy - 90 - height, picture.width, height, alpha)
+    }
+
+    // Over the drum, whether a branch went to a better route or a worse one.
+    const changed = effects.branchChanged
+    if (changed && time - changed.at >= 0 && time - changed.at < 1.392) {
+      const t = time - changed.at
+      const badge = this.picture(frame.route > changed.before ? 'branch/level_up.png' : 'branch/level_down.png').texture
+      const scale = curve(
+        [
+          [0, 1],
+          [0.116, 1.2],
+          [0.232, 1],
+        ],
+        t,
+      )
+      const alpha = curve(
+        [
+          [0, 0],
+          [0.116, 1],
+          [1.276, 1],
+          [1.392, 0],
+        ],
+        t,
+      )
+      out.put(badge, 376.5 - (264 * scale) / 2, LANE_TOP - 42 - (84 * scale) / 2, 264 * scale, 84 * scale, alpha)
+    }
+    this.gauge(frame, effects, time)
+  }
+
+  /**
+   * What the game draws over the Don while it holds a balloon (its HUD and what is sorted above
+   * it): the notes flying to the gauge, the combo called out, the balloon with its counter, the
+   * drumroll's counter, the points added and a recorded press's timing. The kusudama is under
+   * these.
+   */
+  private overlays(frame: Frame, effects: Effects, time: number, now: number, replay: boolean): void {
+    const out = this.top
+    const [jx, jy] = [frame.judgeX, frame.judgeY]
+    // Hit notes on their way to the soul, later ones on top, and the burst where one landed
+    // (GaugeHitEffect.anim: yellow, orange, red while it grows and fades).
+    const atlas = this.picture(NOTES)
+    const half = NOTE_SIZE / 2
+    // The sparks big ones left, each where the note was, under the notes still flying.
+    const sparks = this.picture('hit_effect/firework.png')
+    for (const left of effects.trails) {
+      const frames = (time - left.start) / ARC_FRAME
+      for (let n = 0; n < trail.COUNT; n++) {
+        const age = frames - trail.starts(n)
+        if (age < 0) break
+        if (age >= trail.FRAMES) continue
+        const [x, y] = arc(trail.progress(n), left.shiftX, left.shiftY)
+        out.at(sparks.cell(Math.floor(age), 4, 16), x - 128, LANE_TOP + y - 128)
+      }
+    }
+    for (const note of effects.flying) {
+      const progress = Math.min(Math.max((time - note.start) / ARC_SECONDS, 0), 1)
+      const [x, y] = arc(progress, note.shiftX, note.shiftY)
+      this.sprite(atlas, note.sprite, x - half, LANE_TOP + y - half, 1, out)
+    }
+    const landed = effects.landed
+    if (landed && time - landed.at >= 0 && time - landed.at < 0.383) {
+      const t = time - landed.at
+      const alpha = curve(
+        [
+          [0.3, 1],
+          [0.383, 0],
+        ],
+        t,
+      )
+      const tint = t < 0.1167 ? 0xfdf900 : t < 0.1547 ? 0xffa100 : 0xe62937
+      const side = curve(
+        [
+          [0.1167, 185.6],
+          [0.3827, 348],
+        ],
+        t,
+      )
+      const [x, y] = [1834, LANE_TOP - 30]
+      const sheet = this.picture('gauge/hit_effect.png')
+      out.put(sheet.cell(Math.min(Math.floor(t / 0.0333), 2), 3, 3), x - side / 2, y - side / 2, side, side, alpha, tint)
+      this.sprite(atlas, landed.sprite, x - half, y - half, alpha, out)
+    }
+    // The combo called out on a scroll, at 50 and at each hundred (ComboAnnounceView).
+    const called = effects.called
+    if (called && time - called.at >= 0 && time - called.at < 1.7667) {
+      const alpha = curve(
+        [
+          [0, 0],
+          [0.1, 1],
+          [1.6667, 1],
+          [1.7667, 0],
+        ],
+        time - called.at,
+      )
+      this.whole('combo/announce_bg_1p.png', 642 - 280, LANE_TOP - 144 - 120, alpha, out)
+      const count = String(called.combo)
+      const n = count.length
+      let [scale, pitch, first, textX] = [1, 64, 204 - 32 * (n - 1), 392]
+      if (n === 4) [scale, pitch, first, textX] = [0.85, 54, 134, 398]
+      else if (n > 4) [scale, pitch, first, textX] = [(0.85 * 4) / n, (54 * 4) / n, 296 - ((54 * 4) / n) * (n - 1), 398]
+      const [x, y] = [362, LANE_TOP - 196]
+      const digits = this.picture('combo/announce_digit_1p.png')
+      for (let i = 0; i < n; i++) {
+        out.put(digits.cell(count.charCodeAt(i) - 48, 1, 10), x + first + pitch * i - 52 * scale, y, 104 * scale, 104, alpha)
+      }
+      const caption = this.picture('combo/announce_text.png')
+      out.put(caption.texture, x + textX - 84 * scale, y + 59, caption.width * scale, caption.height, alpha)
+    }
+    // The hits a balloon still needs over its body, which swells with each sixth of them and bursts.
+    const balloon = effects.balloon
+    if (balloon) {
+      const note = this.info.notes[balloon.note]
+      const t = time - balloon.last
+      const shown = balloon.popped !== null ? t < 0.166 : time <= note.end
+      if (shown && t >= 0) {
+        const [dx, dy] = [jx - JUDGE_X, jy - JUDGE_Y]
+        const hits = frame.hitsOf(balloon.note)
+        const body = this.picture('balloon/pop.png')
+        const swollen = [0, 2, 3, 4, 5, 6][Math.min(Math.max(Math.floor((hits * 6) / Math.max(note.hits, 1)), 0), 5)]
+        const [cell, alpha] = balloon.popped !== null ? [7, 1 - t / 0.166] : [swollen, 1]
+        out.put(body.cell(cell, 3, 9), 645 + dx, LANE_TOP - 81 + dy, 384, 360, alpha)
+        this.whole('balloon/bubble.png', 589 + dx, LANE_TOP - 253 + dy, alpha, out)
+        const stretched = stretch(t)
+        const left = (i: number, n: number) => 723 + dx - n * 32 + i * 64
+        this.number(out, 'drumroll_counter/counter.png', note.hits - hits, left, LANE_TOP - 180 + dy - stretched, 77, 90 + stretched, alpha)
+      }
+    }
+    // A drumroll's hits so far, in a fan over the drum; it goes a while after the last one.
+    const roll = effects.roll
+    if (roll && time - roll.last >= 0 && time - roll.last < 2.698) {
+      const t = time - roll.last
+      const stretched = stretch(t)
+      const alpha = curve(
+        [
+          [2.532, 1],
+          [2.698, 0],
+        ],
+        t,
+      )
+      this.whole('drumroll_counter/bubble.png', 296, LANE_TOP - 271, alpha, out)
+      this.number(out, 'drumroll_counter/counter.png', frame.hitsOf(roll.note), (i, n) => 520 - n * 40 + i * 80, LANE_TOP - 215 - stretched, 96, 112 + stretched, alpha)
+    }
+    const digit = (i: number, n: number) => 255 - n * 30 + i * 30
     // The points just added, over the score: in from the right, then up and out (ScoreAddition.anim).
     for (const { points, at } of effects.additions) {
       const t = now - at
@@ -484,80 +640,6 @@ export class Lane {
       )
       this.number(out, 'lane/score_number.png', points, (i, n) => digit(i, n) + across, LANE_TOP + 5.5 + up, 56, 64, alpha, 0xfe6600)
     }
-
-    const judged = effects.judged
-    if (judged && now - judged.at >= 0 && now - judged.at < 0.25) {
-      const name = judged.judgment === Judgment.Good ? 'good' : judged.judgment === Judgment.Ok ? 'ok' : 'bad'
-      const picture = this.picture(`hit_effect/judge_${name}.png`)
-      // Standing on the judge's frame, it stretches upwards as the numbers do (a 40th of the
-      // stretch on an 80 px picture); it is whole for a sixth of a second and gone a twelfth
-      // later (JudgmentFade.anim).
-      const t = now - judged.at
-      const height = picture.height * (1 + stretch(t) / 80)
-      const alpha = Math.min(1, (0.25 - t) * 12)
-      out.put(picture.texture, jx - picture.width / 2, jy - 90 - height, picture.width, height, alpha)
-    }
-
-    // A drumroll's hits so far, in a fan over the drum; it goes a while after the last one.
-    const roll = effects.roll
-    if (roll && time - roll.last >= 0 && time - roll.last < 2.698) {
-      const t = time - roll.last
-      const stretched = stretch(t)
-      const alpha = curve(
-        [
-          [2.532, 1],
-          [2.698, 0],
-        ],
-        t,
-      )
-      this.whole('drumroll_counter/bubble.png', 296, LANE_TOP - 271, alpha)
-      this.number(out, 'drumroll_counter/counter.png', frame.hitsOf(roll.note), (i, n) => 520 - n * 40 + i * 80, LANE_TOP - 215 - stretched, 96, 112 + stretched, alpha)
-    }
-    // The hits a balloon still needs over its body, which swells with each sixth of them and bursts.
-    const balloon = effects.balloon
-    if (balloon) {
-      const note = this.info.notes[balloon.note]
-      const t = time - balloon.last
-      const shown = balloon.popped !== null ? t < 0.166 : time <= note.end
-      if (shown && t >= 0) {
-        const [dx, dy] = [jx - JUDGE_X, jy - JUDGE_Y]
-        const hits = frame.hitsOf(balloon.note)
-        const body = this.picture('balloon/pop.png')
-        const swollen = [0, 2, 3, 4, 5, 6][Math.min(Math.max(Math.floor((hits * 6) / Math.max(note.hits, 1)), 0), 5)]
-        const [cell, alpha] = balloon.popped !== null ? [7, 1 - t / 0.166] : [swollen, 1]
-        out.put(body.cell(cell, 3, 9), 645 + dx, LANE_TOP - 81 + dy, 384, 360, alpha)
-        this.whole('balloon/bubble.png', 589 + dx, LANE_TOP - 253 + dy, alpha)
-        const stretched = stretch(t)
-        const left = (i: number, n: number) => 723 + dx - n * 32 + i * 64
-        this.number(out, 'drumroll_counter/counter.png', note.hits - hits, left, LANE_TOP - 180 + dy - stretched, 77, 90 + stretched, alpha)
-      }
-    }
-    // The combo called out on a scroll, at 50 and at each hundred (ComboAnnounceView).
-    const called = effects.called
-    if (called && time - called.at >= 0 && time - called.at < 1.7667) {
-      const alpha = curve(
-        [
-          [0, 0],
-          [0.1, 1],
-          [1.6667, 1],
-          [1.7667, 0],
-        ],
-        time - called.at,
-      )
-      this.whole('combo/announce_bg_1p.png', 642 - 280, LANE_TOP - 144 - 120, alpha)
-      const count = String(called.combo)
-      const n = count.length
-      let [scale, pitch, first, textX] = [1, 64, 204 - 32 * (n - 1), 392]
-      if (n === 4) [scale, pitch, first, textX] = [0.85, 54, 134, 398]
-      else if (n > 4) [scale, pitch, first, textX] = [(0.85 * 4) / n, (54 * 4) / n, 296 - ((54 * 4) / n) * (n - 1), 398]
-      const [x, y] = [362, LANE_TOP - 196]
-      const digits = this.picture('combo/announce_digit_1p.png')
-      for (let i = 0; i < n; i++) {
-        out.put(digits.cell(count.charCodeAt(i) - 48, 1, 10), x + first + pitch * i - 52 * scale, y, 104 * scale, 104, alpha)
-      }
-      const caption = this.picture('combo/announce_text.png')
-      out.put(caption.texture, x + textX - 84 * scale, y + 59, caption.width * scale, caption.height, alpha)
-    }
     // How early or late a recorded play's last press was, over the drum (the game's TimingFeedback).
     const timing = replay ? effects.timing : null
     const timed = timing !== null && now - timing.at >= 0 && now - timing.at < 0.45
@@ -567,75 +649,6 @@ export class Lane {
       if (this.timing.text !== text) this.timing.text = text
       this.timing.style.fill = timing.offset < 0 ? 0x379bff : 0xff4b41
       this.timing.position.set(356, LANE_TOP - 59)
-    }
-    // Over the drum, whether a branch went to a better route or a worse one.
-    const changed = effects.branchChanged
-    if (changed && time - changed.at >= 0 && time - changed.at < 1.392) {
-      const t = time - changed.at
-      const badge = this.picture(frame.route > changed.before ? 'branch/level_up.png' : 'branch/level_down.png').texture
-      const scale = curve(
-        [
-          [0, 1],
-          [0.116, 1.2],
-          [0.232, 1],
-        ],
-        t,
-      )
-      const alpha = curve(
-        [
-          [0, 0],
-          [0.116, 1],
-          [1.276, 1],
-          [1.392, 0],
-        ],
-        t,
-      )
-      out.put(badge, 376.5 - (264 * scale) / 2, LANE_TOP - 42 - (84 * scale) / 2, 264 * scale, 84 * scale, alpha)
-    }
-    this.gauge(frame, effects, time)
-    // Hit notes on their way to the soul, later ones on top, and the burst where one landed
-    // (GaugeHitEffect.anim: yellow, orange, red while it grows and fades).
-    const atlas = this.picture(NOTES)
-    const half = NOTE_SIZE / 2
-    // The sparks big ones left, each where the note was, under the notes still flying.
-    const sparks = this.picture('hit_effect/firework.png')
-    for (const left of effects.trails) {
-      const frames = (time - left.start) / ARC_FRAME
-      for (let n = 0; n < trail.COUNT; n++) {
-        const age = frames - trail.starts(n)
-        if (age < 0) break
-        if (age >= trail.FRAMES) continue
-        const [x, y] = arc(trail.progress(n), left.shiftX, left.shiftY)
-        out.at(sparks.cell(Math.floor(age), 4, 16), x - 128, LANE_TOP + y - 128)
-      }
-    }
-    for (const note of effects.flying) {
-      const progress = Math.min(Math.max((time - note.start) / ARC_SECONDS, 0), 1)
-      const [x, y] = arc(progress, note.shiftX, note.shiftY)
-      this.sprite(atlas, note.sprite, x - half, LANE_TOP + y - half)
-    }
-    const landed = effects.landed
-    if (landed && time - landed.at >= 0 && time - landed.at < 0.383) {
-      const t = time - landed.at
-      const alpha = curve(
-        [
-          [0.3, 1],
-          [0.383, 0],
-        ],
-        t,
-      )
-      const tint = t < 0.1167 ? 0xfdf900 : t < 0.1547 ? 0xffa100 : 0xe62937
-      const side = curve(
-        [
-          [0.1167, 185.6],
-          [0.3827, 348],
-        ],
-        t,
-      )
-      const [x, y] = [1834, LANE_TOP - 30]
-      const sheet = this.picture('gauge/hit_effect.png')
-      out.put(sheet.cell(Math.min(Math.floor(t / 0.0333), 2), 3, 3), x - side / 2, y - side / 2, side, side, alpha, tint)
-      this.sprite(atlas, landed.sprite, x - half, y - half, alpha)
     }
   }
 
