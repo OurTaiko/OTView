@@ -40,7 +40,10 @@
 - **时间是唯一的输入。** 一次游玩不是时间的函数（分数、魂槽、分歧都要按顺序判出来），所以跳转是
   「重开一局，静默判到那个时间」，远不到一帧；暂停后继续、拖进度条、换倍速是同一个动作。
 - **声音不由画面触发。** 自动演奏和回放都是开谱时就知道全部击打，所以咚、咔、气球、连击语音都提前
-  排到音频时钟上；画面问的是「现在扬声器里放到哪了」。
+  排到音频时钟上；画面问的是「现在扬声器里放到哪了」。每种声音只有一个声道，和游戏一样（`AudioBus.OneShot`
+  是把同一个声音倒回开头重放，不另开一个）：下一下咚会当场切掉上一下咚，密集连打时不会层层叠加、超出满幅。
+  切的时候两边都不淡入淡出，也和游戏一样：游戏用的 BASSmix 只在声音开头够响时才淡入，皮肤里的声音开头
+  都很轻，一个也不淡入。
 - **播放器没有自己的咚，咚是页面传进来的。** 全站只有一份咚的代码，在 OurTaikoNet 网站的
   `web/src/kit/don3d`；网站的页面用它做一只咚（`externalClock: true`），交给播放器（`Player.create` 的
   `don`，或之后 `setDon`）。播放器要的只是 `src/engine/don/types.ts` 里 `Don` 那几样：一块画布、按名字做动作、
@@ -159,7 +162,7 @@ OurTaikoNet 的谱面预览和成绩回放就是这样用的（它的 `web/src/k
 [OurTaiko/OTView 的 release](https://github.com/OurTaiko/OTView/releases) 里，使用方按那个文件的地址引用，例如：
 
 ```
-"otview": "https://github.com/OurTaiko/OTView/releases/download/v0.7.0/otview-0.7.0.tgz"
+"otview": "https://github.com/OurTaiko/OTView/releases/download/v0.7.1/otview-0.7.1.tgz"
 ```
 
 发新版本：改 `package.json` 的版本号，提交并推送，`pnpm build:lib`，`pnpm pack`，打 tag `v<版本>`，把打出的文件放到这个 tag 的
