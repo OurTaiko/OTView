@@ -8,6 +8,7 @@
 //   &replay=<url of a play record>   shows that play instead of the chart playing itself
 //   &t=<seconds>                     where to start
 //   &autoplay  &mute  &lang=ja|en|zh  &stage=0  &don=0
+//   &stageRoot=<the published stage files' folder, instead of the game checkout's>
 //   &puchi=<id>  &costume=<id>  &head=<id>  &body=<id>   the Don's companion and clothes
 //
 // Opened without a chart it asks for files, which never leave the browser.
@@ -143,7 +144,12 @@ function askForFiles(player: Player): void {
 }
 
 async function main(): Promise<void> {
-  const player = await Player.create(root, { assets, mute, stage: !query.has('stage') || flag('stage') })
+  const player = await Player.create(root, {
+    assets,
+    mute,
+    stage: !query.has('stage') || flag('stage'),
+    stageRoot: query.get('stageRoot') ?? undefined,
+  })
   controls.attach(player)
   if (!query.has('don') || flag('don')) {
     // The Don's look, by the catalog's ids; what is left out is the plain Don's.

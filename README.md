@@ -18,6 +18,7 @@
 &replay=<游玩记录的地址>       播放这次游玩，而不是谱面自己演奏
 &t=<秒>                        从哪里开始
 &autoplay &mute &lang=zh|en|ja &stage=0 &don=0 &puchi=<小伙伴 id>
+&stageRoot=<已发布的舞台文件的地址，例如 https://distrib.ourtaiko.org/stage/otanim/；不给就读游戏检出里的>
 ```
 
 不带 `chart` 打开时页面会让你选或拖入本地文件（`.tja`、音频、回放 `.json`），文件不离开浏览器。
@@ -107,7 +108,9 @@ void don.setLook(look) // 穿什么是网站的事，比如回放里那位玩家
 
 // host：一个有大小的元素。keys: 'player'：快捷键只在播放器有焦点或全屏时生效，不抢页面的按键
 const controls = new Controls(host, wordsFor('ja'), { keys: 'player' })
-const player = await Player.create(host, { assets, don }) // assets：皮肤、舞台、字体的地址，以 / 结尾
+// assets：皮肤和字体的地址，以 / 结尾。stageRoot：已发布的舞台文件在哪（分发根的 stage/otanim/），
+// 可以给几个（镜像在前、源在后）；不给就从 assets 下的 stage/ 读散装文件
+const player = await Player.create(host, { assets, stageRoot, don })
 controls.attach(player)
 await player.open({ text, course: 'Oni', side: 'p2', replay }) // side：双人谱面放哪一侧，不给就是 1P 那侧
 player.seek(42) // 评论里点时间跳转之类，直接调
@@ -121,7 +124,7 @@ OurTaikoNet 的谱面预览和成绩回放就是这样用的（它的 `web/src/k
 [OurTaiko/OTView 的 release](https://github.com/OurTaiko/OTView/releases) 里，使用方按那个文件的地址引用，例如：
 
 ```
-"otview": "https://github.com/OurTaiko/OTView/releases/download/v0.2.0/otview-0.2.0.tgz"
+"otview": "https://github.com/OurTaiko/OTView/releases/download/v0.3.0/otview-0.3.0.tgz"
 ```
 
 发新版本：改 `package.json` 的版本号，提交并推送，`pnpm build:lib`，`pnpm pack`，打 tag `v<版本>`，把打出的文件放到这个 tag 的

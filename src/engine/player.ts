@@ -7,6 +7,7 @@
 
 import { Application, Container } from 'pixi.js'
 import { Backdrop } from './backdrop'
+import { folderStage, publishedStage } from './stage-files'
 import { Core, type ChartInfo, type Frame, type Result, type Side } from './core'
 import { DonActor, type Don, type DonState } from './don'
 import { Effects } from './effects'
@@ -16,8 +17,18 @@ import { Skin, comboVoice, sounds } from './skin'
 import { Transport, type Volumes } from './transport'
 
 export type PlayerOptions = {
-  /** Where the skin, the stage and the fonts are fetched from; ends with a slash. */
+  /**
+   * Where the skin and the fonts are fetched from, and the stage too unless stageRoot says where
+   * that is; ends with a slash.
+   */
   assets: string
+  /**
+   * Where the published stage files are: the distribution root's `stage/otanim/` (an index.json
+   * and the files it names), ending with a slash. Several roots holding the same files, a mirror
+   * before the root it copies, are tried in turn. Without it the stage is `${assets}stage/`, plain
+   * files as the game carries them.
+   */
+  stageRoot?: string | readonly string[]
   /** Nothing is heard and no audio is set up (a test run). */
   mute?: boolean
   /** Whether the stage behind the lane is shown. */
@@ -135,9 +146,10 @@ export class Player {
 
   /** The stage arrives when it arrives; the lane does not wait for it. */
   private furnish(): void {
-    const { assets, stage = true, don } = this.options
+    const { assets, stage = true, stageRoot, don } = this.options
     if (stage) {
-      Backdrop.load(assets).then(
+      const roots = stageRoot === undefined ? [] : typeof stageRoot === 'string' ? [stageRoot] : stageRoot
+      Backdrop.load(roots.length ? publishedStage(roots) : folderStage(`${assets}stage/`)).then(
         (backdrop) => {
           if (this.destroyed) return backdrop.destroy()
           this.backdrop = backdrop

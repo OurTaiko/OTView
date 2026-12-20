@@ -6,6 +6,7 @@
 
 import { Container, ImageSource, Mesh, MeshGeometry, Rectangle, Sprite, Texture } from 'pixi.js'
 import { type Clip, type Otanim, type Playhead, frameAt, framesOf, readOtanim } from './otanim'
+import type { StageSource } from './stage-files'
 import type { Rect } from './painter'
 
 /** What the stage follows of the play. */
@@ -261,17 +262,16 @@ export class Backdrop {
   private constructor() {}
 
   /**
-   * Fetches a set of the game's catalog from `${assets}stage/`: `practice`, `dojo`, `tutorial`,
-   * `none` for no backdrop, anything else the common one. A file that cannot be read is left out.
+   * Fetches a set of the game's catalog from where the stage's files are: `practice`, `dojo`,
+   * `tutorial`, `none` for no backdrop, anything else the common one. A file that cannot be read
+   * is left out.
    */
-  static async load(assets: string, set = 'common'): Promise<Backdrop> {
+  static async load(source: StageSource, set = 'common'): Promise<Backdrop> {
     const backdrop = new Backdrop()
     await Promise.all(
       filesOf(set).map(async ([slot, name]) => {
         try {
-          const response = await fetch(`${assets}stage/${name}.otanim`)
-          if (!response.ok) throw new Error(`${response.status} ${response.statusText}`)
-          const file = await readOtanim(new Uint8Array(await response.arrayBuffer()))
+          const file = await readOtanim(await source(name))
           backdrop.files[slot] = new Layer(file, await pictureOf(file))
         } catch (error) {
           console.warn(`backdrop ${name}:`, error)

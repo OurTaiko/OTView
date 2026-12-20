@@ -1,0 +1,81 @@
+import { describe, expect, it } from 'vitest'
+import { folderStage, publishedStage } from '../src/engine/stage-files'
+
+const text = (value: string) => new TextEncoder().encode(value)
+const sha256 = async (bytes: Uint8Array<ArrayBuffer>) =>
+  Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), (byte) => byte.toString(16).padStart(2, '0')).join('')
+
+/** A fetch over a table of addresses; what it was asked for is kept. */
+function served(files: Record<string, Uint8Array<ArrayBuffer> | string>) {
+  const asked: string[] = []
+  const get = async (url: string) => {
+    asked.push(url)
+    const body = files[url]
+    return body === undefined ? new Response(null, { status: 404, statusText: 'Not Found' }) : new Response(body)
+  }
+  return { asked, get }
+}
+
+async function index(entries: Record<string, [string, Uint8Array<ArrayBuffer>]>, version = 1): Promise<string> {
+  const files = await Promise.all(
+    Object.entries(entries).map(async ([name, [file, bytes]]) => ({ name, file, size: bytes.length, sha256: await sha256(bytes) })),
+  )
+  return JSON.stringify({ version, files })
+}
+
+describe('the stage files of a folder', () => {
+  it('reads <part>/<name>.otanim under the folder', async () => {
+    const { asked, get } = served({ 'https://a/stage/header/common_0.otanim': text('header') })
+    const stage = folderStage('https://a/stage/', get)
+    expect(await stage('header/common_0')).toEqual(text('header'))
+    expect(asked).toEqual(['https://a/stage/header/common_0.otanim'])
+    await expect(stage('scene/common_0')).rejects.toThrow('404')
+  })
+})
+
+describe('the published stage files', () => {
+  const header = text('the header')
+
+  it('reads the file the index names, and the index once', async () => {
+    const { asked, get } = served({
+      'https://a/index.json': await index({ 'header/common_0': ['header/common_0.0123456789abcdef.otanim', header] }),
+      'https://a/header/common_0.0123456789abcdef.otanim': header,
+    })
+    const stage = publishedStage(['https://a/'], get)
+    expect(await stage('header/common_0')).toEqual(header)
+    expect(await stage('header/common_0')).toEqual(header)
+    expect(asked.filter((url) => url.endsWith('index.json'))).toHaveLength(1)
+    await expect(stage('header/miku')).rejects.toThrow('not among the published')
+  })
+
+  it('goes on to the next root for an index or a file the first does not have', async () => {
+    const list = await index({ 'header/common_0': ['header/common_0.aa.otanim', header] })
+    const none = publishedStage(['https://mirror/', 'https://root/'], served({ 'https://root/index.json': list, 'https://root/header/common_0.aa.otanim': header }).get)
+    expect(await none('header/common_0')).toEqual(header)
+    const half = publishedStage(['https://mirror/', 'https://root/'], served({ 'https://mirror/index.json': list, 'https://root/header/common_0.aa.otanim': header }).get)
+    expect(await half('header/common_0')).toEqual(header)
+  })
+
+  it('passes over a file that is not the one the index names', async () => {
+    const list = await index({ 'header/common_0': ['header/common_0.aa.otanim', header] })
+    const other = text('the HEADER') // the same size, other bytes
+    const mended = publishedStage(
+      ['https://mirror/', 'https://root/'],
+      served({ 'https://mirror/index.json': list, 'https://mirror/header/common_0.aa.otanim': other, 'https://root/header/common_0.aa.otanim': header }).get,
+    )
+    expect(await mended('header/common_0')).toEqual(header)
+    const wrong = publishedStage(['https://a/'], served({ 'https://a/index.json': list, 'https://a/header/common_0.aa.otanim': other }).get)
+    await expect(wrong('header/common_0')).rejects.toThrow('not the file the index names')
+    const short = publishedStage(['https://a/'], served({ 'https://a/index.json': list, 'https://a/header/common_0.aa.otanim': text('short') }).get)
+    await expect(short('header/common_0')).rejects.toThrow('bytes, not')
+  })
+
+  it('does not use an index of another version, or a file outside the root', async () => {
+    const later = publishedStage(['https://a/'], served({ 'https://a/index.json': await index({ 'header/x': ['header/x.otanim', header] }, 2) }).get)
+    await expect(later('header/x')).rejects.toThrow('not a stage index')
+    for (const file of ['../other.otanim', 'https://elsewhere/x.otanim', '/x.otanim', 'header/../../x.otanim']) {
+      const outside = publishedStage(['https://a/'], served({ 'https://a/index.json': await index({ 'header/x': [file, header] }) }).get)
+      await expect(outside('header/x')).rejects.toThrow('not among the published')
+    }
+  })
+})
