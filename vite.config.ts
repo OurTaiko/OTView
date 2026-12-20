@@ -48,6 +48,8 @@ function gameAssets(): Plugin {
         if (!base || !file.startsWith(base) || !existsSync(file) || !statSync(file).isFile()) return next()
         response.setHeader('Content-Type', types[extname(file)] ?? 'application/octet-stream')
         response.setHeader('Cache-Control', 'no-cache')
+        // Another dev server's page (a site trying the package) may read them too.
+        response.setHeader('Access-Control-Allow-Origin', '*')
         createReadStream(file).pipe(response)
       })
     },

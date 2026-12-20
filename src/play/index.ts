@@ -57,16 +57,20 @@ function scoringOf(chart: TaikoChart): ShinuchiScoring {
   return scoring
 }
 
+/** Which of a course's blocks: the one everybody plays, or one seat's of a chart for two. */
+export type Side = 'single' | 'p1' | 'p2'
+
 /**
- * Reads the block of a course (`Oni`, `3`, `Ura`…) that the 1P seat plays: the single one where
- * the course has it, else the P1 one (the game's SeatBlocks).
+ * Reads a block of a course (`Oni`, `3`, `Ura`…): the one the 1P seat plays (the single one where
+ * the course has it, else the P1 one: the game's SeatBlocks), or the `side` asked for where the
+ * course has that one.
  */
-export function load(text: string, course: string): Loaded {
+export function load(text: string, course: string, asked?: Side): Loaded {
   const read = lines.read(text)
   const wanted = songInfo.difficultyOf(course)
   const blocks = songInfo.read(read).blocks
   const has = (side: string) => wanted !== undefined && blocks.some((block) => block.difficulty === wanted && block.side === side)
-  const side = !has('single') && has('p1') ? 'p1' : 'single'
+  const side = asked !== undefined && has(asked) ? asked : !has('single') && has('p1') ? 'p1' : 'single'
   const chart = parser.parseLines(text, read, course, side)
   return { chart, scoring: scoringOf(chart), hash: canonical.hash(chart), record: undefined }
 }
@@ -76,10 +80,10 @@ export function load(text: string, course: string): Loaded {
  * version 1 or 2): its options applied to the chart. A play opened from it shows the record.
  * A record that cannot be read is an `argument` error.
  */
-export function loadReplay(text: string, course: string, replay: string): Loaded {
+export function loadReplay(text: string, course: string, replay: string, side?: Side): Loaded {
   const record = readRecord(replay)
   if (record === undefined) throw new parser.TjaError('argument', 'The recorded play cannot be read.')
-  const loaded = load(text, course)
+  const loaded = load(text, course, side)
   applyRecord(record, loaded.chart)
   loaded.scoring = scoringOf(loaded.chart)
   loaded.record = record

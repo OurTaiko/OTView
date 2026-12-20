@@ -105,16 +105,27 @@ const don = createDonRenderer(document.createElement('canvas'), {
 })
 void don.setLook(look) // 穿什么是网站的事，比如回放里那位玩家的装扮
 
-const controls = new Controls(host, wordsFor('ja')) // host：一个有大小的元素
+// host：一个有大小的元素。keys: 'player'：快捷键只在播放器有焦点或全屏时生效，不抢页面的按键
+const controls = new Controls(host, wordsFor('ja'), { keys: 'player' })
 const player = await Player.create(host, { assets, don }) // assets：皮肤、舞台、字体的地址，以 / 结尾
 controls.attach(player)
-await player.open({ text, course: 'Oni', replay })
+await player.open({ text, course: 'Oni', side: 'p2', replay }) // side：双人谱面放哪一侧，不给就是 1P 那侧
 player.seek(42) // 评论里点时间跳转之类，直接调
 ```
 
-离开页面时 `player.destroy()`，再 `don.dispose()`（咚是网站的，播放器不销毁它）。
+离开页面时 `controls.destroy()`、`player.destroy()`，再 `don.dispose()`（咚是网站的，播放器不销毁它）。
 
-仓库在 GitHub 的 `OurTaiko/OTView`。`lib/` 不进 Git，也没有发布到包仓库：OurTaikoNet 按 tag 引用之前，还要定包怎么构建出来（提交 `lib/`、安装时构建，或发到包仓库）。
+OurTaikoNet 的谱面预览和成绩回放就是这样用的（它的 `web/src/kit/chart-player.tsx`）。
+
+`lib/` 不进 Git，也没有发布到包仓库：每个版本的包（`pnpm pack` 打出的 `otview-<版本>.tgz`）挂在 GitHub 上
+[OurTaiko/OTView 的 release](https://github.com/OurTaiko/OTView/releases) 里，使用方按那个文件的地址引用，例如：
+
+```
+"otview": "https://github.com/OurTaiko/OTView/releases/download/v0.2.0/otview-0.2.0.tgz"
+```
+
+发新版本：改 `package.json` 的版本号，提交并推送，`pnpm build:lib`，`pnpm pack`，打 tag `v<版本>`，把打出的文件放到这个 tag 的
+release 上。同一个版本号不要重发：使用方的锁文件记着文件的校验和。
 
 ## 与 C# 对照
 

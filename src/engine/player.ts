@@ -7,7 +7,7 @@
 
 import { Application, Container } from 'pixi.js'
 import { Backdrop } from './backdrop'
-import { Core, type ChartInfo, type Frame, type Result } from './core'
+import { Core, type ChartInfo, type Frame, type Result, type Side } from './core'
 import { DonActor, type Don, type DonState } from './don'
 import { Effects } from './effects'
 import { DESIGN_H, DESIGN_W, LANE_TOP, Lane, loadFonts } from './lane'
@@ -33,6 +33,11 @@ export type Chart = {
   /** The TJA file's text and the course of it to show. */
   text: string
   course: string
+  /**
+   * Of a chart for two, the seat's block to show; left out, or where the course has no such
+   * block, the one the 1P seat plays.
+   */
+  side?: Side
   /** A recorded play of it, as the game writes them (JSON). */
   replay?: string | null
 }
@@ -218,7 +223,7 @@ export class Player {
 
   /** Shows a chart from its start, paused. Throws what the reader says if it cannot be read. */
   async open(chart: Chart): Promise<ChartInfo> {
-    const core = await Core.open({ text: chart.text, course: chart.course, replay: chart.replay, route: this.route })
+    const core = await Core.open({ text: chart.text, course: chart.course, side: chart.side, replay: chart.replay, route: this.route })
     this.transport.pause()
     this.core?.dispose()
     this.lane?.destroy()
@@ -487,6 +492,9 @@ export class Player {
     this.core?.dispose()
     this.backdrop?.destroy()
     this.don?.destroy()
+    // the picture's box, which `create` put into the host
+    const frame = this.app.canvas.parentElement
     this.app.destroy({ removeView: true }, { children: true })
+    frame?.remove()
   }
 }

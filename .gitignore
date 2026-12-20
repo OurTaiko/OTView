@@ -6,3 +6,4 @@ reference/out/
 reference/**/bin/
 reference/**/obj/
 lib/
+*.tgz

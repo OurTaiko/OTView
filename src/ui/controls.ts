@@ -98,8 +98,21 @@ export function clockText(seconds: number): string {
   return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`
 }
 
+export type ControlsOptions = {
+  /**
+   * Where the keyboard shortcuts are heard. 'page' (the default): anywhere on the page, for a page
+   * that is only the player. 'player': only while the player has the focus (it takes it when it
+   * is clicked) or fills the screen, for a player among other things on a page, whose keys are
+   * that page's.
+   */
+  keys?: 'page' | 'player'
+}
+
 export class Controls {
   readonly settings: Settings
+  /** Ends what listens outside the player's own element (destroy). */
+  private readonly gone = new AbortController()
+  private readonly watcher = new ResizeObserver(() => this.player?.redraw())
   private player: Player | null = null
   private readonly shield = el('div', 'otp-shield')
   private readonly center = el('div', 'otp-center')
@@ -138,6 +151,7 @@ export class Controls {
   constructor(
     private readonly root: HTMLElement,
     private readonly words: Words,
+    private readonly options: ControlsOptions = {},
   ) {
     this.settings = readSettings()
     root.classList.add('otp', 'otp-loading')
@@ -340,6 +354,28 @@ export class Controls {
     footer.append(keep, begin)
     card.append(el('h2', '', w.guide), list, footer)
     this.guide.append(card)
+  }
+
+  /**
+   * Takes the controls out of the page: what they put into the element, and what they listen to
+   * outside it. The player is its owner's to destroy.
+   */
+  destroy(): void {
+    this.gone.abort()
+    this.watcher.disconnect()
+    cancelAnimationFrame(this.raf)
+    window.clearTimeout(this.toastTimer)
+    window.clearTimeout(this.idleTimer)
+    window.clearTimeout(this.resumeAfterWheel)
+    this.player = null
+    for (const part of [this.shield, this.center, this.result, this.toast, this.stats, this.bar, this.menu, this.panel, this.guide]) part.remove()
+    this.root.classList.remove('otp', 'otp-loading', 'otp-playing', 'otp-idle')
+  }
+
+  /** Whether a key pressed on `target` is the player's to act on. */
+  private hears(target: EventTarget | null): boolean {
+    if (this.options.keys !== 'player') return true
+    return document.fullscreenElement === this.root || (target instanceof Node && this.root.contains(target))
   }
 
   /** The player is there: the controls act on it from now on. */
@@ -557,11 +593,15 @@ export class Controls {
   private listen(): void {
     const root = this.root
     for (const type of ['pointermove', 'pointerdown', 'keydown'] as const) root.addEventListener(type, () => this.wake())
-    document.addEventListener('fullscreenchange', () => {
-      this.sync()
-      this.player?.redraw()
-    })
-    new ResizeObserver(() => this.player?.redraw()).observe(root)
+    document.addEventListener(
+      'fullscreenchange',
+      () => {
+        this.sync()
+        this.player?.redraw()
+      },
+      { signal: this.gone.signal },
+    )
+    this.watcher.observe(root)
     this.listenProgress()
     this.listenPicture()
     this.listenKeys()
@@ -700,11 +740,13 @@ export class Controls {
   private listenKeys(): void {
     let rightTimer = 0
     let rightHeld = false
+    const outside = { signal: this.gone.signal }
+    const typing = (target: HTMLElement) => target.matches?.('input, select, textarea') || target.isContentEditable
     window.addEventListener('keydown', (event) => {
       const player = this.player
       const target = event.target as HTMLElement
-      if (!player || event.metaKey || event.ctrlKey || event.altKey) return
-      if (target.matches?.('input, select, textarea') && event.key !== 'Escape') return
+      if (!player || event.metaKey || event.ctrlKey || event.altKey || !this.hears(target)) return
+      if (typing(target) && event.key !== 'Escape') return
       if (!this.guide.hidden) return
       let used = true
       switch (event.key) {
@@ -761,18 +803,28 @@ export class Controls {
         event.preventDefault()
         this.wake()
       }
-    })
-    window.addEventListener('keyup', (event) => {
-      if (event.key !== 'ArrowRight') return
-      window.clearTimeout(rightTimer)
-      if (rightHeld) this.hold(false)
-      else if (this.player && this.guide.hidden && !(event.target as HTMLElement).matches?.('input, select, textarea')) this.nudge(5)
-      rightHeld = false
-    })
-    window.addEventListener('blur', () => {
-      window.clearTimeout(rightTimer)
-      if (rightHeld) this.hold(false)
-      rightHeld = false
-    })
+    }, outside)
+    window.addEventListener(
+      'keyup',
+      (event) => {
+        if (event.key !== 'ArrowRight') return
+        // (a hold that began in the player ends wherever the key comes up)
+        const held = rightHeld
+        window.clearTimeout(rightTimer)
+        rightHeld = false
+        if (held) this.hold(false)
+        else if (this.player && this.guide.hidden && this.hears(event.target) && !typing(event.target as HTMLElement)) this.nudge(5)
+      },
+      outside,
+    )
+    window.addEventListener(
+      'blur',
+      () => {
+        window.clearTimeout(rightTimer)
+        if (rightHeld) this.hold(false)
+        rightHeld = false
+      },
+      outside,
+    )
   }
 }

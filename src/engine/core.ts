@@ -11,7 +11,7 @@ import { type BranchRoute, NoteKind, isAdlib, isBalloon, isKa, isLong } from '..
 import * as lines from '../chart/lines'
 import * as scroll from '../chart/scroll'
 import * as songInfo from '../chart/songInfo'
-import { Face, type Judged as PlayJudged, Judgment, type Loaded, type PlaySession, load, loadReplay, play } from '../play'
+import { Face, type Judged as PlayJudged, Judgment, type Loaded, type PlaySession, type Side, load, loadReplay, play } from '../play'
 
 export { Judgment }
 
@@ -129,7 +129,8 @@ export type Result = {
  * `route` is 0, 1 or 2 for a fixed route and anything else for the chart's own conditions;
  * `rate` is the playback rate the play is judged at.
  */
-export type Open = { text: string; course: string; replay?: string | null; route?: number; rate?: number }
+export type Open = { text: string; course: string; side?: Side; replay?: string | null; route?: number; rate?: number }
+export type { Side }
 
 function routeOf(value: number): BranchRoute | undefined {
   return value === 0 || value === 1 || value === 2 ? value : undefined
@@ -163,8 +164,8 @@ export class Core {
   private readonly last: number
   private whole: Result | null = null
 
-  private constructor({ text, course, replay, route = -1, rate = 1 }: Open) {
-    this.loaded = replay ? loadReplay(text, course, replay) : load(text, course)
+  private constructor({ text, course, side, replay, route = -1, rate = 1 }: Open) {
+    this.loaded = replay ? loadReplay(text, course, replay, side) : load(text, course, side)
     this.route = routeOf(route)
     this.rate = rate
     this.session = this.reopened()
