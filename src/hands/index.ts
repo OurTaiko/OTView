@@ -33,7 +33,7 @@ import {
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import type { HandPress, Hands, HandsView } from '../engine/hands'
 import { Cabinet, screenCentre } from './cabinet'
-import { DRUM_X } from './drum'
+import { before } from './drum'
 import { lastBefore, strokesOf, type Strokes } from './motion'
 import { Person } from './person'
 
@@ -47,7 +47,10 @@ export type HandsOptions = {
 /** `near`: nothing closer than this is drawn. */
 type Shot = { from: [number, number, number]; to: [number, number, number]; fov: number; near?: number }
 
-const cabinet: Shot = { from: [1.5, 1.72, 2.35], to: [-0.05, 1.13, -0.1], fov: 44 }
+/** From where the player's eyes are: up, and away from the drum. */
+const eyes = (up: number, away: number) => before(0, up, away).toArray()
+
+const cabinet: Shot = { from: [1.72, 1.76, 2.84], to: [-0.08, 1.15, -0.12], fov: 42 }
 /**
  * Where the camera stands for each view, and what it looks at: with the cabinet's screen in sight,
  * and close on the drum, for a small picture beside the lane itself.
@@ -55,16 +58,16 @@ const cabinet: Shot = { from: [1.5, 1.72, 2.35], to: [-0.05, 1.13, -0.1], fov: 4
 const shots: Record<HandsView, { whole: Shot; close: Shot }> = {
   // From the player's eyes. The camera is where the head is, which `near` leaves out.
   player: {
-    whole: { from: [-DRUM_X, 1.66, 0.62], to: [-DRUM_X + 0.08, 1.13, -0.22], fov: 62, near: 0.42 },
-    close: { from: [-DRUM_X, 1.72, 0.46], to: [-DRUM_X, 0.975, 0.07], fov: 43, near: 0.42 },
+    whole: { from: eyes(1.66, 0.62), to: before(0.08, 1.13, -0.22).toArray(), fov: 62, near: 0.42 },
+    close: { from: eyes(1.72, 0.46), to: before(0, 1.03, 0.07).toArray(), fov: 43, near: 0.42 },
   },
   shoulder: {
     whole: { from: [0.3, 1.92, 1.12], to: [-0.17, 1.14, -0.25], fov: 47 },
-    close: { from: [0.2, 1.62, 0.72], to: [-0.29, 0.98, 0.06], fov: 40 },
+    close: { from: [0.2, 1.62, 0.72], to: [-0.29, 1.03, 0.06], fov: 40 },
   },
   side: {
     whole: { from: [-1.42, 1.32, 0.42], to: [-0.3, 1.04, 0.14], fov: 40 },
-    close: { from: [-1.3, 1.28, 0.3], to: [-0.3, 1.0, 0.14], fov: 36 },
+    close: { from: [-1.3, 1.28, 0.3], to: [-0.3, 1.05, 0.14], fov: 36 },
   },
   cabinet: { whole: cabinet, close: cabinet },
 }
@@ -94,7 +97,7 @@ class ThreeHands implements Hands {
     this.canvas = renderer.domElement
     const { scene } = this
     scene.background = new Color(0x28242e)
-    scene.fog = new Fog(0x28242e, 3.6, 7.5)
+    scene.fog = new Fog(0x28242e, 4.4, 8.3)
     const pmrem = new PMREMGenerator(renderer)
     const room = new RoomEnvironment()
     scene.environment = pmrem.fromScene(room, 0.04).texture
