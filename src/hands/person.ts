@@ -1,7 +1,6 @@
 // The person who plays: hands/player.glb (made by tools/build-player-model.mjs), whose bones have
 // no rotation at rest, so a bone's turn is the world's. The hands are where the sticks are; the
-// arms are solved back from them to the shoulders, and the fingers are closed around the sticks
-// once, when the model is loaded.
+// arms are solved back from them to the shoulders. How a hand holds its stick is in grip.ts.
 
 import {
   type Bone,
@@ -16,6 +15,7 @@ import {
   Vector3,
 } from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { Grip, skinOf } from './grip'
 import { DRUM_X, GRIP, STICK_LENGTH, STICK_RADIUS, holdStick, stickPose, type StickPose } from './drum'
 import { reachAt, type Reach, type Strokes } from './motion'
 
@@ -48,12 +48,15 @@ class Arm {
   private readonly upper: Bone[]
   private readonly fore: Bone[]
   private readonly wrist: Bone
-  /** At rest: the arm's joints, the plane it bends in, the stick's line through the closed hand. */
-  private readonly rest: { upper: Vector3; fore: Vector3; bend: Vector3; stick: Vector3; palm: Vector3; grip: Vector3 }
+  /** At rest: the arm's joints and the plane it bends in. */
+  private readonly rest: { upper: Vector3; fore: Vector3; bend: Vector3; wrist: Vector3 }
+  private readonly grip: Grip
+  /** The stick in the hand at rest, as the fingers hold it now. */
+  private readonly held = { through: new Vector3(), direction: new Vector3() }
   readonly stick = new Group()
   private readonly pose: StickPose = stickPose()
 
-  constructor(bones: Map<string, Bone>, hand: number) {
+  constructor(bones: Map<string, Bone>, skin: ReadonlyMap<string, Vector3[]>, hand: number) {
     this.side = hand ? 1 : -1
     const letter = hand ? 'R' : 'L'
     const bone = (name: string) => {
@@ -66,23 +69,10 @@ class Arm {
     this.fore = [bone('lowerarm01'), bone('lowerarm02')]
     this.wrist = bone('wrist')
     const [shoulder, elbow, wrist] = [this.upper[0], this.fore[0], this.wrist].map(at)
-    const fingers = [2, 3, 4, 5].map((n) => [1, 2, 3].map((joint) => bone(`finger${n}-${joint}`)))
-    const knuckles = fingers.map(([first]) => at(first))
-    // The hand's own axes: along it, across it towards the thumb, and out of the palm.
-    const ahead = new Vector3().addVectors(knuckles[1], knuckles[2]).multiplyScalar(0.5).sub(wrist).normalize()
-    const thumb = new Vector3().subVectors(knuckles[0], knuckles[3])
-    thumb.addScaledVector(ahead, -thumb.dot(ahead)).normalize()
-    const palm = new Vector3().crossVectors(ahead, thumb).multiplyScalar(hand ? -1 : 1).normalize()
-    // The stick lies across the roots of the fingers, its tip leaving by the forefinger.
-    const lean = 0.62
-    const stick = new Vector3().addScaledVector(thumb, Math.cos(lean)).addScaledVector(ahead, Math.sin(lean))
-    const grip = new Vector3().addVectors(knuckles[1], knuckles[2]).multiplyScalar(0.5)
-    grip.addScaledVector(palm, 0.0135 + STICK_RADIUS).addScaledVector(ahead, 0.004)
-    for (const finger of fingers) closeFinger(finger, palm, stick, grip)
-    closeThumb([1, 2, 3].map((joint) => bone(`finger1-${joint}`)), fingers[0][1], palm, stick, grip)
+    this.grip = new Grip(bone, skin, hand)
     const upper = elbow.clone().sub(shoulder)
     const fore = wrist.clone().sub(elbow)
-    this.rest = { upper, fore, bend: new Vector3().crossVectors(upper, fore), stick, palm, grip: grip.sub(wrist) }
+    this.rest = { upper, fore, bend: new Vector3().crossVectors(upper, fore), wrist }
 
     const wood = new MeshStandardMaterial({ color: 0xe2b878, roughness: 0.55 })
     const shaft = new Mesh(new CylinderGeometry(STICK_RADIUS * 0.86, STICK_RADIUS * 1.08, STICK_LENGTH, 14, 1), wood)
@@ -102,10 +92,11 @@ class Arm {
     const { grip, direction } = holdStick(reach, hand, this.pose)
     this.stick.position.copy(grip)
     this.stick.quaternion.setFromUnitVectors(new Vector3(0, 1, 0), direction)
-    // The palm looks down and in.
+    // The fingers give as the stick goes up. The palm looks down and in.
+    const { through, direction: lying } = this.grip.hold(reach.lift, this.held)
     const palm = new Vector3(-side * 0.62, -0.72, 0.05)
-    const held = turn(rest.stick, rest.palm, direction, palm, new Quaternion())
-    const wrist = rest.grip.clone().applyQuaternion(held).negate().add(grip)
+    const held = turn(lying, this.grip.palm, direction, palm, new Quaternion())
+    const wrist = rest.wrist.clone().sub(through).applyQuaternion(held).add(grip)
 
     const shoulder = this.upper[0].getWorldPosition(new Vector3())
     const line = wrist.clone().sub(shoulder)
@@ -150,112 +141,13 @@ class Arm {
   }
 }
 
-/** A finger's joints and its end, with its joints turned about an axis one after another. */
-function curled(points: Vector3[], axis: Vector3, angles: readonly number[]): Vector3[] {
-  const curl = [points[0].clone()]
-  let angle = 0
-  for (let i = 0; i < 3; i++) {
-    angle += angles[i]
-    curl.push(points[i + 1].clone().sub(points[i]).applyAxisAngle(axis, angle).add(curl[i]))
-  }
-  return curl
-}
-
-function jointsOf(finger: Bone[]): Vector3[] {
-  const points = finger.map((bone) => bone.getWorldPosition(new Vector3()))
-  const [x, y, z] = finger[2].userData.tail as [number, number, number]
-  points.push(points[2].clone().add(new Vector3(x, y, z)))
-  return points
-}
-
-/** From a finger's bones to the stick's middle, when its pad lies on the stick. */
-const HELD = STICK_RADIUS + 0.0078
-
-function fromLine(point: Vector3, through: Vector3, direction: Vector3): number {
-  const d = point.clone().sub(through)
-  return d.addScaledVector(direction, -d.dot(direction)).length()
-}
-
-const middle = (a: Vector3, b: Vector3) => a.clone().add(b).multiplyScalar(0.5)
-
-/** Bends a finger at its three joints until it lies around the stick. */
-function closeFinger(finger: Bone[], palm: Vector3, stick: Vector3, grip: Vector3): void {
-  const points = jointsOf(finger)
-  const axis = new Vector3().crossVectors(points[1].clone().sub(points[0]), palm).normalize()
-  let best = Infinity
-  let angles: [number, number, number] = [0, 0, 0]
-  const step = Math.PI / 36
-  for (let a = 4; a <= 19; a++) {
-    for (let b = 6; b <= 22; b++) {
-      for (let c = 3; c <= 15; c++) {
-        const tried: [number, number, number] = [a * step, b * step, c * step]
-        const [, second, third, end] = curled(points, axis, tried)
-        let miss = 0
-        for (const point of [second, middle(second, third), third, middle(third, end), end]) {
-          const d = fromLine(point, grip, stick) - HELD
-          // Into the wood is worse than off it.
-          miss += d < 0 ? d * d * 6 : d * d
-        }
-        if (miss < best) {
-          best = miss
-          angles = tried
-        }
-      }
-    }
-  }
-  finger.forEach((bone, i) => bone.quaternion.setFromAxisAngle(axis, angles[i]))
-}
-
-/** Lays the thumb over the stick, against the forefinger. */
-function closeThumb(thumb: Bone[], forefinger: Bone, palm: Vector3, stick: Vector3, grip: Vector3): void {
-  const points = jointsOf(thumb)
-  forefinger.updateWorldMatrix(true, false)
-  const beside = forefinger.getWorldPosition(new Vector3()).sub(grip).dot(stick)
-  // On the stick beside the forefinger, on the palm's far side.
-  const goal = grip.clone().addScaledVector(stick, beside + 0.006)
-  const away = points[1].clone().sub(goal)
-  away.addScaledVector(stick, -away.dot(stick)).normalize().addScaledVector(palm, 0.8).normalize()
-  goal.addScaledVector(away, HELD)
-  const along = points[1].clone().sub(points[0]).normalize()
-  const flex = new Vector3().crossVectors(along, goal.clone().sub(points[0])).normalize()
-  const swing = new Vector3().crossVectors(flex, along).normalize()
-  const step = Math.PI / 36
-  let best = Infinity
-  let chosen: [Quaternion, number, number] = [new Quaternion(), 0, 0]
-  for (let a = -6; a <= 10; a++) {
-    for (let s = -7; s <= 7; s++) {
-      const base = new Quaternion().setFromAxisAngle(swing, s * step).multiply(new Quaternion().setFromAxisAngle(flex, a * step))
-      const bend = flex.clone().applyQuaternion(base)
-      for (let b = 0; b <= 10; b += 2) {
-        for (let c = 0; c <= 12; c += 2) {
-          const second = points[1].clone().sub(points[0]).applyQuaternion(base).add(points[0])
-          const third = points[2].clone().sub(points[1]).applyQuaternion(base).applyAxisAngle(bend, b * step).add(second)
-          const end = points[3].clone().sub(points[2]).applyQuaternion(base).applyAxisAngle(bend, (b + c) * step).add(third)
-          const pad = middle(third, end)
-          let miss = pad.distanceToSquared(goal) + 0.3 * (fromLine(end, grip, stick) - HELD) ** 2
-          for (const point of [middle(second, third), third]) miss += 4 * Math.min(fromLine(point, grip, stick) - HELD, 0) ** 2
-          miss += 2e-7 * (a * a + s * s + b * b + c * c)
-          if (miss < best) {
-            best = miss
-            chosen = [base, b * step, c * step]
-          }
-        }
-      }
-    }
-  }
-  thumb[0].quaternion.copy(chosen[0])
-  // A joint's turn is after its parent's: the axis stays the rest pose's.
-  thumb[1].quaternion.setFromAxisAngle(flex, chosen[1])
-  thumb[2].quaternion.setFromAxisAngle(flex, chosen[2])
-}
-
 export class Person {
   readonly view = new Group()
   private readonly arms: [Arm, Arm]
   private readonly spine: Bone[]
   private readonly neck: Bone[]
 
-  private constructor(model: Object3D) {
+  constructor(model: Object3D) {
     const bones = new Map<string, Bone>()
     model.traverse((part) => {
       if ((part as Bone).isBone) bones.set(part.name, part as Bone)
@@ -266,7 +158,8 @@ export class Person {
       }
     })
     model.updateMatrixWorld(true)
-    this.arms = [new Arm(bones, 0), new Arm(bones, 1)]
+    const skin = skinOf(model)
+    this.arms = [new Arm(bones, skin, 0), new Arm(bones, skin, 1)]
     this.spine = ['spine04', 'spine03', 'spine02', 'spine01'].map((name) => bones.get(name) as Bone)
     this.neck = ['neck01', 'neck02', 'head'].map((name) => bones.get(name) as Bone)
     model.position.copy(STAND)

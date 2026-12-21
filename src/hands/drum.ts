@@ -26,9 +26,9 @@ export const STICK_LENGTH = 0.385
 export const STICK_RADIUS = 0.0105
 /** The stick to the face as it strikes. */
 const STRIKE = (30 * Math.PI) / 180
-/** How much further the wrist turns the stick up for a full stroke, and how far the hand rises. */
-const SWING = (54 * Math.PI) / 180
-const RISE = 0.085
+/** How much further a full stroke turns the stick up, and how far the hand rises with the forearm. */
+const SWING = (46 * Math.PI) / 180
+const RISE = 0.12
 
 /** Where a stroke lands, in the face's own axes: the upper half, left and right; the rim's upper corners. */
 export function landing(stroke: Stroke | null, hand: number, into = new Vector3()): Vector3 {
@@ -54,7 +54,7 @@ export function holdStick(reach: Reach, hand: number, pose: StickPose): StickPos
   const rim = (reach.from?.rim ? 1 : 0) * (1 - reach.across) + ((reach.to ?? reach.from)?.rim ? 1 : 0) * reach.across
   pose.tip.lerpVectors(from, to, reach.across).applyMatrix4(faceMatrix)
   // As it strikes: from below, a little from outside (less so reaching for the rim, which is out there).
-  const yaw = side * (0.42 - rim * 0.3)
+  const yaw = side * (0.55 - rim * 0.18)
   const flat = Math.cos(STRIKE)
   pose.direction
     .set(0, 0, 0)
