@@ -8,5 +8,5 @@
     "outDir": "lib/types",
     "paths": {}
   },
-  "include": ["src/index.ts", "src/vite-env.d.ts"]
+  "include": ["src/index.ts", "src/hands/index.ts", "src/vite-env.d.ts"]
 }

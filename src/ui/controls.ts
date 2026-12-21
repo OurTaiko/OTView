@@ -2,7 +2,7 @@
 // the time, the speed, the settings, fullscreen; the keys and the gestures on the picture; making
 // a video of the play. All of it is ordinary HTML over the canvas; the player draws nothing of it.
 
-import type { Player } from '../engine/player'
+import type { HandsMode, HandsView, Player } from '../engine/player'
 import type { Words } from './strings'
 
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2]
@@ -24,12 +24,18 @@ export type Settings = {
   offset: number
   stage: boolean
   don: boolean
+  /** How a recorded play's virtual hands are shown, and from where. */
+  hands: HandsMode
+  handsView: HandsView
   stats: boolean
   autoplay: boolean
   guideSeen: boolean
   /** Frames a second of an exported video. */
   videoFps: number
 }
+
+/** The order the hands' button goes through. */
+const HANDS_MODES: HandsMode[] = ['corner', 'full', 'off']
 
 /** The frame rates a video can be made at. */
 const VIDEO_FPS = [30, 60, 120]
@@ -44,6 +50,8 @@ const defaults: Settings = {
   offset: 0,
   stage: true,
   don: true,
+  hands: 'corner',
+  handsView: 'player',
   stats: false,
   autoplay: false,
   guideSeen: false,
@@ -74,6 +82,8 @@ const icons = {
   volume: 'M4 9.5v5h3.5L12 19V5L7.5 9.5H4zm11.5 2.5a4 4 0 0 0-2-3.5v7a4 4 0 0 0 2-3.5zm-2-7.6v2.1a6 6 0 0 1 0 11v2.1a8 8 0 0 0 0-15.2z',
   muted: 'M4 9.5v5h3.5L12 19V5L7.5 9.5H4zm15.3-.4-1.4-1.4L15.5 10l-2.4-2.3-1.4 1.4 2.4 2.4-2.4 2.4 1.4 1.4 2.4-2.4 2.4 2.4 1.4-1.4-2.4-2.4 2.4-2.4z',
   settings: 'M3 6h10v2H3zM17 6h4v2h-4zM13 4h2v6h-2zM3 11h4v2H3zM11 11h10v2H11zM7 9h2v6H7zM3 16h12v2H3zM19 16h2v2h-2zM15 14h2v6h-2z',
+  // Two sticks over a drum.
+  hands: 'M4.2 3.2 11 8.6l-1.1 1.5-6.9-5.3zm15.6 0L13 8.6l1.1 1.5 6.9-5.3zM12 10.5c4.6 0 8 1.5 8 3.6v2.8c0 2.2-3.4 3.9-8 3.9s-8-1.7-8-3.9v-2.8c0-2.1 3.4-3.6 8-3.6zm0 1.8c-3.6 0-6 1-6 1.8s2.4 1.8 6 1.8 6-1 6-1.8-2.4-1.8-6-1.8z',
   fullscreen: 'M5 5h5v2H7v3H5V5zm9 0h5v5h-2V7h-3V5zM5 14h2v3h3v2H5v-5zm12 0h2v5h-5v-2h3v-3z',
   shrink: 'M8 5h2v5H5V8h3V5zm6 0h2v3h3v2h-5V5zM5 14h5v5H8v-3H5v-2zm9 0h5v2h-3v3h-2v-5z',
 }
@@ -137,6 +147,7 @@ export class Controls {
   private readonly volumeButton = el('button')
   private readonly volumeSlider = el('input')
   private readonly rateButton = el('button', 'otp-rate')
+  private readonly handsButton = el('button')
   private readonly fullButton = el('button')
   private readonly menu = el('div', 'otp-menu')
   private readonly panel = el('div', 'otp-panel')
@@ -161,6 +172,9 @@ export class Controls {
   private resumeAfterWheel = 0
   private wheelWasPlaying = false
   private routeField: HTMLElement | null = null
+  /** What is about the hands: shown for a recorded play. */
+  private handsFields: HTMLElement[] = []
+  private readonly handsSelect = el('select')
 
   constructor(
     private readonly root: HTMLElement,
@@ -222,11 +236,19 @@ export class Controls {
     }
     const settings = button(el('button'), icons.settings, w.settings)
     settings.addEventListener('click', () => this.toggle(this.panel))
+    button(this.handsButton, icons.hands, w.hands)
+    this.handsButton.hidden = true
+    this.handsButton.addEventListener('click', () => {
+      const s = this.settings
+      s.hands = HANDS_MODES[(HANDS_MODES.indexOf(s.hands) + 1) % HANDS_MODES.length]
+      this.apply()
+      this.flash(`${w.hands} · ${this.handsWord(s.hands)}`)
+    })
     button(this.fullButton, icons.fullscreen, w.fullscreen)
     this.fullButton.addEventListener('click', () => this.fullscreen())
 
     const row = el('div', 'otp-row')
-    row.append(this.playButton, restart, this.time, el('div', 'otp-spacer'), volume, this.rateButton, settings, this.fullButton)
+    row.append(this.playButton, restart, this.time, el('div', 'otp-spacer'), volume, this.rateButton, this.handsButton, settings, this.fullButton)
     this.bar.append(this.progress, row)
     this.buildPanel()
     this.buildGuide()
@@ -324,6 +346,35 @@ export class Controls {
 
     toggle('stage', w.stage)
     toggle('don', w.don)
+    const choice = (select: HTMLSelectElement, label: string, values: readonly (readonly [string, string])[], chosen: string, choose: (value: string) => void) => {
+      for (const [value, name] of values) {
+        const option = el('option', '', name)
+        option.value = value
+        select.append(option)
+      }
+      select.value = chosen
+      select.setAttribute('aria-label', label)
+      select.addEventListener('change', () => {
+        choose(select.value)
+        this.apply()
+      })
+      const row = field(label, select)
+      row.hidden = true
+      this.handsFields.push(row)
+    }
+    choice(this.handsSelect, w.hands, (['off', 'corner', 'full'] as const).map((mode) => [mode, this.handsWord(mode)]), s.hands, (mode) => (s.hands = mode as HandsMode))
+    choice(
+      el('select'),
+      w.handsView,
+      [
+        ['player', w.viewPlayer],
+        ['shoulder', w.viewShoulder],
+        ['side', w.viewSide],
+        ['cabinet', w.viewCabinet],
+      ],
+      s.handsView,
+      (view) => (s.handsView = view as HandsView),
+    )
     toggle('stats', w.stats)
     toggle('autoplay', w.autoplay)
     const help = el('button', 'otp-link', w.help)
@@ -343,6 +394,11 @@ export class Controls {
       last.append(video)
     }
     this.panel.append(last)
+  }
+
+  private handsWord(mode: HandsMode): string {
+    const w = this.words
+    return mode === 'off' ? w.handsOff : mode === 'corner' ? w.handsCorner : w.handsFull
   }
 
   private buildExport(): void {
@@ -561,6 +617,8 @@ export class Controls {
     writeSettings(s)
     this.stats.hidden = !s.stats
     this.volumeSlider.value = String(s.muted ? 0 : s.volume)
+    this.handsSelect.value = s.hands
+    this.handsButton.setAttribute('aria-pressed', String(s.hands !== 'off'))
     this.volumeButton.innerHTML = svg(s.muted || s.volume === 0 ? icons.muted : icons.volume)
     if (!player) return
     player.setSpread(s.spread)
@@ -568,6 +626,7 @@ export class Controls {
     player.setLead(s.offset)
     player.setVisible('stage', s.stage)
     player.setVisible('don', s.don)
+    player.setHands(s.hands, s.handsView)
   }
 
   private setVolume(volume: number): void {
@@ -617,6 +676,8 @@ export class Controls {
     }
     if (state.blocked && !state.playing) this.setNote(w.blocked)
     else if (this.note.textContent === w.blocked) this.setNote('')
+    this.handsButton.hidden = !state.hands
+    for (const row of this.handsFields) row.hidden = !state.hands
     const full = document.fullscreenElement !== null
     this.fullButton.innerHTML = svg(full ? icons.shrink : icons.fullscreen)
     this.fullButton.title = full ? w.exitFullscreen : w.fullscreen

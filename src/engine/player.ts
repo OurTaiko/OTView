@@ -7,6 +7,8 @@
 // kusudama, what the game's HUD has over all of these (the balloon and its counter, the notes
 // flying to the gauge, the points added), and the score rank's badge.
 //
+// Over all of it, in a corner or instead of it, a recorded play's virtual hands (hands.ts).
+//
 // A play runs on past its end (the core's, END_AFTER after its last note) for as long as the
 // ending of its crown takes, the song fading out under it, as the game's play scene does.
 //
@@ -20,6 +22,7 @@ import { Core, type ChartInfo, type Frame, type Result, type Side } from './core
 import { DonActor, type Don, type DonState } from './don'
 import { Effects } from './effects'
 import { Ending, RankBadge, crownOf, endingHeard } from './finale'
+import { HandsFigure, type Hands, type HandsMode, type HandsView } from './hands'
 import { DESIGN_H, DESIGN_W, type Fonts, LANE_TOP, Lane } from './lane'
 import { Painter } from './painter'
 import { PlateFigure, type Nameplate } from './plate'
@@ -27,6 +30,8 @@ import { Skin, comboVoice, sounds } from './skin'
 import { Transport, type Volumes } from './transport'
 import { VideoWriter, type Video } from './video'
 
+export { handsViews } from './hands'
+export type { HandPress, Hands, HandsMode, HandsView } from './hands'
 export { nameplateFrame } from './plate'
 export type { Nameplate } from './plate'
 export type { Video } from './video'
@@ -60,6 +65,12 @@ export type PlayerOptions = {
    * or taken away later with setDon; without one the lane is shown without a Don.
    */
   don?: Don | null
+  /**
+   * Makes the virtual hands (`createHands` of `otview/hands`): asked once, when a recorded play is
+   * first to be shown with them (setHands). They are the player's from then on, and go with it.
+   * Without it there are none.
+   */
+  hands?: () => Promise<Hands>
 }
 
 export type Chart = {
@@ -88,6 +99,8 @@ export type PlayerState = {
   route: number
   /** The browser will not let the page be heard until it is clicked. */
   blocked: boolean
+  /** The play can be shown with virtual hands: it was recorded, and the page can make them. */
+  hands: boolean
   /** What the whole play comes to (known from the start: the chart plays itself, or the play was recorded). */
   result: Result | null
 }
@@ -128,6 +141,8 @@ export class Player {
   private readonly front = new Container()
   private readonly endingLayer = new Container()
   private readonly rankLayer = new Container()
+  /** Beside the scene, not in it: the scene is what the cabinet's screen shows. */
+  private readonly handsLayer = new Container()
   private rank: RankBadge | null = null
   private ending: Ending | null = null
   private readonly transport: Transport
@@ -162,6 +177,11 @@ export class Player {
   private hearing: Promise<unknown> | null = null
   /** A video is being made: the screen's frames are not drawn. */
   private exporting = false
+  private hands: HandsFigure | null = null
+  /** The hands while they are made (and after); null until they are first wanted, or if that failed. */
+  private handsMade: Promise<void> | null = null
+  private handsMode: HandsMode = 'off'
+  private handsView: HandsView = 'player'
 
   private constructor(
     private readonly app: Application,
@@ -170,7 +190,7 @@ export class Player {
   ) {
     this.transport = new Transport(options.mute ?? false)
     this.scene.addChild(this.base.view, this.behind, this.shade.view, this.middle, this.endingLayer, this.plateLayer, this.front, this.rankLayer)
-    app.stage.addChild(this.scene)
+    app.stage.addChild(this.scene, this.handsLayer)
   }
 
   /** Puts a canvas into `host` (which it fills) and fetches the skin. */
@@ -291,6 +311,7 @@ export class Player {
       rate: this.transport.rate,
       route: this.route,
       blocked: this.blocked,
+      hands: this.options.hands !== undefined && (this.core?.info.replay ?? false),
       result: this.result,
     }
   }
@@ -349,6 +370,8 @@ export class Player {
     this.listen()
     this.settle(core.info.begin)
     this.backdrop?.restart()
+    this.hands?.hands.play(core.presses())
+    this.placeHands()
     this.changed()
     return core.info
   }
@@ -542,6 +565,39 @@ export class Player {
     this.dirty = true
   }
 
+  /**
+   * How a recorded play's virtual hands are shown: not at all, in the picture's corner, or as the
+   * whole picture with the lane on the cabinet's screen; and from where. A chart playing itself
+   * has none (nothing says which hand strikes).
+   */
+  setHands(mode: HandsMode, view: HandsView = this.handsView): void {
+    this.handsMode = mode
+    this.handsView = view
+    this.placeHands()
+  }
+
+  private placeHands(): void {
+    const { core } = this
+    const mode = core?.info.replay ? this.handsMode : 'off'
+    this.hands?.setMode(mode, this.handsView)
+    if (mode !== 'off') this.handsMade ??= this.makeHands()
+    this.dirty = true
+  }
+
+  private async makeHands(): Promise<void> {
+    if (!this.options.hands) return
+    try {
+      const hands = await this.options.hands()
+      if (this.destroyed) return hands.dispose()
+      this.hands = new HandsFigure(hands)
+      this.handsLayer.addChild(this.hands.view)
+      if (this.core) hands.play(this.core.presses())
+      this.placeHands()
+    } catch (error) {
+      console.warn('The virtual hands could not be loaded; the play goes on without them.', error)
+    }
+  }
+
   /** The canvas changed size, or something else that needs a frame while paused. */
   redraw(): void {
     this.dirty = true
@@ -608,7 +664,7 @@ export class Player {
           this.advance()
         }
         this.draw(true)
-        app.renderer.render(app.stage)
+        this.render()
         await writer.frame(i / fps, 1 / fps)
         onProgress?.((i + 1) / (frames + 1))
       }
@@ -647,6 +703,7 @@ export class Player {
     if (this.hearing) waits.push(this.hearing)
     if (this.don && this.donShown) waits.push(until(() => this.don?.ready ?? true))
     if (this.plate) waits.push(until(() => this.plate?.ready ?? true))
+    if (this.handsMade && this.core?.info.replay && this.handsMode !== 'off') waits.push(this.handsMade)
     if (this.rank) waits.push(this.rank.want())
     if (this.ending) waits.push(this.ending.want())
     await Promise.race([Promise.all(waits), until(() => false)])
@@ -666,7 +723,7 @@ export class Player {
     this.tickedAt = real
     this.step()
     this.draw()
-    this.app.renderer.render(this.app.stage)
+    this.render()
     this.dirty = false
     this.measure(real, performance.now() - started)
     this.drawnAt = real
@@ -753,6 +810,33 @@ export class Player {
     this.rank?.draw(this.clock)
   }
 
+  /**
+   * The picture onto the canvas. With the hands it is made twice where the cabinet's screen is in
+   * sight: the lane alone, which the screen shows (read off the canvas at once, while it still
+   * holds it), then the picture with the hands in it.
+   */
+  private render(): void {
+    const { app, hands, core } = this
+    if (hands && core && hands.view.visible) {
+      const { x, y } = this.scene.position
+      const scale = this.scene.scale.x
+      this.handsLayer.position.set(x, y)
+      this.handsLayer.scale.set(scale)
+      let screen: HTMLCanvasElement | null = null
+      this.scene.visible = true
+      if (hands.hands.showsScreen) {
+        this.handsLayer.visible = false
+        app.renderer.render(app.stage)
+        this.handsLayer.visible = true
+        screen = app.canvas
+      }
+      hands.draw(Math.min(this.transport.time, this.end), scale * this.ratio(), screen)
+      // Under the hands filling the picture nothing of the scene is seen.
+      this.scene.visible = !hands.fills
+    } else this.scene.visible = true
+    app.renderer.render(app.stage)
+  }
+
   private measure(real: number, spent: number): void {
     const times = this.frameTimes
     times.push(real)
@@ -769,6 +853,7 @@ export class Player {
     this.backdrop?.destroy()
     this.don?.destroy()
     this.plate?.destroy()
+    this.hands?.destroy()
     this.sized?.disconnect()
     // the picture's box, which `create` put into the host
     const frame = this.app.canvas.parentElement

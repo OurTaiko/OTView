@@ -1,7 +1,7 @@
 # OTView
 
 太鼓谱面的**网页播放器**：像视频播放器那样，给它谱面和音频的地址就播，有回放记录就播那次游玩；自带进度条、倍速和设置，
-背景、舞台、3D 咚和小伙伴都有，还能把整局导出成视频文件。不接入游玩（不能敲），也不走 Unity 播放器（`OurTaikoView_Web`）那套 `ourtaiko-view` 协议。
+背景、舞台、3D 咚和小伙伴都有，回放还能看虚拟手元（一个 3D 的人在机台前按记录打鼓），也能把整局导出成视频文件。不接入游玩（不能敲），也不走 Unity 播放器（`OurTaikoView_Web`）那套 `ourtaiko-view` 协议。
 
 两种用法：
 
@@ -30,6 +30,7 @@
 | 读谱 | `src/chart/` | C# TJAParser（`Runtime/`）的 TypeScript 版：读行、解析、谱面模型、规范文本与内容哈希、真打配点、音符下的文字、轨道位置。只有播放用得到的部分，没有编辑器那一侧 |
 | 判定 | `src/play/` | 游戏 `PlaySession` 的 TypeScript 版：判定窗口、长音符、Kadon、Ad-Lib、地雷、分歧条件、真打计分、魂槽、练习起点、回放记录。回放要和游戏判得一样，所以整套都在 |
 | 引擎 | `src/engine/` | 不知道页面长什么样。`core.ts` 把一张谱和它的一次游玩带到任意时间；`player.ts` 把各样拼起来；`transport.ts` 是唯一的时钟（Web Audio）；`lane.ts`、`effects.ts` 画轨道和特效；`backdrop.ts`、`otanim.ts` 画背景与舞台（游戏的 `.otanim`）；`don.ts`、`don/` 决定咚做什么动作、站在哪，并把它的画布放进场景；咚本身不在这里，是页面传进来的（见下） |
+| 虚拟手元 | `src/hands/`、`src/engine/hands.ts` | 回放里每次击打由一个 3D 的人打出来（three.js）。`motion.ts` 由记录算出每只手的动作（单独的击打用手臂，连续交互时逐渐改用手腕；同一只手极快的两下认作滚奏、kd 或 dk，画成一次挥棒打两下，界线在 `ROLLS`），`drum.ts` 是鼓面和棒的位置，`person.ts` 是人（手臂、身体），`grip.ts` 是握棒，`cabinet.ts`、`art.ts` 是机台；`engine/hands.ts` 把它的画布放进画面。包的另一个入口 `otview/hands` |
 | 控制条 | `src/ui/` | 控制条、设置、快捷键、手势、三种语言；全是盖在画布上的普通 HTML |
 | 包的入口 | `src/index.ts` | 包对外给的东西：`Player`、`Controls`、`wordsFor`、`Don` 等 |
 | 本仓库的页面 | `src/main.ts`、`src/page/`、`index.html` | 读地址参数、取谱面和音频、做一只咚传给播放器。不进包 |
@@ -71,6 +72,12 @@
   这些动画是游戏 `Generated/Clips/*.anim` 里逐帧的阶梯曲线，`pnpm sync:skin` 把它们烘成 `skin/Clips/*.json`
   （`src/engine/clip.ts` 读），按当前时间取帧，所以和屏幕刷新率、导出帧率无关。结束动画的图在打开谱面时
   就在后台下载，只下这一局用到的那套（失败、合格各约 0.3 MB，全连约 1.2 MB，全良约 1.5 MB）。
+- **虚拟手元只演回放，击打全部来自记录。** 记录里每次输入有时间和键位（左咔、左咚、右咚、右咔），所以哪只手、什么时候、
+  打鼓面还是鼓边都是真的；两次击打之间手怎么抬、抬多高是按间隔编的，记录里没有。动作是时间的纯函数（先由整份记录排好每只手的
+  击打，再按当前时间取姿势），所以会提前抬棒，跳转、暂停、倍速和导出都一致。同一侧 12 毫秒内的两次输入算一下。谱面自己演奏时
+  没有左右手的数据，所以没有手元。
+  握棒按模型的皮肤算：棒斜穿掌心，拇指和食指捏住作支点，其余三指包住，抬起时松开一点；载入时算一次。三档：画面右下角的小窗、全画面（谱面放在机台的屏幕上）、关；四个视角。
+  全画面时一帧画两次谱面场景：先画一次给机台屏幕当贴图，再画最终画面。人站在左边（1P）的鼓前。
 - 倍速会连音高一起变（Web Audio 的缓冲播放就是这样）。
 - 回放记录里的游玩选项（流速、镜像等）按记录应用；页面的倍速只是观看速度，不改判定。
 
@@ -124,9 +131,9 @@ pnpm build
 pnpm build:lib
 ```
 
-产物在 `lib/`（不进 Git）：`index.js`、`style.css` 和类型。里面没有页面、没有咚、没有 three.js；`pixi.js` 和
+产物在 `lib/`（不进 Git）：`index.js`、`style.css` 和类型。里面没有页面、没有咚；three.js 只有 `lib/hands.js` 引用，也不打进去；`pixi.js` 和
 `mediabunny`（导出视频用，只在导出时动态加载）留给使用方打包。
-包里除了 `lib/` 还有 `skin/`：使用方把这个文件夹原样放到自己能访问的地址下（`<assets>skin/`），把 `assets` 告诉播放器。
+包里除了 `lib/` 还有 `skin/` 和虚拟手元的 `hands/`：使用方把这两个文件夹原样放到自己能访问的地址下（`<assets>skin/`、`<assets>hands/`，不用手元的可以不放后一个），把 `assets` 告诉播放器。
 舞台和字体不在包里。网站那边大致这样用：
 
 ```ts
@@ -157,6 +164,19 @@ player.setNameplate(plate)
 // 导出视频（控制条里也有）：逐帧画出来，返回文件
 const video = await player.exportVideo({ fps: 60, onProgress: (done) => {}, signal }) // { blob, type, extension, duration }
 ```
+
+回放的虚拟手元是另一个入口 `otview/hands`，要 three.js（可选的 peer 依赖，0.186 起），第一次要显示时才去取：
+
+```ts
+const player = await Player.create(host, {
+  assets, // 包里的 hands/ 也要放在它下面：<assets>hands/（约 1.1 MB）
+  hands: async () => (await import('otview/hands')).createHands({ assets }),
+})
+player.setHands('corner', 'player') // 'off' | 'corner' | 'full'；视角 'player' | 'shoulder' | 'side' | 'cabinet'
+```
+
+给了 `hands`，打开回放时控制条上就有它的按钮，设置里有显示方式和视角（默认小窗、第一人称），`Controls` 会自己调 `setHands`。
+不给就没有，其余不变。做出来的手元归播放器，`player.destroy()` 会一起销毁。
 
 离开页面时 `controls.destroy()`、`player.destroy()`，再 `don.dispose()`（咚和名牌是网站的，播放器不销毁它们）。
 
@@ -198,9 +218,11 @@ pnpm test
 ## 还没有的
 
 - 咚的动作只有网站动作文件里的 52 个；游戏后来加的（彩球等）和动作自带的表情，要等网站那边换上新的动作文件并读表情轨。
-- 歌词、背景视频（`BGMOVIE`）、双人谱面的 2P 一侧。
+- 歌词、背景视频（`BGMOVIE`）、双人谱面的 2P 一侧（虚拟手元也总是站在 1P 的鼓前）。
 
 ## 许可
 
 GPL-3.0-or-later（与 TJAParser 和游戏相同）。本仓库里没有 OurTaikoNet 的代码；本仓库的页面在构建时读它的咚
 （AGPL-3.0-or-later），所以构建出来的页面（`dist/`）里有那部分，包（`lib/`）里没有。
+
+`hands/player.glb` 由 MakeHuman 的 CC0 素材生成，出处见 [hands/README.md](hands/README.md)。机台是照照片自己建的，没有用官方的角色、商标或图案。
