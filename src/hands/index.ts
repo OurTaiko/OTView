@@ -47,7 +47,7 @@ export type HandsOptions = {
 /** `near`: nothing closer than this is drawn. */
 type Shot = { from: [number, number, number]; to: [number, number, number]; fov: number; near?: number }
 
-const cabinet: Shot = { from: [1.5, 1.72, 2.35], to: [-0.05, 1.13, -0.1], fov: 44 }
+const cabinet: Shot = { from: [1.85, 1.85, 3.05], to: [-0.08, 1.24, -0.12], fov: 42 }
 /**
  * Where the camera stands for each view, and what it looks at: with the cabinet's screen in sight,
  * and close on the drum, for a small picture beside the lane itself.
@@ -94,7 +94,7 @@ class ThreeHands implements Hands {
     this.canvas = renderer.domElement
     const { scene } = this
     scene.background = new Color(0x28242e)
-    scene.fog = new Fog(0x28242e, 3.6, 7.5)
+    scene.fog = new Fog(0x28242e, 4.4, 8.3)
     const pmrem = new PMREMGenerator(renderer)
     const room = new RoomEnvironment()
     scene.environment = pmrem.fromScene(room, 0.04).texture

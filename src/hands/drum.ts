@@ -7,7 +7,7 @@ import { varied, type Reach, type Stroke } from './motion'
 /** How far the face looks up from facing the person. */
 const TILT = (42 * Math.PI) / 180
 /** The seats' drums beside the middle of the cabinet. */
-export const DRUM_X = 0.31
+export const DRUM_X = 0.385
 /** The skin's flat part, and out to where it turns down over the rim. */
 export const FACE_RADIUS = 0.212
 export const RIM_RADIUS = 0.232

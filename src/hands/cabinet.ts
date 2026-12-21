@@ -1,18 +1,18 @@
-// The arcade cabinet, built here from its photographs and its published size (1.27 m wide, 0.97 m
-// deep, 2.06 m tall): two drums lying back on their stands on a red and white chest, the screen
-// behind them between two bars of light, and the cut-out boards around it. Not a copy: the
-// proportions are the cabinet's, what is printed on it is ours (art.ts).
+// The arcade cabinet, built here from its photographs, its published size (1.27 m wide, 0.97 m
+// deep) and the proportions of a model of it: two drums lying back on carved cradles on a red and
+// white chest, a desk for the player's card between them, the screen behind between two paper lamps,
+// and the cut-out boards around it. Not a copy: the shapes are the cabinet's, what is printed on it
+// is ours (art.ts).
 
 import {
   type BufferGeometry,
   BoxGeometry,
   CanvasTexture,
+  CatmullRomCurve3,
   CircleGeometry,
   Color,
   CylinderGeometry,
   DoubleSide,
-  ExtrudeGeometry,
-  Float32BufferAttribute,
   Group,
   InstancedMesh,
   LatheGeometry,
@@ -23,253 +23,485 @@ import {
   MeshStandardMaterial,
   PlaneGeometry,
   RingGeometry,
-  Shape,
   SphereGeometry,
   SRGBColorSpace,
   type Texture,
   TorusGeometry,
+  TubeGeometry,
   Vector2,
   Vector3,
 } from 'three'
-import { chestArt, consoleArt, glowArt, lacquerArt, panelArt, sideArt, signArt, speakerArt, type Marks } from './art'
-import { DRUM_X, FACE_RADIUS, RIM_RADIUS, STICK_LENGTH, STICK_RADIUS, centre, faceMatrix, landing } from './drum'
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import {
+  cardArt,
+  chestArt,
+  clothArt,
+  deskArt,
+  flankArt,
+  glowArt,
+  housingArt,
+  lacquerArt,
+  lampArt,
+  nameArt,
+  readerArt,
+  sideArt,
+  signArt,
+  skinArt,
+  slopeArt,
+  speakerArt,
+  touchArt,
+  voiceArt,
+  type CutOut,
+  type Marks,
+} from './art'
+import { DRUM_X, FACE_RADIUS, RIM_RADIUS, STICK_LENGTH, STICK_RADIUS, centre, faceMatrix, landing, out } from './drum'
+import { along, extrude, laid, mirrored, ribbon, sheet, slab, solid, type Point } from './shapes'
 
-const WIDTH = 1.27
 const CHEST_TOP = 0.56
-const CHEST_FRONT = 0.03
+const CHEST_BOTTOM = 0.088
+const CHEST_FRONT = 0.094
 const CHEST_BACK = -0.8
+/** The chest's plan: round corners before, cut ones behind. */
+const CHEST = mirrored([
+  ...along((path) => {
+    path.moveTo(0, CHEST_FRONT)
+    path.lineTo(0.435, CHEST_FRONT)
+    path.bezierCurveTo(0.55, CHEST_FRONT, 0.635, 0.01, 0.635, -0.106)
+    path.lineTo(0.635, -0.6)
+  }, 16),
+  [0.435, CHEST_BACK],
+  [0, CHEST_BACK],
+])
+/** Its top swells out under each drum. */
+const TOP = mirrored([
+  ...along((path) => {
+    path.moveTo(0, 0.112)
+    path.lineTo(0.105, 0.112)
+    path.bezierCurveTo(0.15, 0.112, 0.152, 0.186, 0.212, 0.186)
+    path.bezierCurveTo(0.27, 0.186, 0.45, 0.142, 0.517, 0.118)
+    path.bezierCurveTo(0.605, 0.082, 0.648, 0.005, 0.648, -0.105)
+    path.lineTo(0.648, -0.607)
+  }, 16),
+  [0.442, -0.814],
+  [0, -0.814],
+])
+/** The front of the housing, and the foot of the slope under it. */
+const HOUSING = { front: -0.572, bottom: 0.93, top: 1.728 }
+const SLOPE = { front: -0.39, bottom: CHEST_TOP + 0.024, top: 0.9 }
 /** The screen: 32 inches, 16:9. */
 const SCREEN = { width: 0.708, height: 0.398, y: 1.385, z: -0.555 }
+
+/** How deep a drum is behind its face, and its widest. */
+const DRUM_DEPTH = 0.355
+const BELLY = 0.256
 
 /** How long a struck place is lit. */
 const GLOW = 0.16
 
-const extrude = (shape: Shape, depth: number, bevel = 0) =>
-  new ExtrudeGeometry(shape, { depth, curveSegments: 20, bevelEnabled: bevel > 0, bevelSize: bevel, bevelThickness: bevel, bevelSegments: 3 })
-
-/** The texture laid over a flat shape's bounding box, whatever the shape. */
-function laid(geometry: BufferGeometry): BufferGeometry {
-  geometry.computeBoundingBox()
-  const box = geometry.boundingBox
-  if (!box) return geometry
-  const at = geometry.getAttribute('position')
-  const uv: number[] = []
-  for (let i = 0; i < at.count; i++) uv.push((at.getX(i) - box.min.x) / (box.max.x - box.min.x), (at.getY(i) - box.min.y) / (box.max.y - box.min.y))
-  return geometry.setAttribute('uv', new Float32BufferAttribute(uv, 2))
-}
-
-function roundedBox(width: number, depth: number, r: number): Shape {
-  const [x, y] = [width / 2, depth]
-  const shape = new Shape()
-  shape.moveTo(-x, y)
-  shape.lineTo(-x, r)
-  shape.quadraticCurveTo(-x, 0, -x + r, 0)
-  shape.lineTo(x - r, 0)
-  shape.quadraticCurveTo(x, 0, x, r)
-  shape.lineTo(x, y)
-  shape.closePath()
-  return shape
-}
-
-/** A cut-out like a cloud: round lobes along a path of points. */
-function cloud(points: readonly (readonly [number, number])[]): Shape {
-  const shape = new Shape()
-  shape.moveTo(points[0][0], points[0][1])
-  for (let i = 1; i <= points.length; i++) {
-    const [ax, ay] = points[i - 1]
-    const [bx, by] = points[i % points.length]
-    // Each lobe bulges to the outside of the path, which runs clockwise.
-    const [dx, dy] = [bx - ax, by - ay]
-    const out = 0.42
-    shape.bezierCurveTo(ax - dy * out, ay + dx * out, bx - dy * out, by + dx * out, bx, by)
-  }
-  return shape
-}
-
 type Lit = { material: MeshBasicMaterial; strength: number }
+type At = readonly [number, number, number]
 
 export class Cabinet {
   readonly view = new Group()
   /** Struck places of the left drum by the game's key: left ka, left don, right don, right ka. */
   private readonly lit: Lit[] = []
-  private readonly bars: MeshStandardMaterial
+  private readonly lamps: MeshStandardMaterial
   private readonly screen: MeshBasicMaterial
   private picture: CanvasTexture | null = null
   private readonly skin = new Group()
   private readonly owned = new Set<{ dispose(): void }>()
+  private readonly white = this.paint(0xf1ede5, 0.45)
+  private readonly red = this.paint(0xc92f22, 0.32)
+  private readonly dark = this.paint(0x1b1a1d, 0.5)
+  private readonly gold = this.paint(0xd9a63a, 0.35, 0.5)
+  private readonly steel = this.paint(0x9a9ca2, 0.35, 0.8)
 
   constructor(marks: Marks) {
-    const own = <T extends { dispose(): void }>(thing: T) => {
-      this.owned.add(thing)
-      return thing
-    }
-    const paint = (color: number, roughness = 0.6, metalness = 0) => own(new MeshStandardMaterial({ color, roughness, metalness }))
-    const printed = (map: Texture, roughness = 0.5) => own(new MeshStandardMaterial({ map: own(map), roughness }))
-    const add = (geometry: BufferGeometry, material: Material | Material[], x = 0, y = 0, z = 0, to: Group = this.view) => {
-      const mesh = new Mesh(own(geometry), material)
-      mesh.position.set(x, y, z)
-      mesh.castShadow = mesh.receiveShadow = true
-      to.add(mesh)
-      return mesh
-    }
-
-    const white = paint(0xf3f0ea, 0.45)
-    const red = paint(0xc8281c, 0.4)
-    const dark = paint(0x1b1a1d, 0.5)
-    const gold = paint(0xd9a63a, 0.35, 0.5)
-    const steel = paint(0x9a9ca2, 0.35, 0.8)
-
-    // ---- the chest ----
-    const depth = CHEST_FRONT - CHEST_BACK
-    const slab = (height: number, y: number, grow: number, material: Material) => {
-      const mesh = add(extrude(roundedBox(WIDTH + grow * 2, depth + grow, 0.09), height), material, 0, y + height, CHEST_FRONT + grow)
-      mesh.rotation.x = Math.PI / 2
-      mesh.scale.y = -1
-      return mesh
-    }
-    // (turned over by the scale: both sides are drawn)
-    for (const material of [white, red, dark]) material.side = DoubleSide
-    slab(CHEST_TOP - 0.13, 0.09, 0, white)
-    slab(0.035, 0.075, 0.006, red)
-    slab(0.045, CHEST_TOP - 0.045, 0.01, red)
-    slab(0.006, CHEST_TOP, 0.002, dark)
-    for (const [side, mark, colour] of [[-1, marks.play, '#e23d25'], [1, marks.net, '#5a3c9c']] as const) {
-      add(new PlaneGeometry(0.44, 0.37), printed(chestArt(mark, colour)), side * 0.325, 0.3125, CHEST_FRONT + 0.002)
-    }
-    // The coin door between them.
-    add(new BoxGeometry(0.17, 0.4, 0.012), white, 0, 0.31, CHEST_FRONT)
-    add(new BoxGeometry(0.17, 0.004, 0.014), steel, 0, 0.29, CHEST_FRONT)
-    add(new BoxGeometry(0.05, 0.12, 0.016), dark, 0.025, 0.41, CHEST_FRONT + 0.001)
-    for (const y of [0.42, 0.2]) add(new CylinderGeometry(0.012, 0.012, 0.012, 16), steel, -0.045, y, CHEST_FRONT + 0.006).rotation.x = Math.PI / 2
-    for (const x of [-0.5, 0.5]) for (const z of [CHEST_FRONT - 0.08, CHEST_BACK + 0.1]) add(new CylinderGeometry(0.038, 0.038, 0.03, 20), dark, x, 0.038, z).rotation.z = Math.PI / 2
-
-    // The nets the sticks wait in, on the chest's front.
-    const net = own(new MeshBasicMaterial({ color: 0xb8281e, wireframe: true, transparent: true, opacity: 0.55 }))
-    for (const [x, colour] of [[-0.545, 0xe2b878], [0.1, 0x2f66b0]] as const) {
-      const wood = paint(colour, 0.6)
-      for (const [dx, dz] of [[-0.016, 0], [0.016, 0.004]]) add(new CylinderGeometry(STICK_RADIUS, STICK_RADIUS, STICK_LENGTH, 10), wood, x + dx, 0.34, CHEST_FRONT + 0.035 + dz)
-      const bag = add(new CylinderGeometry(0.036, 0.034, 0.32, 14, 18, true), net, x, 0.31, CHEST_FRONT + 0.036)
-      bag.castShadow = false
-      add(new TorusGeometry(0.037, 0.0035, 8, 24), red, x, 0.47, CHEST_FRONT + 0.036).rotation.x = Math.PI / 2
-    }
-
-    // ---- the back: the screen's housing ----
-    add(new BoxGeometry(0.86, 1.14, 0.22), [white, white, white, white, printed(panelArt()), white], 0, CHEST_TOP + 0.57, SCREEN.z - 0.125)
-    add(new BoxGeometry(SCREEN.width + 0.075, SCREEN.height + 0.085, 0.024), red, 0, SCREEN.y, SCREEN.z - 0.013)
-    add(new BoxGeometry(SCREEN.width + 0.02, SCREEN.height + 0.02, 0.008), dark, 0, SCREEN.y, SCREEN.z + 0.0005)
+    const lamp = this.own(lampArt())
+    this.lamps = this.own(new MeshStandardMaterial({ map: lamp, emissiveMap: lamp, emissive: 0xffffff, emissiveIntensity: 0.62, roughness: 0.5, side: DoubleSide }))
     // Dark until the lane's picture comes.
-    this.screen = own(new MeshBasicMaterial({ color: 0x15100e, toneMapped: false }))
-    const glass = add(new PlaneGeometry(SCREEN.width, SCREEN.height), this.screen, 0, SCREEN.y, SCREEN.z + 0.006)
-    glass.castShadow = glass.receiveShadow = false
-    // The camera over the screen.
-    add(new CylinderGeometry(0.017, 0.017, 0.012, 24), dark, 0, SCREEN.y + 0.268, SCREEN.z - 0.012).rotation.x = Math.PI / 2
-
-    this.bars = own(new MeshStandardMaterial({ color: 0xffffff, emissive: 0xffffff, emissiveIntensity: 0.9, roughness: 0.4 }))
+    this.screen = this.own(new MeshBasicMaterial({ color: 0x15100e, toneMapped: false }))
+    this.chest(marks)
+    this.desk(marks)
+    this.housing()
+    this.boards(marks)
+    const drums = this.drumParts()
     for (const side of [-1, 1]) {
-      const bar = add(new BoxGeometry(0.05, 0.86, 0.03), this.bars, side * 0.462, 1.33, SCREEN.z - 0.02)
-      bar.castShadow = false
-      add(new BoxGeometry(0.012, 0.9, 0.034), gold, side * 0.494, 1.33, SCREEN.z - 0.02)
+      this.pocket(side)
+      this.drum(side, drums)
     }
-
-    // ---- the boards ----
-    const board = (shape: Shape, art: Texture, x: number, y: number, z: number) => {
-      const mesh = add(laid(extrude(shape, 0.012)), [printed(art, 0.42), white], x, y, z)
-      mesh.castShadow = false
-      return mesh
-    }
-    const sign = board(
-      cloud([[-0.62, 0.02], [-0.7, 0.22], [-0.56, 0.4], [-0.34, 0.5], [-0.1, 0.56], [0.1, 0.56], [0.34, 0.5], [0.56, 0.4], [0.7, 0.22], [0.62, 0.02], [0.3, 0.0], [-0.3, 0.0]]),
-      signArt(marks),
-      0, 1.745, SCREEN.z - 0.01,
-    )
-    sign.scale.set(0.92, 0.88, 1)
-    for (const side of [-1, 1]) {
-      const outline: [number, number][] = [[0.02, 0.0], [0.1, -0.02], [0.24, 0.03], [0.31, 0.19], [0.32, 0.4], [0.31, 0.6], [0.24, 0.78], [0.02, 0.82]]
-      // Clockwise on either side.
-      const points = side > 0 ? [...outline].reverse() : outline.map(([x, y]) => [-x, y] as [number, number])
-      board(cloud(points), sideArt(side > 0), side * 0.47, 0.9, SCREEN.z - 0.035)
-      // The sound drums on the boards' shoulders.
-      const drum = new Group()
-      const body = own(new MeshStandardMaterial({ color: 0xf2eee6, roughness: 0.5 }))
-      add(new CylinderGeometry(0.082, 0.095, 0.13, 32), body, 0, 0, 0, drum).rotation.x = Math.PI / 2
-      add(new CircleGeometry(0.074, 32), printed(speakerArt(side > 0 ? '#3f9fa8' : '#d8552e')), 0, 0, 0.0665, drum)
-      drum.position.set(side * 0.6, 1.665, SCREEN.z + 0.06)
-      drum.rotation.set(0.25, side * -0.3, 0)
-      this.view.add(drum)
-    }
-
-    // ---- between the drums ----
-    const desk = add(new BoxGeometry(0.19, 0.3, 0.05), [red, red, red, red, printed(consoleArt()), red], 0, CHEST_TOP + 0.13, -0.24)
-    desk.rotation.x = -0.75
-
-    // ---- the drums ----
-    this.drum(add, own, printed, dark, steel, -1)
-    this.drum(add, own, printed, dark, steel, 1)
-    this.glows(own)
+    this.join()
+    this.glows((thing) => this.own(thing))
     this.view.add(this.skin)
   }
 
-  private drum(
-    add: (geometry: BufferGeometry, material: Material, x?: number, y?: number, z?: number, to?: Group) => Mesh,
-    own: <T extends { dispose(): void }>(thing: T) => T,
-    printed: (map: Texture, roughness?: number) => MeshStandardMaterial,
-    dark: Material,
-    steel: Material,
-    side: number,
-  ): void {
-    const drum = new Group()
-    // The lathe turns about y; the drum's y is out of its face.
-    drum.applyMatrix4(new Matrix4().multiplyMatrices(faceMatrix, new Matrix4().makeRotationX(Math.PI / 2)))
-    if (side > 0) drum.position.x = DRUM_X
-    const skin = own(new MeshStandardMaterial({ color: 0xe9d9b8, roughness: 0.75 }))
-    const profile = [new Vector2(0, 0), new Vector2(FACE_RADIUS, 0)]
-    for (let i = 1; i <= 8; i++) {
+  private own<T extends { dispose(): void }>(thing: T): T {
+    this.owned.add(thing)
+    return thing
+  }
+
+  private paint(color: number, roughness = 0.6, metalness = 0): MeshStandardMaterial {
+    return this.own(new MeshStandardMaterial({ color, roughness, metalness }))
+  }
+
+  private printed(map: Texture, roughness = 0.5): MeshStandardMaterial {
+    return this.own(new MeshStandardMaterial({ map: this.own(map), roughness }))
+  }
+
+  private add(geometry: BufferGeometry, material: Material | Material[], [x, y, z]: At = [0, 0, 0], to: Group = this.view): Mesh {
+    const mesh = new Mesh(this.own(geometry), material)
+    mesh.position.set(x, y, z)
+    mesh.castShadow = mesh.receiveShadow = true
+    to.add(mesh)
+    return mesh
+  }
+
+  /** Nothing of it moves: what is of one material is made one mesh, to be drawn at once. */
+  private join(): void {
+    this.view.updateMatrixWorld(true)
+    const alike = new Map<string, Mesh<BufferGeometry, Material>[]>()
+    this.view.traverse((part) => {
+      if (!(part instanceof Mesh) || part instanceof InstancedMesh || Array.isArray(part.material)) return
+      const kind = `${part.material.uuid} ${part.castShadow}`
+      alike.set(kind, [...(alike.get(kind) ?? []), part])
+    })
+    for (const parts of alike.values()) {
+      if (parts.length < 2) continue
+      const pieces = parts.map((part) => {
+        const piece = part.geometry.clone().applyMatrix4(part.matrixWorld)
+        if (!piece.index) piece.setIndex(Array.from({ length: piece.getAttribute('position').count }, (_, i) => i))
+        return piece
+      })
+      const whole = this.add(mergeGeometries(pieces), parts[0].material)
+      whole.castShadow = parts[0].castShadow
+      for (const piece of pieces) piece.dispose()
+      for (const part of parts) {
+        part.removeFromParent()
+        part.geometry.dispose()
+        this.owned.delete(part.geometry)
+      }
+    }
+  }
+
+  private chest(marks: Marks): void {
+    const { white, red, dark, steel } = this
+    this.add(slab(CHEST, CHEST_BOTTOM - 0.012, CHEST_TOP - CHEST_BOTTOM), white)
+    // What is printed goes round the front from corner to corner.
+    const front = CHEST.filter(([, z]) => z > -0.11).map(([x, z]): Point => [x * 1.0025, z + 0.0015])
+    const start = front.findIndex(([x], i) => x > 0 && (front[i + 1]?.[0] ?? 0) < 0)
+    // (the outline starts in the middle: from the left corner on)
+    this.add(sheet([...front.slice(start + 1), ...front.slice(0, start + 1)], CHEST_BOTTOM, CHEST_TOP - 0.014), this.printed(chestArt(marks), 0.42))
+    for (const side of [-1, 1]) {
+      const flank = this.add(new PlaneGeometry(0.46, CHEST_TOP - 0.014 - CHEST_BOTTOM), this.printed(flankArt(side < 0 ? marks.play : marks.net, side < 0 ? '#c9303f' : '#2f7fb8'), 0.42), [
+        side * 0.6365,
+        (CHEST_TOP - 0.014 + CHEST_BOTTOM) / 2,
+        -0.358,
+      ])
+      flank.rotation.y = (side * Math.PI) / 2
+    }
+    // The top: a red lip round dark wood.
+    this.add(slab(TOP, CHEST_TOP - 0.024, 0.03, 0.013), red)
+    const wood = deskArt()
+    this.add(laid(extrude(TOP.map(([x, z]): Point => [x * 0.985, -z * 0.985 - 0.004]), 0.001)).rotateX(-Math.PI / 2), this.printed(wood, 0.7), [0, CHEST_TOP + 0.0062, 0])
+
+    // The small screen that takes a card, and the slot under it.
+    const touch = new Group()
+    touch.position.set(0, CHEST_TOP - 0.092, CHEST_FRONT + 0.024)
+    touch.rotation.x = -0.12
+    this.add(extrude(rounded(0.176, 0.112, 0.008), 0.026, 0.005), dark, [0, 0, -0.013], touch)
+    const shining = this.own(new MeshStandardMaterial({ map: this.own(touchArt()), emissive: 0xffffff, emissiveIntensity: 0.55, roughness: 0.25 }))
+    shining.emissiveMap = shining.map
+    this.add(new PlaneGeometry(0.158, 0.094), shining, [0, 0.002, 0.0186], touch)
+    this.view.add(touch)
+    this.add(extrude(rounded(0.112, 0.022, 0.004), 0.012, 0.003), dark, [0, CHEST_TOP - 0.182, CHEST_FRONT + 0.002])
+    this.add(new BoxGeometry(0.086, 0.004, 0.002), steel, [0, CHEST_TOP - 0.182, CHEST_FRONT + 0.0175])
+
+    // Castors, turned a little each its own way.
+    for (const x of [-0.396, 0.396]) {
+      for (const z of [0.01, -0.7]) {
+        const castor = new Group()
+        castor.position.set(x, 0, z)
+        castor.rotation.y = 0.5 + x * z
+        this.add(new CylinderGeometry(0.037, 0.037, 0.028, 24), dark, [0, 0.037, 0], castor).rotation.z = Math.PI / 2
+        this.add(new CylinderGeometry(0.017, 0.017, 0.032, 16), steel, [0, 0.037, 0], castor).rotation.z = Math.PI / 2
+        for (const side of [-1, 1]) this.add(new BoxGeometry(0.004, 0.05, 0.034), steel, [side * 0.02, 0.054, 0], castor)
+        this.add(new BoxGeometry(0.06, 0.006, 0.06), steel, [0, 0.081, 0], castor)
+        this.view.add(castor)
+      }
+    }
+  }
+
+  /** Between the drums: where a card is laid, the speaker over it and the reader behind. */
+  private desk(marks: Marks): void {
+    const { red, gold, dark } = this
+    const top = CHEST_TOP + 0.007
+    this.add(slab([[-0.095, -0.12], [0.095, -0.12], [0.095, 0.045], [0.078, 0.074], [-0.078, 0.074], [-0.095, 0.045]], top, 0.014, 0.003), red)
+    const card = this.add(laid(extrude([[-0.09, 0.12], [0.09, 0.12], [0.09, -0.044], [0.075, -0.07], [-0.075, -0.07], [-0.09, -0.044]], 0.0006)), this.printed(cardArt(marks), 0.3), [0, top + 0.0142, 0])
+    card.rotation.x = -Math.PI / 2
+    // Both lean back, one before the other, on one body.
+    const lean = 0.78
+    this.add(solid([[-0.11, top], [-0.232, top + 0.114], [-0.24, top + 0.086], [-0.324, top + 0.17], [-0.332, top + 0.166], [-0.332, top]], 0.146), red)
+    const plate = (width: number, height: number, art: Texture, edge: Material, y: number, z: number) => {
+      const group = new Group()
+      group.position.set(0, y, z)
+      group.rotation.x = -lean
+      const shape = arched(width, height, 0.045)
+      this.add(extrude(shape, 0.014, 0.004), edge, [0, 0, -0.014], group)
+      const face = laid(extrude(arched(width - 0.006, height - 0.004, 0.043), 0.0006))
+      this.add(face, this.printed(art, 0.32), [0, 0, 0.0042], group)
+      this.view.add(group)
+      return group
+    }
+    const voice = plate(0.168, 0.176, voiceArt(), red, top + 0.014, -0.097)
+    this.add(new TorusGeometry(0.052, 0.003, 8, 40), dark, [0, 0.0955, 0.005], voice)
+    plate(0.15, 0.15, readerArt(), gold, top + 0.092, -0.21)
+  }
+
+  private housing(): void {
+    const { white, dark, gold, steel } = this
+    this.add(
+      solid([[SLOPE.front, CHEST_TOP], [SLOPE.front, SLOPE.bottom], [HOUSING.front, SLOPE.top], [HOUSING.front, HOUSING.bottom + 0.01], [CHEST_BACK, HOUSING.bottom + 0.01], [CHEST_BACK, CHEST_TOP]], 0.87),
+      white,
+    )
+    const rise = SLOPE.top - SLOPE.bottom
+    const run = SLOPE.front - HOUSING.front
+    const slope = this.add(new PlaneGeometry(0.866, Math.hypot(rise, run)), this.printed(slopeArt(), 0.45), [0, (SLOPE.top + SLOPE.bottom) / 2 + 0.001, (SLOPE.front + HOUSING.front) / 2 + 0.0015])
+    slope.rotation.x = -Math.atan2(run, rise)
+    this.add(
+      slab([[-0.635, HOUSING.front], [0.635, HOUSING.front], [0.635, -0.603], [0.435, CHEST_BACK], [-0.435, CHEST_BACK], [-0.635, -0.603]], HOUSING.bottom, HOUSING.top - HOUSING.bottom),
+      white,
+    )
+    this.add(new PlaneGeometry(0.87, HOUSING.top - HOUSING.bottom), this.printed(housingArt(), 0.45), [0, (HOUSING.top + HOUSING.bottom) / 2, HOUSING.front + 0.001])
+
+    // The screen in its frame, and the camera over it.
+    this.add(extrude(rounded(SCREEN.width + 0.07, SCREEN.height + 0.07, 0.014), 0.012, 0.004), gold, [0, SCREEN.y, SCREEN.z - 0.018])
+    this.add(extrude(rounded(SCREEN.width + 0.05, SCREEN.height + 0.05, 0.01), 0.014, 0.004), dark, [0, SCREEN.y, SCREEN.z - 0.014])
+    const glass = this.add(new PlaneGeometry(SCREEN.width, SCREEN.height), this.screen, [0, SCREEN.y, SCREEN.z + 0.006])
+    glass.castShadow = glass.receiveShadow = false
+    this.add(new CylinderGeometry(0.016, 0.019, 0.014, 24), dark, [0, SCREEN.y + 0.262, HOUSING.front + 0.007]).rotation.x = Math.PI / 2
+    this.add(new CylinderGeometry(0.008, 0.008, 0.004, 20), steel, [0, SCREEN.y + 0.262, HOUSING.front + 0.015]).rotation.x = Math.PI / 2
+
+    // The lamps: half round, folded like a paper lantern.
+    const folds = 24
+    const [bottom, top] = [1.008, 1.726]
+    const profile: Vector2[] = []
+    for (let i = 0; i <= folds * 6; i++) profile.push(new Vector2(0.088 + 0.008 * Math.sqrt(Math.abs(Math.sin((i * Math.PI) / 6))), bottom + ((top - bottom) * i) / (folds * 6)))
+    const lamp = this.own(new LatheGeometry(profile, 28, -Math.PI / 2, Math.PI))
+    const uv = lamp.getAttribute('uv')
+    for (let i = 0; i < uv.count; i++) uv.setY(i, uv.getY(i) * folds)
+    for (const side of [-1, 1]) {
+      const mesh = this.add(lamp, this.lamps, [side * 0.53, 0, HOUSING.front])
+      mesh.scale.z = 1.24
+      mesh.castShadow = false
+      for (const y of [bottom - 0.004, top + 0.004]) this.add(new CylinderGeometry(0.099, 0.099, 0.012, 32, 1, false, -Math.PI / 2, Math.PI), white, [side * 0.53, y, HOUSING.front]).scale.z = 1.24
+    }
+  }
+
+  private boards(marks: Marks): void {
+    const { white, dark, steel } = this
+    const board = ({ texture, outline }: CutOut, width: number, height: number, at: At) => {
+      const shape = outline.map(([x, y]): Point => [(x - 0.5) * width, y * height])
+      const mesh = this.add(laid(extrude(shape, 0.012, 0.0015), [-width / 2, 0], [width / 2, height]), [this.printed(texture, 0.38), white], at)
+      mesh.castShadow = false
+      return mesh
+    }
+    const plane = HOUSING.front + 0.14
+    for (const side of [-1, 1]) board(sideArt(side > 0, marks), 0.58, 1.06, [side * 0.642, 0.868, plane])
+    board(signArt(marks), 1.66, 0.644, [0, 1.892, plane + 0.02])
+
+    // The name leans forward under the sign, bowed like a scroll.
+    const bow: Point[] = []
+    for (let i = 0; i <= 16; i++) bow.push([0.21 * (1 - Math.cos((i / 16) * 1.2)) * 1.05, 0.275 * (i / 16) ** 0.9])
+    const name = this.add(sheet(bow.map(([z, y]): Point => [y, z]), -0.435, 0.435), this.printed(nameArt(), 0.4), [0, 1.73, HOUSING.front - 0.02])
+    // (a sheet stands: laid on its side, its length goes up and its picture is turned with it)
+    const { position, uv } = name.geometry.attributes
+    for (let i = 0; i < position.count; i++) {
+      const [y, x, z] = [position.getX(i), position.getY(i), position.getZ(i)]
+      position.setXYZ(i, x, y, z)
+      const [u, v] = [uv.getX(i), uv.getY(i)]
+      uv.setXY(i, v, u)
+    }
+    name.geometry.setIndex([...(name.geometry.index?.array ?? [])].reverse())
+    name.geometry.computeVertexNormals()
+    for (const side of [-1, 1]) this.add(new CylinderGeometry(0.009, 0.009, 0.5, 12), steel, [side * 0.42, HOUSING.top + 0.25, plane - 0.03])
+
+    // The sound drums on the housing's shoulders.
+    const barrel: Vector2[] = []
+    for (let i = 0; i <= 14; i++) barrel.push(new Vector2(0.084 + 0.018 * Math.sin((i / 14) * Math.PI) ** 0.8, -0.17 + (i / 14) * 0.15))
+    const [skin, holes] = [this.paint(0xe9e6e0, 0.6), this.printed(speakerArt(), 0.6)]
+    for (const side of [-1, 1]) {
+      const drum = new Group()
+      this.add(new LatheGeometry(barrel, 40), this.red, [0, 0, 0], drum)
+      this.add(new LatheGeometry([[0.087, -0.03], [0.0885, -0.004], [0.083, 0.004], [0.078, 0.005], [0, 0.005]].map(([x, y]) => new Vector2(x, y)), 40), skin, [0, 0, 0], drum)
+      this.add(new CircleGeometry(0.077, 40), holes, [0, 0.0056, 0], drum).rotation.x = -Math.PI / 2
+      this.add(new CircleGeometry(0.084, 32), dark, [0, -0.169, 0], drum).rotation.x = Math.PI / 2
+      drum.position.set(side * 0.524, 1.835, HOUSING.front + 0.1)
+      drum.rotation.set(Math.PI / 2 + 0.16, 0, side * -0.06)
+      this.view.add(drum)
+      this.add(new BoxGeometry(0.085, 0.045, 0.12), dark, [side * 0.524, HOUSING.top + 0.016, HOUSING.front + 0.005])
+    }
+  }
+
+  /** The pocket the sticks wait in, hung over the chest's edge. The left player has theirs in hand. */
+  private pocket(side: number): void {
+    const x = 0.43
+    // It hangs square to the edge, which runs askew there. From here on, z is out from the edge.
+    const i = TOP.findIndex(([at]) => at > x)
+    const [[ax, az], [bx, bz]] = [TOP[i - 1], TOP[i]]
+    const pocket = new Group()
+    pocket.position.set(side * x, 0, az + ((x - ax) / (bx - ax)) * (bz - az) + 0.013)
+    pocket.rotation.y = side * Math.atan2(az - bz, bx - ax)
+    this.view.add(pocket)
+    const cloth = (across: number, up: number) => {
+      const map = clothArt()
+      map.repeat.set(across, up)
+      return this.printed(map, 0.55)
+    }
+    const [grain, hem] = [cloth(50, 50), this.paint(0xc4402f, 0.6)]
+    const edge = CHEST_TOP + 0.0075
+    const strap: Point[] = [[-0.17, edge], [-0.018, edge], [-0.003, edge - 0.006], [0.003, edge - 0.018], [0.001, edge - 0.032], [-0.012, edge - 0.09], [-0.02, edge - 0.17]]
+    this.add(ribbon(strap, 0.078, 0.003), grain, [0, 0, 0], pocket)
+    for (const at of [-0.0415, 0.0415]) this.add(ribbon(strap, 0.007, 0.0045), hem, [at, 0, 0], pocket)
+    const bag: Vector2[] = []
+    for (let i = 0; i <= 8; i++) bag.push(new Vector2(0.041 * Math.sin((i / 8) * (Math.PI / 2)), 0.03 * (1 - Math.cos((i / 8) * (Math.PI / 2)))))
+    bag.push(new Vector2(0.044, 0.215))
+    const cup = cloth(14, 50)
+    cup.side = DoubleSide
+    const [foot, z] = [0.215, 0.026]
+    const sack = new LatheGeometry(bag, 32)
+    // The cloth's grain is as big all the way up.
+    const [at, uv] = [sack.getAttribute('position'), sack.getAttribute('uv')]
+    for (let i = 0; i < uv.count; i++) uv.setY(i, at.getY(i))
+    this.add(sack, cup, [0, foot, z], pocket)
+    this.add(new TorusGeometry(0.044, 0.004, 8, 32), hem, [0, foot + 0.215, z], pocket).rotation.x = Math.PI / 2
+    if (side < 0) return
+    const [wood, grip, cord] = [this.paint(0xdcae6c, 0.55), this.paint(0x2743b8, 0.5), this.paint(0x9a5a2c, 0.8)]
+    for (const [i, dx] of [-0.0145, 0.0145].entries()) {
+      const stick = new Group()
+      this.add(new CylinderGeometry(STICK_RADIUS, STICK_RADIUS, STICK_LENGTH, 14), grip, [0, 0, 0], stick)
+      this.add(new CylinderGeometry(STICK_RADIUS * 1.08, STICK_RADIUS * 1.08, 0.045, 14), wood, [0, STICK_LENGTH / 2, 0], stick)
+      this.add(new SphereGeometry(STICK_RADIUS * 1.08, 14, 8), wood, [0, STICK_LENGTH / 2 + 0.0225, 0], stick)
+      stick.position.set(dx, foot + 0.02 + STICK_LENGTH / 2, z + 0.006)
+      stick.rotation.set(0.05, 0, -dx * 1.6)
+      pocket.add(stick)
+      // The cord it is tied with, hanging before the pocket.
+      const [head, low] = [foot + STICK_LENGTH + 0.02, foot + 0.06 + i * 0.05]
+      const loop = new CatmullRomCurve3([[dx, head, 0.024], [dx * 1.5, head - 0.08, 0.038], [dx * 1.9, low + 0.06, 0.052], [0, low, 0.054], [-dx * 1.2, low + 0.07, 0.052], [-dx * 0.9, head - 0.09, 0.04], [-dx * 0.2, head - 0.02, 0.026]].map(([a, b, c]) => new Vector3(a, b, z + c)))
+      this.add(new TubeGeometry(loop, 60, 0.0024, 6), cord, [0, 0, 0], pocket)
+    }
+  }
+
+  /** What the two drums and their cradles are both made of. */
+  private drumParts() {
+    // Out of the face is up: a lathe turns about y. (its profile runs upwards for its faces to look out)
+    const rim = [new Vector2(RIM_RADIUS - 0.004, -0.074), new Vector2(RIM_RADIUS + 0.0035, -0.07), new Vector2(RIM_RADIUS + 0.003, -0.034), new Vector2(RIM_RADIUS + 0.0005, -0.03)]
+    for (let i = 8; i >= 0; i--) {
       const a = (i / 8) * (Math.PI / 2)
-      profile.push(new Vector2(FACE_RADIUS + (RIM_RADIUS - FACE_RADIUS) * Math.sin(a), -0.022 * (1 - Math.cos(a))))
+      rim.push(new Vector2(FACE_RADIUS + (RIM_RADIUS - FACE_RADIUS) * Math.sin(a), -0.022 * (1 - Math.cos(a))))
     }
-    profile.push(new Vector2(RIM_RADIUS + 0.002, -0.066), new Vector2(RIM_RADIUS - 0.003, -0.07))
-    // (a lathe's profile runs upwards for its faces to look out)
-    add(new LatheGeometry(profile.reverse(), 72), skin, 0, 0, 0, drum)
-    const body: Vector2[] = []
-    for (let i = 0; i <= 20; i++) {
-      const u = i / 20
-      body.push(new Vector2(0.222 + 0.036 * Math.sin(u * Math.PI) ** 0.8, -0.4 + u * 0.35))
+    // (on under the face, for no crack between the two)
+    rim.push(new Vector2(FACE_RADIUS - 0.01, -0.001))
+    const barrel: Vector2[] = [new Vector2(0.2, -DRUM_DEPTH - 0.004)]
+    for (let i = 0; i <= 24; i++) {
+      const u = i / 24
+      barrel.push(new Vector2(0.211 + (0.222 - 0.211) * u + (BELLY - 0.2165) * Math.sin(u * Math.PI) ** 0.85, -DRUM_DEPTH + u * (DRUM_DEPTH - 0.055)))
     }
-    const wood = printed(lacquerArt(), 0.28)
-    add(new LatheGeometry(body, 72), wood, 0, 0, 0, drum)
-    add(new CircleGeometry(0.224, 48), dark, 0, -0.399, 0, drum).rotation.x = Math.PI / 2
-    const tacks = new InstancedMesh(own(new SphereGeometry(0.0052, 10, 8)), dark, 56)
+    const hide = this.printed(skinArt(), 0.72)
+
+    // The cradle: the drum lies in its upper edge, which is the cut through the barrel where its
+    // back stands. Its foot and shoulders are carved.
+    const cut = { z: 0.012, lift: 0 }
+    cut.lift = centre.y + ((cut.z - centre.z) * out.y) / out.z - CHEST_TOP
+    const bed = (x: number) => cut.lift - (BELLY / out.z) * Math.sqrt(1 - (x / BELLY) ** 2) - 0.003
+    const half: Point[] = []
+    for (let i = 0; i <= 12; i++) half.push([(i / 12) * 0.186, bed((i / 12) * 0.186)])
+    half.push(
+      ...along((path) => {
+        const [x, y] = [0.186, bed(0.186)]
+        path.moveTo(x + 0.004, y + 0.008)
+        path.bezierCurveTo(x + 0.02, y + 0.014, x + 0.032, y - 0.004, x + 0.024, y - 0.024)
+        path.bezierCurveTo(x + 0.034, y - 0.06, x - 0.004, y - 0.086, x - 0.034, y - 0.092)
+        path.bezierCurveTo(x - 0.06, y - 0.1, x - 0.068, 0.062, x - 0.056, 0.05)
+        path.bezierCurveTo(x - 0.03, 0.05, x - 0.022, 0.034, x + 0.002, 0.034)
+        path.bezierCurveTo(x + 0.02, 0.034, x + 0.026, 0.022, x + 0.026, 0)
+        path.lineTo(0.09, 0)
+        path.quadraticCurveTo(0.05, 0.012, 0, 0.012)
+      }, 10),
+    )
+    return {
+      face: this.own(new CircleGeometry(FACE_RADIUS, 96)),
+      rim: this.own(new LatheGeometry(rim, 96)),
+      barrel: this.own(new LatheGeometry(barrel, 96)),
+      cradle: this.own(extrude(mirrored(half), 0.03, 0.006)),
+      hide,
+      leather: this.paint(0xe9e0ce, 0.7),
+      wood: this.printed(lacquerArt(), 0.3),
+      carved: this.paint(0xa9552c, 0.55),
+      worked: this.paint(0x8c4120, 0.6),
+      iron: this.paint(0x17161a, 0.38, 0.55),
+      at: cut.z,
+    }
+  }
+
+  private drum(side: number, parts: ReturnType<Cabinet['drumParts']>): void {
+    const { iron, carved, worked } = parts
+    const drum = new Group()
+    drum.applyMatrix4(new Matrix4().multiplyMatrices(faceMatrix, new Matrix4().makeRotationX(Math.PI / 2)))
+    drum.position.x = side * DRUM_X
+    this.add(parts.face, parts.hide, [0, 0, 0], drum).rotation.x = -Math.PI / 2
+    this.add(parts.rim, parts.leather, [0, 0, 0], drum)
+    this.add(parts.barrel, parts.wood, [0, 0, 0], drum)
+    this.add(new CircleGeometry(0.2, 48), this.dark, [0, -DRUM_DEPTH - 0.004, 0], drum).rotation.x = Math.PI / 2
+    // The cord the skin is drawn down with, and the tacks under it.
+    this.add(new TorusGeometry(RIM_RADIUS + 0.002, 0.0028, 8, 96), parts.leather, [0, -0.032, 0], drum).rotation.x = Math.PI / 2
+    const count = 44
+    const tacks = new InstancedMesh(this.own(new SphereGeometry(0.0072, 12, 8)), iron, count)
     const place = new Matrix4()
-    for (let i = 0; i < 56; i++) {
-      const a = (i / 56) * Math.PI * 2
-      tacks.setMatrixAt(i, place.makeTranslation(Math.cos(a) * (RIM_RADIUS + 0.0015), -0.05, Math.sin(a) * (RIM_RADIUS + 0.0015)))
+    for (let i = 0; i < count; i++) {
+      const a = (i / count) * Math.PI * 2
+      tacks.setMatrixAt(i, place.makeTranslation(Math.cos(a) * (RIM_RADIUS + 0.0022), -0.052, Math.sin(a) * (RIM_RADIUS + 0.0022)))
     }
     drum.add(tacks)
-    // The ring handles at its sides.
+    // The ring handles at its sides: a plate, a flower on it, the ring through its heart.
     for (const x of [-1, 1]) {
-      const plate = add(new BoxGeometry(0.016, 0.075, 0.07), dark, x * 0.256, -0.2, 0, drum)
-      plate.castShadow = false
-      add(new TorusGeometry(0.026, 0.005, 8, 24), steel, x * 0.268, -0.212, 0, drum).rotation.y = Math.PI / 2
+      const handle = new Group()
+      handle.position.set(x * (BELLY - 0.004), -0.19, 0)
+      handle.rotation.y = (x * Math.PI) / 2
+      this.add(extrude(rounded(0.108, 0.108, 0.006), 0.008, 0.002), iron, [0, 0, 0], handle)
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2
+        this.add(new SphereGeometry(0.0135, 12, 8), iron, [Math.cos(a) * 0.0235, Math.sin(a) * 0.0235, 0.012], handle).scale.z = 0.55
+      }
+      this.add(new SphereGeometry(0.0125, 16, 10), iron, [0, 0, 0.017], handle)
+      this.add(new TorusGeometry(0.026, 0.0042, 10, 32), iron, [0, -0.024, 0.024], handle).rotation.x = -0.18
+      drum.add(handle)
     }
     this.view.add(drum)
 
-    // The stand: two carved cradles across the drum.
-    const cradle = new Shape()
-    cradle.moveTo(-0.235, 0)
-    cradle.bezierCurveTo(-0.215, 0.045, -0.255, 0.06, -0.245, 0.115)
-    cradle.bezierCurveTo(-0.2, 0.125, -0.19, 0.1, -0.165, 0.092)
-    cradle.quadraticCurveTo(0, 0.012, 0.165, 0.092)
-    cradle.bezierCurveTo(0.19, 0.1, 0.2, 0.125, 0.245, 0.115)
-    cradle.bezierCurveTo(0.255, 0.06, 0.215, 0.045, 0.235, 0)
-    cradle.lineTo(0.1, 0)
-    cradle.quadraticCurveTo(0, 0.026, -0.1, 0)
-    cradle.closePath()
-    const rust = own(new MeshStandardMaterial({ color: 0x8c3a20, roughness: 0.5 }))
-    for (const [z, scale] of [[-0.075, 1], [-0.33, 0.8]] as const) {
-      const stand = add(extrude(cradle, 0.045, 0.006), rust, side * DRUM_X, CHEST_TOP + 0.006, z)
-      stand.scale.set(1, scale, 1)
+    const cradle = new Group()
+    cradle.position.set(side * DRUM_X, CHEST_TOP + 0.007, parts.at)
+    this.add(parts.cradle, carved, [0, 0, 0.006], cradle)
+    // Its carving: a boss in the middle, a scroll to either side.
+    const face = 0.043
+    const boss = this.add(new CylinderGeometry(0.0235, 0.0255, 0.008, 36), carved, [0, 0.042, face], cradle)
+    boss.rotation.x = Math.PI / 2
+    for (const [r, thick] of [[0.0245, 0.0026], [0.0165, 0.002]]) this.add(new TorusGeometry(r, thick, 8, 36), worked, [0, 0.042, face + 0.0035], cradle)
+    for (const turn of [-1, 1]) {
+      const scroll: Vector3[] = []
+      for (let i = 0; i <= 22; i++) {
+        const a = i * 0.42
+        const r = 0.021 * (1 - i / 26)
+        scroll.push(new Vector3(turn * (0.168 - Math.cos(a) * r), 0.128 + Math.sin(a) * r, face - 0.0005))
+      }
+      const stem = [[0.034, 0.03], [0.06, 0.024], [0.092, 0.036], [0.116, 0.07], [0.138, 0.098]].map(([x, y]) => new Vector3(turn * x, y, face - 0.0005))
+      this.add(new TubeGeometry(new CatmullRomCurve3([...stem, ...scroll]), 90, 0.0032, 6), worked, [0, 0, 0], cradle)
+      const leaf = [[0.034, 0.054], [0.054, 0.062], [0.066, 0.05], [0.06, 0.04]].map(([x, y]) => new Vector3(turn * x, y, face - 0.0005))
+      this.add(new TubeGeometry(new CatmullRomCurve3(leaf), 24, 0.0028, 6), worked, [0, 0, 0], cradle)
     }
-    for (const x of [-0.17, 0.17]) add(new BoxGeometry(0.05, 0.03, 0.3), rust, side * DRUM_X + x, CHEST_TOP + 0.02, -0.19)
+    this.view.add(cradle)
+    // The iron rest that carries its back.
+    const rest = CHEST_TOP + 0.006
+    this.add(solid([[-0.045, rest], [-0.045, rest + 0.028], [-0.16, rest + 0.012], [-0.19, rest + 0.012], [-0.23, rest + 0.05], [-0.262, rest + 0.05], [-0.262, rest]], 0.2, 0.003), this.dark, [side * DRUM_X, 0, 0])
   }
 
   /** The light on the struck places: spots on the skin, arcs along the rim. */
@@ -325,8 +557,8 @@ export class Cabinet {
       if (key === 0 || key === 3) blue = Math.max(blue, left)
       else red = Math.max(red, left)
     })
-    // The bars beside the screen take on the colour too, faintly.
-    this.bars.emissive.copy(WHITE).lerp(RED, red * 0.6).lerp(BLUE, blue * 0.6)
+    // The lamps beside the screen take on the colour too, faintly.
+    this.lamps.emissive.copy(WHITE).lerp(RED, red * 0.6).lerp(BLUE, blue * 0.6)
   }
 
   dispose(): void {
@@ -337,6 +569,33 @@ export class Cabinet {
     })
   }
 }
+
+/** A rectangle about the middle with round corners. */
+const rounded = (width: number, height: number, r: number): Point[] => {
+  const [x, y] = [width / 2, height / 2]
+  return mirrored([
+    [0, y],
+    ...along((path) => {
+      path.moveTo(x - r, y)
+      path.quadraticCurveTo(x, y, x, y - r)
+      path.lineTo(x, r - y)
+      path.quadraticCurveTo(x, -y, x - r, -y)
+    }, 6),
+    [0, -y],
+  ])
+}
+
+/** A plate standing on y = 0, round at its upper corners. */
+const arched = (width: number, height: number, r: number): Point[] =>
+  mirrored([
+    [0, height],
+    ...along((path) => {
+      path.moveTo(width / 2 - r, height)
+      path.quadraticCurveTo(width / 2, height, width / 2, height - r)
+      path.lineTo(width / 2, 0)
+    }, 10),
+    [0, 0],
+  ])
 
 const WHITE = new Color(0xffffff)
 const RED = new Color(0xff5a3a)
