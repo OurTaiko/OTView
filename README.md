@@ -225,4 +225,4 @@ pnpm test
 GPL-3.0-or-later（与 TJAParser 和游戏相同）。本仓库里没有 OurTaikoNet 的代码；本仓库的页面在构建时读它的咚
 （AGPL-3.0-or-later），所以构建出来的页面（`dist/`）里有那部分，包（`lib/`）里没有。
 
-`hands/player.glb` 由 MakeHuman 的 CC0 素材生成，出处见 [hands/README.md](hands/README.md)。机台是照照片和一个现成模型的比例自己建的（形状在 `cabinet.ts`，图案在 `art.ts` 里现画），仓库里没有那个模型的网格和贴图，也没有官方的角色、商标或图案。
+`hands/player.glb` 由 MakeHuman 的 CC0 素材生成，出处见 [hands/README.md](hands/README.md)。机台是照照片和真机说明书的尺寸自己建的（形状在 `cabinet.ts`，图案在 `art.ts` 里现画；细节参考过一个现成模型，仓库里没有它的网格和贴图），也没有官方的角色、商标或图案。

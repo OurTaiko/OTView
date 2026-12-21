@@ -176,7 +176,7 @@ describe('the stick', () => {
   }
   const strokes = strokesOf(presses)
 
-  it('strikes the skin or the rim, on its own side, at 28° to the face', () => {
+  it('strikes the skin or the rim, on its own side, at 26° to the face', () => {
     let struck = 0
     strokes.forEach((hand, side) => {
       for (const stroke of hand) {
@@ -188,7 +188,7 @@ describe('the stick', () => {
         if (stroke.rim) expect(far).toBeCloseTo(RIM_RADIUS, 4)
         else expect(far).toBeLessThan(FACE_RADIUS * 0.7)
         expect(Math.abs(at.z)).toBeLessThan(0.01)
-        expect(Math.asin(-direction.dot(out))).toBeCloseTo((28 * Math.PI) / 180, 4)
+        expect(Math.asin(-direction.dot(out))).toBeCloseTo((26 * Math.PI) / 180, 4)
         struck++
       }
     })

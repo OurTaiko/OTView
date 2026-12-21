@@ -4,30 +4,43 @@
 import { Matrix4, Vector3 } from 'three'
 import { varied, type Reach, type Stroke } from './motion'
 
-/** How far the face looks up from facing the person. */
-const TILT = (42 * Math.PI) / 180
+/** How far the faces look up, and outward from each other, as the cabinet's drawings have them. */
+export const TILT = (35 * Math.PI) / 180
+const SPLAY = (10 * Math.PI) / 180
 /** The seats' drums beside the middle of the cabinet. */
 export const DRUM_X = 0.385
 /** The skin's flat part, and out to where it turns down over the rim. */
 export const FACE_RADIUS = 0.212
 export const RIM_RADIUS = 0.232
 
-/** The face: its centre, right and up along it, and out of it. */
-export const centre = new Vector3(-DRUM_X, 0.955, 0)
-export const across = new Vector3(1, 0, 0)
-export const out = new Vector3(0, Math.sin(TILT), Math.cos(TILT))
-export const along = new Vector3().crossVectors(out, across)
-/** From the face's own axes (x across, y along, z out) to the world. */
-export const faceMatrix = new Matrix4().makeBasis(across, along, out).setPosition(centre)
+/** The turn about the upright of what faces a drum squarely: the left one's (-1) or the right one's (1). */
+export const turnOf = (side: number): number => side * SPLAY
+/** The centre of a face. */
+const centreOf = (side: number) => new Vector3(side * DRUM_X, 1.025, 0)
+/** From a face's own axes (x across, y along, z out) to the world. */
+export const faceOf = (side: number): Matrix4 =>
+  new Matrix4().makeRotationY(turnOf(side)).multiply(new Matrix4().makeRotationX(-TILT)).setPosition(centreOf(side))
+
+/** The face that is played, the left one: its centre, right and up along it, and out of it. */
+export const centre = centreOf(-1)
+export const faceMatrix = faceOf(-1)
+export const across = new Vector3()
+export const along = new Vector3()
+export const out = new Vector3()
+faceMatrix.extractBasis(across, along, out)
+
+/** A place before the played drum, by the drum's own right, up from the floor and out from under its face. */
+export const before = (right: number, up: number, away: number): Vector3 =>
+  new Vector3(right, 0, away).applyAxisAngle(new Vector3(0, 1, 0), turnOf(-1)).add(new Vector3(centre.x, up, centre.z))
 
 /** From the stick's tip to the middle of the hand, and to its other end. */
 export const GRIP = 0.262
 export const STICK_LENGTH = 0.385
 export const STICK_RADIUS = 0.0105
 /** The stick to the face as it strikes. */
-const STRIKE = (28 * Math.PI) / 180
+const STRIKE = (26 * Math.PI) / 180
 /** How much further a full stroke turns the stick up, and how far the hand rises with the forearm. */
-const SWING = (46 * Math.PI) / 180
+const SWING = (41 * Math.PI) / 180
 const RISE = 0.12
 /** How far a full stroke turns the stick outward: the forearm rolls as the hand goes up. */
 const OPEN = 0.3

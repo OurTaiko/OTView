@@ -372,7 +372,7 @@ function lettering(c: Context, text: string, x: number, y: number, size: number,
 
 export type Marks = { play: CanvasImageSource; net: CanvasImageSource }
 
-/** The board over everything, 1.7 × 0.66 m. */
+/** The board over everything, 1.26 × 0.49 m. */
 export function signArt({ play, net }: Marks): CutOut {
   return cutOut(2040, 792, 17, (c) => {
     // The two outer fans, and gold paper folded behind each drum.
@@ -489,7 +489,7 @@ export function nameArt(): Texture {
   })
 }
 
-/** A board beside the screen, 0.58 × 1.06 m: the right one, and its mirror with other colours. */
+/** A board beside the screen, 0.45 × 0.83 m: the right one, and its mirror with other colours. */
 export function sideArt(right: boolean, { play, net }: Marks): CutOut {
   const warm = !right
   return cutOut(812, 1484, 17, (c) => {
@@ -551,31 +551,34 @@ export function sideArt(right: boolean, { play, net }: Marks): CutOut {
 }
 
 /**
- * The front of the chest, 1.5 × 0.46 m, from one side's corner round to the other's: a panel under
+ * The front of the chest, 1.38 × 0.52 m, from one side's corner round to the other's: a panel under
  * each drum and the white doors between them.
  */
 export function chestArt({ play, net }: Marks): Texture {
-  return painted(2400, 736, (c) => {
+  const height = 900
+  return painted(2400, height, (c) => {
     const panel = (x0: number, x1: number, icon: CanvasImageSource, left: boolean) => {
       c.save()
       c.beginPath()
-      c.rect(x0, 0, x1 - x0, 736)
+      c.rect(x0, 0, x1 - x0, height)
       c.clip()
       const ground = c.createLinearGradient(left ? x1 : x0, 0, left ? x0 : x1, 0)
       for (const [at, colour] of [[0, '#cf2a1c'], [0.42, '#d8351f'], [0.47, '#ea7a25'], [0.7, '#ee8a28'], [0.75, '#f6bb2e'], [1, '#f9c93c']] as const) ground.addColorStop(at, colour)
       c.fillStyle = ground
-      c.fillRect(x0, 0, x1 - x0, 736)
+      c.fillRect(x0, 0, x1 - x0, height)
       const inner = left ? [x0 + (x1 - x0) * 0.5, x1] : [x0, x0 + (x1 - x0) * 0.5]
       const outer = left ? [x0, inner[0]] : [inner[1], x1]
-      if (left) lattice(c, inner[0], 0, inner[1], 736, 110, 'rgb(255 255 255 / 0.2)', 5)
+      if (left) lattice(c, inner[0], 0, inner[1], height, 110, 'rgb(255 255 255 / 0.2)', 5)
       else {
         c.save()
         c.beginPath()
-        c.rect(inner[0], 0, (inner[1] - inner[0]) * 0.92, 736)
+        c.rect(inner[0], 0, (inner[1] - inner[0]) * 0.92, height)
         c.clip()
-        waves(c, inner[0], 0, inner[1], 736, 60, ['#cf2a1c', '#d63520'], '#df5640')
+        waves(c, inner[0], 0, inner[1], height, 60, ['#cf2a1c', '#d63520'], '#df5640')
         c.restore()
       }
+      // What is on it is laid out about a middle of 368.
+      c.translate(0, height / 2 - 368)
       c.globalAlpha = 0.3
       fan(c, (outer[0] + outer[1]) / 2, 560, 250, left ? -0.3 : 0.3, ['#fff3c4', '#f7a23b'])
       c.globalAlpha = 1
@@ -607,9 +610,9 @@ export function chestArt({ play, net }: Marks): Texture {
     panel(1410, 2400, net, false)
     // The doors.
     c.fillStyle = '#eeeae2'
-    c.fillRect(990, 0, 420, 736)
+    c.fillRect(990, 0, 420, height)
     // Bands above and below, all the way round.
-    for (const y of [0, 642]) {
+    for (const y of [0, height - 94]) {
       c.fillStyle = '#d8351f'
       c.fillRect(0, y, 2400, 94)
       c.fillStyle = '#e2602f'
@@ -619,8 +622,8 @@ export function chestArt({ play, net }: Marks): Texture {
     // (the upper doors reach over the bands)
     c.strokeStyle = 'rgb(70 60 56 / 0.8)'
     c.lineWidth = 5
-    for (const [y, height] of [[14, 392], [418, 304]]) c.strokeRect(1010, y, 380, height)
-    for (const [x, y] of [[1034, 380], [1366, 380], [1034, 446], [1366, 446]]) screw(c, x, y, 7)
+    for (const [y, high] of [[14, 430], [456, 430]]) c.strokeRect(1010, y, 380, high)
+    for (const [x, y] of [[1034, 418], [1366, 418], [1034, 482], [1366, 482]]) screw(c, x, y, 7)
   })
 }
 
@@ -646,12 +649,12 @@ function grille(c: Context, x0: number, y0: number, x1: number, y1: number, step
   }
 }
 
-/** A side of the chest, 0.46 × 0.46 m: a mark in a ring over the name. */
+/** A side of the chest, 0.46 × 0.52 m: a mark in a ring over the name. */
 export function flankArt(icon: CanvasImageSource, ring: string): Texture {
-  return painted(736, 736, (c) => {
+  return painted(736, 826, (c) => {
     c.fillStyle = '#ece8df'
-    c.fillRect(0, 0, 736, 736)
-    for (const y of [0, 662]) {
+    c.fillRect(0, 0, 736, 826)
+    for (const y of [0, 752]) {
       c.fillStyle = '#d8351f'
       c.fillRect(0, y, 736, 74)
       c.fillStyle = '#e2602f'
@@ -668,45 +671,45 @@ export function flankArt(icon: CanvasImageSource, ring: string): Texture {
     c.roundRect(246, 42, 244, 44, 12)
     c.fill()
     c.beginPath()
-    c.arc(368, 322, 186, 0, Math.PI * 2)
+    c.arc(368, 360, 186, 0, Math.PI * 2)
     c.lineWidth = 12
     c.strokeStyle = ring
     c.stroke()
-    mark(c, icon, 368, 322, 168)
-    lettering(c, 'OurTaiko', 368, 540, 124, 600, '#ef3b22', [[40, '#d79a21'], [30, '#fff'], [15, '#7b1410']])
+    mark(c, icon, 368, 360, 168)
+    lettering(c, 'OurTaiko', 368, 610, 124, 600, '#ef3b22', [[40, '#d79a21'], [30, '#fff'], [15, '#7b1410']])
   })
 }
 
-/** The front of the housing round the screen, 0.87 × 0.8 m: white, with its seams and screws. */
+/** The front of the housing round the screen, 0.87 × 0.65 m: white, with its seams and screws. */
 export function housingArt(): Texture {
-  return painted(870, 800, (c) => {
+  return painted(870, 647, (c) => {
     c.fillStyle = '#e9e6df'
-    c.fillRect(0, 0, 870, 800)
+    c.fillRect(0, 0, 870, 647)
     c.globalAlpha = 0.5
-    for (let y = 0, row = 0; y < 880; y += 78, row++) for (let x = (row % 2) * 45; x < 960; x += 90) hexagon(c, x, y, 42, 'rgb(0 0 0 / 0)', '#d6d1c6', 4, Math.PI / 6)
+    for (let y = 0, row = 0; y < 720; y += 78, row++) for (let x = (row % 2) * 45; x < 960; x += 90) hexagon(c, x, y, 42, 'rgb(0 0 0 / 0)', '#d6d1c6', 4, Math.PI / 6)
     c.globalAlpha = 1
     c.strokeStyle = '#c9c5bc'
     c.lineWidth = 3
-    c.strokeRect(14, 14, 842, 772)
-    for (const x of [32, 300, 570, 838]) for (const y of [32, 768]) screw(c, x, y, 6)
-    for (const x of [32, 838]) for (const y of [280, 520]) screw(c, x, y, 6)
+    c.strokeRect(14, 14, 842, 619)
+    for (const x of [32, 300, 570, 838]) for (const y of [32, 615]) screw(c, x, y, 6)
+    for (const x of [32, 838]) for (const y of [226, 421]) screw(c, x, y, 6)
   })
 }
 
-/** The slope under the screen, 0.87 × 0.37 m, with the holes of its speaker. */
+/** The slope under the screen, 0.87 × 0.42 m, with the holes of its speaker. */
 export function slopeArt(): Texture {
-  return painted(870, 370, (c) => {
+  return painted(870, 418, (c) => {
     c.fillStyle = '#e9e6df'
-    c.fillRect(0, 0, 870, 370)
-    grille(c, 315, 40, 555, 300, 12, '#54504c')
+    c.fillRect(0, 0, 870, 418)
+    grille(c, 315, 40, 555, 340, 12, '#54504c')
     c.strokeStyle = '#c9c5bc'
     c.lineWidth = 3
-    c.strokeRect(12, 10, 846, 350)
-    for (const x of [32, 838]) for (const y of [30, 340]) screw(c, x, y, 6)
+    c.strokeRect(12, 10, 846, 398)
+    for (const x of [32, 838]) for (const y of [30, 388]) screw(c, x, y, 6)
   })
 }
 
-/** Where a card is laid, on the desk between the drums, 0.19 × 0.19 m. */
+/** Where a card is laid, on the desk between the drums, 0.17 × 0.16 m. */
 export function cardArt({ net }: Marks): Texture {
   return painted(456, 456, (c) => {
     waves(c, 0, 0, 456, 456, 50, ['#ee8a28', '#f3a93c', '#e2602f'], 'rgb(255 255 255 / 0.35)')
@@ -731,7 +734,7 @@ export function cardArt({ net }: Marks): Texture {
   })
 }
 
-/** The voice of the desk behind it, 0.17 × 0.17 m. */
+/** The voice of the desk behind it, 0.2 × 0.2 m. */
 export function voiceArt(): Texture {
   return painted(408, 408, (c) => {
     const ground = c.createLinearGradient(0, 0, 0, 408)
@@ -759,7 +762,7 @@ export function voiceArt(): Texture {
   })
 }
 
-/** The reader standing behind that, 0.15 × 0.15 m. */
+/** The reader standing behind that, 0.18 × 0.15 m. */
 export function readerArt(): Texture {
   return painted(360, 360, (c) => {
     waves(c, 0, 0, 360, 360, 44, ['#a9dcef', '#f7b9c9', '#c9b3e6', '#fbe08a'], 'rgb(255 255 255 / 0.65)')
@@ -885,7 +888,7 @@ export function lacquerArt(): Texture {
   })
 }
 
-/** The chest's top: dark wood, 1.3 × 1 m. */
+/** The chest's top: dark wood, 1.3 × 0.9 m. */
 export function deskArt(): Texture {
   return painted(1024, 768, (c) => {
     c.fillStyle = '#4b3022'

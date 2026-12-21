@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs'
 import { type Bone, Group, SkinnedMesh, Vector3 } from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { beforeAll, describe, expect, it } from 'vitest'
-import { GRIP, STICK_LENGTH, STICK_RADIUS, faceMatrix } from '../src/hands/drum'
+import { GRIP, STICK_LENGTH, STICK_RADIUS, faceMatrix, turnOf } from '../src/hands/drum'
 import { type Strokes, strokesOf } from '../src/hands/motion'
 import { Person } from '../src/hands/person'
 
@@ -158,7 +158,8 @@ describe('the grip', () => {
       person.view.updateMatrixWorld(true)
       for (const [side, letter] of [[-1, 'L'], [1, 'R']] as const) {
         const at = (name: string) => (person.view.getObjectByName(`${name}_${letter}`) as Bone).getWorldPosition(new Vector3())
-        const { x, z } = at('wrist').sub(at('lowerarm01'))
+        // From where the person faces, which is the drum.
+        const { x, z } = at('wrist').sub(at('lowerarm01')).applyAxisAngle(new Vector3(0, 1, 0), -turnOf(-1))
         const { x: across } = at('wrist').applyMatrix4(inFace)
         expect(Math.abs((Math.atan2(-side * x, -z) * 180) / Math.PI), `at ${time}`).toBeLessThan(30)
         // Both in front of the drum's own width.

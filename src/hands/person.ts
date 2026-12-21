@@ -16,11 +16,13 @@ import {
 } from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { Grip, skinOf } from './grip'
-import { DRUM_X, GRIP, STICK_LENGTH, STICK_RADIUS, holdStick, stickPose, type StickPose } from './drum'
+import { GRIP, STICK_LENGTH, STICK_RADIUS, before, holdStick, stickPose, turnOf, type StickPose } from './drum'
 import { reachAt, type Reach, type Strokes } from './motion'
 
-/** Where the person stands, in front of the left drum. */
-const STAND = new Vector3(-DRUM_X, 0, 0.565)
+/** Where the person stands, and turned how: square to the left drum. */
+const STAND = before(0, 0, 0.565)
+const TURN = turnOf(-1)
+const UP = new Vector3(0, 1, 0)
 const DOWN = new Vector3(0, -1, 0)
 
 /** A rotation that takes one direction and one normal beside it to another two. */
@@ -92,7 +94,7 @@ class Arm {
     // The fingers give as the stick goes up. The palm looks in and down: from above
     // the stick comes out between thumb and forefinger.
     const { through, direction: lying } = this.grip.hold(reach.lift, this.held)
-    const palm = new Vector3(-this.side * 0.82, -0.55, 0.05)
+    const palm = new Vector3(-this.side * 0.82, -0.55, 0.05).applyAxisAngle(UP, TURN)
     const held = turn(lying, this.grip.palm, direction, palm, new Quaternion())
     return { wrist: this.rest.wrist.clone().sub(through).applyQuaternion(held).add(grip), held }
   }
@@ -117,7 +119,7 @@ class Arm {
     line.normalize()
     const bent = (a * a + reachTo * reachTo - b * b) / (2 * reachTo)
     // The elbow hangs beside the body, a little back, so that the forearm comes from below.
-    const hang = new Vector3(side * 0.1, 0, 0.25).add(DOWN)
+    const hang = new Vector3(side * 0.1, 0, 0.25).applyAxisAngle(UP, TURN).add(DOWN)
     hang.addScaledVector(line, -hang.dot(line)).normalize()
     const elbow = shoulder.clone().addScaledVector(line, bent).addScaledVector(hang, Math.sqrt(Math.max(a * a - bent * bent, 0)))
     const upper = elbow.clone().sub(shoulder)
@@ -174,6 +176,7 @@ export class Person {
     this.spine = ['spine04', 'spine03', 'spine02', 'spine01'].map((name) => bones.get(name) as Bone)
     this.neck = ['neck01', 'neck02', 'head'].map((name) => bones.get(name) as Bone)
     model.position.copy(STAND)
+    model.rotation.y = TURN
     this.view.add(model, this.arms[0].stick, this.arms[1].stick)
   }
 
