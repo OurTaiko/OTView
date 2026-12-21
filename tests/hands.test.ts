@@ -176,7 +176,7 @@ describe('the stick', () => {
   }
   const strokes = strokesOf(presses)
 
-  it('strikes the skin or the rim, on its own side, at 30° to the face', () => {
+  it('strikes the skin or the rim, on its own side, at 28° to the face', () => {
     let struck = 0
     strokes.forEach((hand, side) => {
       for (const stroke of hand) {
@@ -188,11 +188,29 @@ describe('the stick', () => {
         if (stroke.rim) expect(far).toBeCloseTo(RIM_RADIUS, 4)
         else expect(far).toBeLessThan(FACE_RADIUS * 0.7)
         expect(Math.abs(at.z)).toBeLessThan(0.01)
-        expect(Math.asin(-direction.dot(out))).toBeCloseTo(Math.PI / 6, 4)
+        expect(Math.asin(-direction.dot(out))).toBeCloseTo((28 * Math.PI) / 180, 4)
         struck++
       }
     })
     expect(struck).toBe(presses.length)
+  })
+
+  it('points up the face, out to the rim, and opens outward as it is raised', () => {
+    /** Degrees in from straight up the face, as the player looks down on it. */
+    const inward = (hand: number, time: number) => {
+      const { direction } = holdStick(reachAt(strokes[hand], time), hand, stickPose())
+      const { x, y } = direction.clone().transformDirection(inFace)
+      return (Math.atan2(hand ? -x : x, y) * 180) / Math.PI
+    }
+    strokes.forEach((hand, side) => {
+      for (const { time, rim } of hand) {
+        if (rim) expect(inward(side, time)).toBeLessThan(-3)
+        else expect(inward(side, time)).toBeGreaterThan(4)
+        expect(Math.abs(inward(side, time))).toBeLessThan(12)
+      }
+      // Waiting high before the first.
+      expect(inward(side, hand[0].time - 0.12)).toBeLessThan(inward(side, hand[0].time) - 10)
+    })
   })
 
   it('never goes through the drum on its way', () => {

@@ -25,10 +25,12 @@ export const GRIP = 0.262
 export const STICK_LENGTH = 0.385
 export const STICK_RADIUS = 0.0105
 /** The stick to the face as it strikes. */
-const STRIKE = (30 * Math.PI) / 180
+const STRIKE = (28 * Math.PI) / 180
 /** How much further a full stroke turns the stick up, and how far the hand rises with the forearm. */
 const SWING = (46 * Math.PI) / 180
 const RISE = 0.12
+/** How far a full stroke turns the stick outward: the forearm rolls as the hand goes up. */
+const OPEN = 0.3
 
 type Landing = Pick<Stroke, 'rim' | 'n' | 'arm'>
 
@@ -48,10 +50,13 @@ export function landing(stroke: Landing | null, hand: number, into = new Vector3
   return into.set(side * Math.sin(angle) * RIM_RADIUS, Math.cos(angle) * RIM_RADIUS, 0.002)
 }
 
-/** How far the stick points in from straight up the face: less for the rim, which is further out; in a stream the wrist turns it between the two. */
+/**
+ * How far the stick points in from straight up the face, as a player's own camera shows it: the two
+ * lie almost side by side on the skin, and point a little outward to reach the rim.
+ */
 function inward(stroke: Landing | null): number {
   const arm = stroke?.arm ?? 1
-  return stroke?.rim ? mix(0.42, 0.37, arm) : mix(0.68, 0.55, arm)
+  return stroke?.rim ? mix(-0.08, -0.12, arm) : mix(0.16, 0.12, arm)
 }
 
 export type StickPose = { tip: Vector3; grip: Vector3; /** From the hand to the tip. */ direction: Vector3 }
@@ -67,7 +72,7 @@ export function holdStick(reach: Reach, hand: number, pose: StickPose): StickPos
   landing(reach.from ?? reach.to, hand, from)
   landing(reach.to ?? reach.from, hand, to)
   pose.tip.lerpVectors(from, to, reach.across).applyMatrix4(faceMatrix)
-  // As it strikes: from below, a little from outside.
+  // As it strikes.
   const yaw = side * mix(inward(reach.from ?? reach.to), inward(reach.to ?? reach.from), reach.across)
   const flat = Math.cos(STRIKE)
   pose.direction
@@ -76,11 +81,12 @@ export function holdStick(reach: Reach, hand: number, pose: StickPose): StickPos
     .addScaledVector(across, -flat * Math.sin(yaw))
     .addScaledVector(out, -Math.sin(STRIKE))
   pose.grip.copy(pose.tip).addScaledVector(pose.direction, -GRIP)
-  // Raised: the hand up and off the drum, the stick turned back by the wrist about the hand.
+  // Raised: the hand up and off the drum, the stick turned back and outward by the wrist about the hand.
   pose.grip.addScaledVector(out, reach.lift * RISE * 0.7)
   pose.grip.y += reach.lift * RISE * 0.6
   axis.crossVectors(pose.direction, out).normalize()
   pose.direction.applyAxisAngle(axis, reach.lift * SWING)
+  pose.direction.applyAxisAngle(out, -side * reach.lift * OPEN)
   pose.tip.copy(pose.grip).addScaledVector(pose.direction, GRIP)
   return pose
 }

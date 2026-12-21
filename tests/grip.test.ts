@@ -151,6 +151,23 @@ describe('the grip', () => {
     expect(Math.max(...fast.tips)).toBeGreaterThan(0.08)
   })
 
+  it('brings the forearms from below, not from the sides', () => {
+    const inFace = faceMatrix.clone().invert()
+    for (let time = 1; time < 3.5; time += 0.05) {
+      person.pose(strokes, time)
+      person.view.updateMatrixWorld(true)
+      for (const [side, letter] of [[-1, 'L'], [1, 'R']] as const) {
+        const at = (name: string) => (person.view.getObjectByName(`${name}_${letter}`) as Bone).getWorldPosition(new Vector3())
+        const { x, z } = at('wrist').sub(at('lowerarm01'))
+        const { x: across } = at('wrist').applyMatrix4(inFace)
+        expect(Math.abs((Math.atan2(-side * x, -z) * 180) / Math.PI), `at ${time}`).toBeLessThan(30)
+        // Both in front of the drum's own width.
+        expect(side * across).toBeGreaterThan(0.05)
+        expect(side * across).toBeLessThan(0.25)
+      }
+    }
+  })
+
   it('makes a roll between surfaces by the wrist, without the hand flying', () => {
     let [last, fastest]: [Vector3 | null, number] = [null, 0]
     for (let time = 9; time < 12.3; time += 0.002) {

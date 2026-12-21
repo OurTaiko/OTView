@@ -89,9 +89,10 @@ class Arm {
   /** Closes the fingers around the stick where the reach has it (`pose`); the hand's turn and its wrist. */
   private hold(reach: Reach, hand: number): { wrist: Vector3; held: Quaternion } {
     const { grip, direction } = holdStick(reach, hand, this.pose)
-    // The fingers give as the stick goes up. The palm looks down and in.
+    // The fingers give as the stick goes up. The palm looks in and down: from above
+    // the stick comes out between thumb and forefinger.
     const { through, direction: lying } = this.grip.hold(reach.lift, this.held)
-    const palm = new Vector3(-this.side * 0.62, -0.72, 0.05)
+    const palm = new Vector3(-this.side * 0.82, -0.55, 0.05)
     const held = turn(lying, this.grip.palm, direction, palm, new Quaternion())
     return { wrist: this.rest.wrist.clone().sub(through).applyQuaternion(held).add(grip), held }
   }
@@ -115,8 +116,8 @@ class Arm {
     const reachTo = Math.min(line.length(), (a + b) * 0.998)
     line.normalize()
     const bent = (a * a + reachTo * reachTo - b * b) / (2 * reachTo)
-    // The elbow hangs, a little out and back.
-    const hang = new Vector3(side * 0.55, 0, 0.25).add(DOWN)
+    // The elbow hangs beside the body, a little back, so that the forearm comes from below.
+    const hang = new Vector3(side * 0.1, 0, 0.25).add(DOWN)
     hang.addScaledVector(line, -hang.dot(line)).normalize()
     const elbow = shoulder.clone().addScaledVector(line, bent).addScaledVector(hang, Math.sqrt(Math.max(a * a - bent * bent, 0)))
     const upper = elbow.clone().sub(shoulder)
