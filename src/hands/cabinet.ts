@@ -287,7 +287,7 @@ export class Cabinet {
       // The rim's arc is the upper quarter of its side.
       const middle = hand ? Math.PI / 4 : (Math.PI * 3) / 4
       const mesh = new Mesh(own(rim ? new RingGeometry(FACE_RADIUS - 0.012, RIM_RADIUS + 0.012, 40, 1, middle - 0.62, 1.24) : new PlaneGeometry(0.24, 0.24)), material)
-      if (!rim) mesh.position.copy(landing({ time: 0, rim, n: 0 }, hand, at)).setZ(0)
+      if (!rim) mesh.position.copy(landing({ rim, n: 0, arm: 1 }, hand, at)).setZ(0)
       mesh.position.z = 0.0025
       mesh.renderOrder = 2
       this.skin.add(mesh)

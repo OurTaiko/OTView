@@ -5,8 +5,8 @@ import { readFileSync } from 'node:fs'
 import { type Bone, Group, SkinnedMesh, Vector3 } from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { beforeAll, describe, expect, it } from 'vitest'
-import { STICK_LENGTH, STICK_RADIUS } from '../src/hands/drum'
-import { strokesOf } from '../src/hands/motion'
+import { GRIP, STICK_LENGTH, STICK_RADIUS, faceMatrix } from '../src/hands/drum'
+import { type Strokes, strokesOf } from '../src/hands/motion'
 import { Person } from '../src/hands/person'
 
 /** The model without its pictures, which only a browser can read. */
@@ -120,9 +120,53 @@ describe('the grip', () => {
     }
   })
 
+  // Every kind of roll, hand after hand, eight swings of each.
+  const rolled = strokesOf(
+    [[2, 2], [3, 2], [2, 3], [3, 3]].flatMap((keys, kind) =>
+      Array.from({ length: 16 }, (_, i) => ({ time: 9 + kind * 0.8 + (i >> 1) * 0.1 + (i % 2) * 0.045, key: (i >> 1) % 2 ? keys[i % 2] : 3 - keys[i % 2] })),
+    ),
+  )
+
+  it('keeps the upper arm still in a stream, and the stick off the drum between its hits', () => {
+    const stream = strokesOf(Array.from({ length: 32 }, (_, i) => ({ time: 1 + i * 0.1, key: i % 2 ? 1 : 2 })))
+    const slow = strokesOf(Array.from({ length: 8 }, (_, i) => ({ time: 1 + i * 0.4, key: i % 2 ? 1 : 2 })))
+    const inFace = faceMatrix.clone().invert()
+    /** How far the upper arm swings (degrees) and the tip rises (metres). */
+    const swing = (hands: Strokes) => {
+      const [arm, tips]: [Vector3[], number[]] = [[], []]
+      for (let time = 2; time < 3.4; time += 0.01) {
+        person.pose(hands, time)
+        person.view.updateMatrixWorld(true)
+        const at = (name: string) => (person.view.getObjectByName(name) as Bone).getWorldPosition(new Vector3())
+        arm.push(at('lowerarm01_R').sub(at('upperarm01_R')))
+        tips.push(person.view.children[2].localToWorld(new Vector3(0, GRIP, 0)).applyMatrix4(inFace).z)
+      }
+      return { arm: (Math.max(...arm.map((a) => a.angleTo(arm[0]))) * 180) / Math.PI, tips }
+    }
+    const [fast, calm] = [swing(stream), swing(slow)]
+    expect(fast.arm).toBeLessThan(4)
+    expect(calm.arm).toBeGreaterThan(8)
+    expect(Math.min(...fast.tips)).toBeGreaterThan(-0.001)
+    // It is still a stroke, not a tremble.
+    expect(Math.max(...fast.tips)).toBeGreaterThan(0.08)
+  })
+
+  it('makes a roll between surfaces by the wrist, without the hand flying', () => {
+    let [last, fastest]: [Vector3 | null, number] = [null, 0]
+    for (let time = 9; time < 12.3; time += 0.002) {
+      person.pose(rolled, time)
+      person.view.updateMatrixWorld(true)
+      const wrist = (person.view.getObjectByName('wrist_R') as Bone).getWorldPosition(new Vector3())
+      if (last) fastest = Math.max(fastest, wrist.distanceTo(last) / 0.002)
+      last = wrist
+    }
+    expect(fastest).toBeLessThan(2)
+  })
+
   it('bends the wrist no further than a wrist goes', () => {
-    for (let time = 0; time < 4.5; time += 0.02) {
-      person.pose(strokes, time)
+    const stream = strokesOf(Array.from({ length: 24 }, (_, i) => ({ time: 5 + i * 0.13, key: [1, 2, 0, 3][i % 4] })))
+    for (let time = 0; time < 12.3; time += 0.02) {
+      person.pose(time < 4.5 ? strokes : time < 8.5 ? stream : rolled, time)
       for (const hand of [0, 1]) {
         const { back, aside } = measure(person, hand)
         expect(Math.abs(back), `back at ${time}`).toBeLessThan(45)

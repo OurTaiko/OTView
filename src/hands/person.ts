@@ -86,17 +86,27 @@ class Arm {
     this.stick.traverse((part) => void (part.castShadow = part.receiveShadow = true))
   }
 
+  /** Closes the fingers around the stick where the reach has it (`pose`); the hand's turn and its wrist. */
+  private hold(reach: Reach, hand: number): { wrist: Vector3; held: Quaternion } {
+    const { grip, direction } = holdStick(reach, hand, this.pose)
+    // The fingers give as the stick goes up. The palm looks down and in.
+    const { through, direction: lying } = this.grip.hold(reach.lift, this.held)
+    const palm = new Vector3(-this.side * 0.62, -0.72, 0.05)
+    const held = turn(lying, this.grip.palm, direction, palm, new Quaternion())
+    return { wrist: this.rest.wrist.clone().sub(through).applyQuaternion(held).add(grip), held }
+  }
+
   /** Puts the stick where the reach has it and the arm behind it; the shoulders are where they are. */
   follow(reach: Reach, hand: number): void {
     const { rest, side } = this
-    const { grip, direction } = holdStick(reach, hand, this.pose)
-    this.stick.position.copy(grip)
-    this.stick.quaternion.setFromUnitVectors(new Vector3(0, 1, 0), direction)
-    // The fingers give as the stick goes up. The palm looks down and in.
-    const { through, direction: lying } = this.grip.hold(reach.lift, this.held)
-    const palm = new Vector3(-side * 0.62, -0.72, 0.05)
-    const held = turn(lying, this.grip.palm, direction, palm, new Quaternion())
-    const wrist = rest.wrist.clone().sub(through).applyQuaternion(held).add(grip)
+    // Where the wrist is as the stick lies on the drum here, and where it is now.
+    const struck = this.hold({ ...reach, lift: 0 }, hand).wrist
+    const { wrist, held } = this.hold(reach, hand)
+    // What the arm does not make of the stroke the wrist does: it stays, and the hand turns about it.
+    const stays = struck.sub(wrist).multiplyScalar(1 - reach.arm)
+    wrist.add(stays)
+    this.stick.position.copy(this.pose.grip).add(stays)
+    this.stick.quaternion.setFromUnitVectors(new Vector3(0, 1, 0), this.pose.direction)
 
     const shoulder = this.upper[0].getWorldPosition(new Vector3())
     const line = wrist.clone().sub(shoulder)
@@ -175,7 +185,7 @@ export class Person {
   pose(strokes: Strokes, time: number): void {
     const reaches = strokes.map((hand) => reachAt(hand, time))
     // The body gives with the arms: down as they strike, towards the one that reaches.
-    const [left, right] = reaches.map(({ lift }) => lift)
+    const [left, right] = reaches.map(({ lift, arm }) => lift * arm)
     const lean = 0.03 + 0.012 * (1 - (left + right) / 2)
     const sway = (right - left) * 0.012
     const breath = Math.sin(time * 1.7) * 0.002

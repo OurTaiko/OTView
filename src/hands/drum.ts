@@ -30,13 +30,28 @@ const STRIKE = (30 * Math.PI) / 180
 const SWING = (46 * Math.PI) / 180
 const RISE = 0.12
 
-/** Where a stroke lands, in the face's own axes: the upper half, left and right; the rim's upper corners. */
-export function landing(stroke: Stroke | null, hand: number, into = new Vector3()): Vector3 {
+type Landing = Pick<Stroke, 'rim' | 'n' | 'arm'>
+
+const mix = (a: number, b: number, t: number) => a + (b - a) * t
+
+/**
+ * Where a stroke lands, in the face's own axes: the upper half, left and right; the rim's upper
+ * corners. In a stream (less `arm`) the two are nearer each other and hit after hit is at one spot.
+ */
+export function landing(stroke: Landing | null, hand: number, into = new Vector3()): Vector3 {
   const side = hand ? 1 : -1
-  const [a, b] = stroke ? [varied(stroke, hand, 0), varied(stroke, hand, 1)] : [0, 0]
-  if (!stroke?.rim) return into.set(side * (0.078 + a * 0.012), 0.062 + b * 0.014, STICK_RADIUS * 0.8)
-  const angle = ((46 + a * 5) * Math.PI) / 180
+  const arm = stroke?.arm ?? 1
+  const loose = mix(0.3, 1, arm)
+  const [a, b] = stroke ? [varied(stroke, hand, 0) * loose, varied(stroke, hand, 1) * loose] : [0, 0]
+  if (!stroke?.rim) return into.set(side * (mix(0.1, 0.078, arm) + a * 0.012), mix(0.085, 0.062, arm) + b * 0.014, STICK_RADIUS * 0.8)
+  const angle = ((mix(56, 46, arm) + a * 5) * Math.PI) / 180
   return into.set(side * Math.sin(angle) * RIM_RADIUS, Math.cos(angle) * RIM_RADIUS, 0.002)
+}
+
+/** How far the stick points in from straight up the face: less for the rim, which is further out; in a stream the wrist turns it between the two. */
+function inward(stroke: Landing | null): number {
+  const arm = stroke?.arm ?? 1
+  return stroke?.rim ? mix(0.42, 0.37, arm) : mix(0.68, 0.55, arm)
 }
 
 export type StickPose = { tip: Vector3; grip: Vector3; /** From the hand to the tip. */ direction: Vector3 }
@@ -51,10 +66,9 @@ export function holdStick(reach: Reach, hand: number, pose: StickPose): StickPos
   const side = hand ? 1 : -1
   landing(reach.from ?? reach.to, hand, from)
   landing(reach.to ?? reach.from, hand, to)
-  const rim = (reach.from?.rim ? 1 : 0) * (1 - reach.across) + ((reach.to ?? reach.from)?.rim ? 1 : 0) * reach.across
   pose.tip.lerpVectors(from, to, reach.across).applyMatrix4(faceMatrix)
-  // As it strikes: from below, a little from outside (less so reaching for the rim, which is out there).
-  const yaw = side * (0.55 - rim * 0.18)
+  // As it strikes: from below, a little from outside.
+  const yaw = side * mix(inward(reach.from ?? reach.to), inward(reach.to ?? reach.from), reach.across)
   const flat = Math.cos(STRIKE)
   pose.direction
     .set(0, 0, 0)

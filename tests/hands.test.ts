@@ -68,6 +68,29 @@ describe('reach', () => {
     expect(reachAt(only, 60).lift).toBeCloseTo(reachAt([], 0).lift, 6)
   })
 
+  it('plays a stream from the wrists, and what stands alone with the arm', () => {
+    const alternating = (from: number, gap: number, count: number) => Array.from({ length: count }, (_, i) => press(from + i * gap, i % 2 ? 1 : 2))
+    // Sixteenths at 150 BPM, a rest, then a hit on its own and slow ones.
+    const hands = strokesOf([...alternating(1, 0.1, 24), press(5, 1), ...alternating(6, 0.4, 6)])
+    const arms = hands.flat().sort((a, b) => a.time - b.time).map(({ arm }) => arm)
+    expect(arms[0]).toBe(1)
+    // Over a few hits, not at one.
+    for (let i = 1; i < 24; i++) expect(arms[i - 1] - arms[i]).toBeLessThan(0.3)
+    for (const arm of arms.slice(5, 24)) expect(arm).toBeLessThan(0.1)
+    for (const arm of arms.slice(24)) expect(arm).toBe(1)
+    let last = reachAt(hands[0], 0).arm
+    for (let t = 0.001; t < 9; t += 0.001) {
+      const { arm } = reachAt(hands[0], t)
+      expect(Math.abs(arm - last)).toBeLessThan(0.03)
+      last = arm
+    }
+  })
+
+  it('strikes big notes with both arms alike, however close the two hands are', () => {
+    const [left, right] = strokesOf(Array.from({ length: 8 }, (_, i) => [press(1 + i * 0.4, 1), press(1.01 + i * 0.4, 2)]).flat())
+    for (const { arm } of [...left, ...right]) expect(arm).toBe(1)
+  })
+
   it('raises a roll less than a slow beat', () => {
     expect(peakFor(0.05)).toBeLessThan(peakFor(0.15))
     expect(peakFor(0.15)).toBeLessThan(peakFor(0.4))
@@ -80,16 +103,77 @@ it('finds the last before a time', () => {
 })
 
 it('varies a stroke always the same way', () => {
-  const stroke = { time: 1, rim: false, n: 7 }
-  expect(varied(stroke, 0, 0)).toBe(varied({ ...stroke, time: 9 }, 0, 0))
+  const stroke = { n: 7 }
+  expect(varied(stroke, 0, 0)).toBe(varied({ n: 7 }, 0, 0))
   expect(varied(stroke, 0, 0)).not.toBe(varied(stroke, 1, 0))
   for (let n = 0; n < 200; n++) expect(Math.abs(varied({ ...stroke, n }, 1, 2))).toBeLessThanOrEqual(1)
+})
+
+describe('rolls', () => {
+  const kinds = (presses: Press[]) => strokesOf(presses).flatMap((hand) => hand.flatMap(({ roll }) => (roll ? [roll] : [])))
+  /** Keys one after another: L and R for the side, d and k for the surface. */
+  const line = (keys: string, ...gaps: number[]) => {
+    let time = 1
+    return keys.split(' ').map((key, i) => press((time += i ? gaps[(i - 1) % gaps.length] : 0), { Lk: 0, Ld: 1, Rd: 2, Rk: 3 }[key] as number))
+  }
+
+  it('finds two hits of one swing on one surface, from the rim and to it', () => {
+    expect(kinds(line('Rd Rd Ld Ld Rd Rd', 0.04, 0.06))).toEqual(['same', 'same', 'same'])
+    expect(kinds(line('Rk Rk Lk Lk', 0.04, 0.06))).toEqual(['same', 'same'])
+    // Extreme End at 82.6 s, as it was played.
+    expect(kinds(line('Rk Rd Lk Ld Rk Rd Lk Ld', 0.045, 0.045, 0.039, 0.072, 0.05, 0.056, 0.05))).toEqual(['kd', 'kd', 'kd', 'kd'])
+    expect(kinds(line('Rd Rk Ld Lk', 0.066, 0.066))).toEqual(['dk', 'dk'])
+  })
+
+  it('takes hands that alternate for what they are, however fast', () => {
+    for (const gap of [0.03, 0.05, 0.1]) {
+      expect(kinds(line('Rd Lk Rd Lk Rd Lk Rd Lk', gap))).toEqual([])
+      expect(kinds(line('Rd Ld Rd Ld Rd Ld Rd Ld', gap))).toEqual([])
+    }
+  })
+
+  it('asks more of the harder ones when they stand alone', () => {
+    const alone = (keys: string, gap: number) => kinds(line(`Ld ${keys} Ld`, 0.1, gap, 0.1))
+    expect([alone('Rd Rd', 0.065), alone('Rk Rd', 0.065), alone('Rd Rk', 0.065)]).toEqual([['same'], [], []])
+    expect([alone('Rd Rd', 0.056), alone('Rk Rd', 0.056), alone('Rd Rk', 0.056)]).toEqual([['same'], ['kd'], []])
+    expect([alone('Rd Rd', 0.045), alone('Rk Rd', 0.045), alone('Rd Rk', 0.045)]).toEqual([['same'], ['kd'], ['dk']])
+    // No quicker than the hands change around it.
+    expect(kinds(line('Ld Rd Rd Ld', 0.04, 0.06, 0.04))).toEqual([])
+  })
+
+  it('takes more hits on one side for as many swings of two', () => {
+    const second = (presses: Press[]) => strokesOf(presses)[1].map(({ roll }) => Boolean(roll))
+    expect(second(line('Ld Rd Rd Rd Rd Ld', 0.05))).toEqual([false, true, false, true])
+    // Two fingers of a hand on a keyboard, a don and a ka in turn.
+    expect(kinds(line('Rd Rk Rd Rk Rd Rk', 0.06))).toEqual(['dk', 'dk', 'dk'])
+    // The odd one is the one that stands further off.
+    expect(second(line('Ld Rd Rd Rd Ld', 0.06, 0.06, 0.04, 0.06))).toEqual([false, false, true])
+    expect(second(line('Ld Rd Rd Rd Ld', 0.06, 0.04, 0.06, 0.06))).toEqual([false, true, false])
+  })
+
+  it('does not take a drum that answers twice or slow hits for a roll', () => {
+    expect(kinds(line('Ld Rd Rd Ld', 0.1, 0.016, 0.1))).toEqual([])
+    expect(kinds(line('Rd Rd Ld Ld', 0.1))).toEqual([])
+  })
+
+  it('makes both hits with one swing', () => {
+    const [, right] = strokesOf(line('Rd Rd Ld Ld Rd Rd Ld Ld Rd Rd', 0.04, 0.06))
+    const top = (from: number, to: number) => Math.max(...Array.from({ length: 99 }, (_, i) => reachAt(right, from + ((to - from) * (i + 1)) / 100).lift))
+    const [, second, third, fourth] = right
+    expect(top(third.time, fourth.time)).toBeLessThan(top(second.time, third.time) / 3)
+    const at = (time: number) => holdStick(reachAt(right, time), 1, stickPose()).tip
+    expect(at(third.time).distanceTo(at(fourth.time))).toBeLessThan(1e-6)
+  })
 })
 
 describe('the stick', () => {
   const inFace = new Matrix4().copy(faceMatrix).invert()
   // Every key, slow and fast, one hand and both.
   const presses = [0.4, 0.9, 1.0, 1.1, 1.17, 1.24, 1.6, 2.4, 2.47, 2.9].flatMap((time, i) => (i === 6 ? [press(time, 1), press(time, 2)] : [press(time, (i * 3 + 1) % 4)]))
+  // And the three rolls, hand after hand.
+  for (const [i, [first, second]] of [[2, 2], [3, 2], [2, 3], [3, 3]].entries()) {
+    for (let n = 0; n < 4; n++) for (const [k, key] of [first, second].entries()) presses.push(press(3.3 + (i * 4 + n) * 0.1 + k * 0.045, n % 2 ? key : 3 - key))
+  }
   const strokes = strokesOf(presses)
 
   it('strikes the skin or the rim, on its own side, at 30° to the face', () => {
@@ -113,7 +197,7 @@ describe('the stick', () => {
 
   it('never goes through the drum on its way', () => {
     strokes.forEach((hand, side) => {
-      for (let time = 0; time < 4; time += 1 / 480) {
+      for (let time = 0; time < 5.5; time += 1 / 480) {
         const { tip, grip } = holdStick(reachAt(hand, time), side, stickPose())
         expect(tip.applyMatrix4(inFace).z).toBeGreaterThan(-0.001)
         expect(grip.applyMatrix4(inFace).z).toBeGreaterThan(0.1)
