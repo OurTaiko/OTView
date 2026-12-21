@@ -151,6 +151,8 @@ async function main(): Promise<void> {
     mute,
     stage: !query.has('stage') || flag('stage'),
     distributionRoot: query.get('distributionRoot') ?? undefined,
+    // Only fetched when a recorded play is shown with them.
+    hands: async () => (await import('./hands')).createHands({ assets }),
   })
   controls.attach(player)
   if (!query.has('don') || flag('don')) {

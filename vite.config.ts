@@ -17,6 +17,7 @@ const don3d = resolve(here, process.env.OURTAIKO_DON3D ?? '../OurTaikoNet/web/sr
 /** What the page asks for under /assets, and where it is. */
 const roots: Record<string, string> = {
   skin: join(here, 'skin'),
+  hands: join(here, 'hands'),
   stage: join(game, 'Resources/Stage'),
   fonts: join(game, 'Fonts'),
   sample: join(game, 'Tests/Shared/Songs~'),
@@ -26,6 +27,7 @@ const types: Record<string, string> = {
   '.png': 'image/png',
   '.ogg': 'audio/ogg',
   '.json': 'application/json',
+  '.glb': 'model/gltf-binary',
   '.otanim': 'application/octet-stream',
   '.otf': 'font/otf',
   '.ttf': 'font/ttf',
@@ -58,6 +60,7 @@ function gameAssets(): Plugin {
       // What the player reads, beside the built page; not the test songs.
       const wanted: [string, string][] = [
         ['skin', roots.skin],
+        ['hands', roots.hands],
         ['stage', roots.stage],
         ['fonts/大江户勘亭流.otf', join(roots.fonts, '大江户勘亭流.otf')],
         ['fonts/DomCasualLTPro-Bold.ttf', join(roots.fonts, 'DomCasualLTPro-Bold.ttf')],
@@ -67,7 +70,7 @@ function gameAssets(): Plugin {
         const target = join(out, 'assets', to)
         await mkdir(dirname(target), { recursive: true })
         // Unity's .meta files are not read (the skin's own three are, beside its sprite sheets).
-        await cp(from, target, { recursive: true, filter: (source) => from === roots.skin || !source.endsWith('.meta') })
+        await cp(from, target, { recursive: true, filter: (source) => from === roots.skin || !/\.(?:meta|md)$/.test(source) })
       }
     },
   }
@@ -89,8 +92,9 @@ function don3dDistribution(): Plugin {
 }
 
 // `vite build --mode lib` builds the package (src/index.ts into lib/): the player without a page,
-// a Don or any art, with pixi.js (and mediabunny, which only making a video fetches) left for
-// whoever uses it to bundle once. Anything else is the page: the dev server, and `vite build`
+// a Don or any art, and the virtual hands beside it (src/hands into lib/hands.js), with pixi.js,
+// three.js (only the hands') and mediabunny (only making a video fetches it) left for whoever
+// uses it to bundle once. Anything else is the page: the dev server, and `vite build`
 // into dist/ with the art copied beside it.
 export default defineConfig(({ mode }) =>
   mode === 'lib'
@@ -99,8 +103,13 @@ export default defineConfig(({ mode }) =>
           target: 'es2022',
           outDir: 'lib',
           copyPublicDir: false,
-          lib: { entry: resolve(here, 'src/index.ts'), formats: ['es'], fileName: 'index', cssFileName: 'style' },
-          rollupOptions: { external: ['pixi.js', 'mediabunny'] },
+          lib: {
+            entry: { index: resolve(here, 'src/index.ts'), hands: resolve(here, 'src/hands/index.ts') },
+            formats: ['es'],
+            fileName: (_, name) => `${name}.js`,
+            cssFileName: 'style',
+          },
+          rollupOptions: { external: ['pixi.js', 'mediabunny', /^three(?:\/|$)/] },
         },
       }
     : {

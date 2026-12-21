@@ -10,13 +10,19 @@
       "types": "./lib/types/index.d.ts",
       "import": "./lib/index.js"
     },
+    "./hands": {
+      "types": "./lib/types/hands/index.d.ts",
+      "import": "./lib/hands.js"
+    },
     "./style.css": "./lib/style.css",
     "./skin/*": "./skin/*",
+    "./hands/*": "./hands/*",
     "./package.json": "./package.json"
   },
   "files": [
     "lib",
-    "skin"
+    "skin",
+    "hands"
   ],
   "sideEffects": [
     "**/*.css"
@@ -24,6 +30,7 @@
   "scripts": {
     "dev": "vite",
     "sync:skin": "node tools/sync-skin.mjs",
+    "build:person": "node tools/build-player-model.mjs",
     "check": "tsc --noEmit",
     "reference": "sh tools/reference-chart.sh",
     "test": "vitest run",
@@ -34,6 +41,14 @@
   "dependencies": {
     "mediabunny": "^1.66.8",
     "pixi.js": "^8.24.0"
+  },
+  "peerDependencies": {
+    "three": ">=0.186.0"
+  },
+  "peerDependenciesMeta": {
+    "three": {
+      "optional": true
+    }
   },
   "devDependencies": {
     "@types/node": "^26.6.12",

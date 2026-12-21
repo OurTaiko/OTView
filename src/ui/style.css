@@ -395,6 +395,8 @@
 .otp-export-fps[hidden],
 .otp-export-bar[hidden],
 .otp-export button[hidden],
+.otp-field[hidden],
+.otp-row > button[hidden],
 .otp-result[hidden],
 .otp-open[hidden],
 .otp-stats[hidden] {

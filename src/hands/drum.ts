@@ -1,0 +1,72 @@
+// The drum's place and its face, and where the sticks strike it: shared by the cabinet, which
+// builds it, and the person, who plays it. Metres; +y up, the screen towards -z, the person at +z.
+
+import { Matrix4, Vector3 } from 'three'
+import { varied, type Reach, type Stroke } from './motion'
+
+/** How far the face looks up from facing the person. */
+const TILT = (42 * Math.PI) / 180
+/** The seats' drums beside the middle of the cabinet. */
+export const DRUM_X = 0.31
+/** The skin's flat part, and out to where it turns down over the rim. */
+export const FACE_RADIUS = 0.212
+export const RIM_RADIUS = 0.232
+
+/** The face: its centre, right and up along it, and out of it. */
+export const centre = new Vector3(-DRUM_X, 0.955, 0)
+export const across = new Vector3(1, 0, 0)
+export const out = new Vector3(0, Math.sin(TILT), Math.cos(TILT))
+export const along = new Vector3().crossVectors(out, across)
+/** From the face's own axes (x across, y along, z out) to the world. */
+export const faceMatrix = new Matrix4().makeBasis(across, along, out).setPosition(centre)
+
+/** From the stick's tip to the middle of the hand, and to its other end. */
+export const GRIP = 0.262
+export const STICK_LENGTH = 0.385
+export const STICK_RADIUS = 0.0105
+/** The stick to the face as it strikes. */
+const STRIKE = (30 * Math.PI) / 180
+/** How much further the wrist turns the stick up for a full stroke, and how far the hand rises. */
+const SWING = (54 * Math.PI) / 180
+const RISE = 0.085
+
+/** Where a stroke lands, in the face's own axes: the upper half, left and right; the rim's upper corners. */
+export function landing(stroke: Stroke | null, hand: number, into = new Vector3()): Vector3 {
+  const side = hand ? 1 : -1
+  const [a, b] = stroke ? [varied(stroke, hand, 0), varied(stroke, hand, 1)] : [0, 0]
+  if (!stroke?.rim) return into.set(side * (0.078 + a * 0.012), 0.062 + b * 0.014, STICK_RADIUS * 0.8)
+  const angle = ((46 + a * 5) * Math.PI) / 180
+  return into.set(side * Math.sin(angle) * RIM_RADIUS, Math.cos(angle) * RIM_RADIUS, 0.002)
+}
+
+export type StickPose = { tip: Vector3; grip: Vector3; /** From the hand to the tip. */ direction: Vector3 }
+export const stickPose = (): StickPose => ({ tip: new Vector3(), grip: new Vector3(), direction: new Vector3() })
+
+const from = new Vector3()
+const to = new Vector3()
+const axis = new Vector3()
+
+/** The stick in the world for a hand's reach. */
+export function holdStick(reach: Reach, hand: number, pose: StickPose): StickPose {
+  const side = hand ? 1 : -1
+  landing(reach.from ?? reach.to, hand, from)
+  landing(reach.to ?? reach.from, hand, to)
+  const rim = (reach.from?.rim ? 1 : 0) * (1 - reach.across) + ((reach.to ?? reach.from)?.rim ? 1 : 0) * reach.across
+  pose.tip.lerpVectors(from, to, reach.across).applyMatrix4(faceMatrix)
+  // As it strikes: from below, a little from outside (less so reaching for the rim, which is out there).
+  const yaw = side * (0.42 - rim * 0.3)
+  const flat = Math.cos(STRIKE)
+  pose.direction
+    .set(0, 0, 0)
+    .addScaledVector(along, flat * Math.cos(yaw))
+    .addScaledVector(across, -flat * Math.sin(yaw))
+    .addScaledVector(out, -Math.sin(STRIKE))
+  pose.grip.copy(pose.tip).addScaledVector(pose.direction, -GRIP)
+  // Raised: the hand up and off the drum, the stick turned back by the wrist about the hand.
+  pose.grip.addScaledVector(out, reach.lift * RISE * 0.7)
+  pose.grip.y += reach.lift * RISE * 0.6
+  axis.crossVectors(pose.direction, out).normalize()
+  pose.direction.applyAxisAngle(axis, reach.lift * SWING)
+  pose.tip.copy(pose.grip).addScaledVector(pose.direction, GRIP)
+  return pose
+}

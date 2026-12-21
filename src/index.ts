@@ -18,13 +18,14 @@
 // without it the stage is read from under `assets` too.
 // Nor are fonts: `fonts` names the page's own (see Fonts). `don` is the page's Don (see Don) and
 // `nameplate` its nameplate (see Nameplate), each drawn by the page into a canvas the player
-// shows in its picture: the package has neither of its own. `player.exportVideo()` makes a video
+// shows in its picture: the package has neither of its own. `hands` makes a recorded play's virtual
+// hands, which the package does have, as an entry of its own (`otview/hands`, with three.js). `player.exportVideo()` makes a video
 // file of the play, picture and sound, frame by frame (where the browser has WebCodecs).
 
 import './ui/style.css'
 
-export { Player, nameplateFrame } from './engine/player'
-export type { Chart, Nameplate, PlayerOptions, PlayerState, Stats, Video, VideoOptions } from './engine/player'
+export { Player, handsViews, nameplateFrame } from './engine/player'
+export type { Chart, HandPress, Hands, HandsMode, HandsView, Nameplate, PlayerOptions, PlayerState, Stats, Video, VideoOptions } from './engine/player'
 export type { Fonts } from './engine/lane'
 export { Core } from './engine/core'
 export type { ChartInfo, Frame, Result, Side, Song } from './engine/core'

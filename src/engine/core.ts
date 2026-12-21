@@ -419,6 +419,14 @@ export class Core {
     return heard.sort((a, b) => a.time - b.time)
   }
 
+  /**
+   * Every press of a recorded play, in the order recorded, in chart seconds and with the game's
+   * keys (0 left ka, 1 left don, 2 right don, 3 right ka); none when the chart plays itself.
+   */
+  presses(): { time: number; key: number }[] {
+    return (this.loaded.record?.inputs ?? []).map(([ms, key]) => ({ time: ms / 1000, key }))
+  }
+
   /** What the whole play comes to; null before `timeline` has run. */
   result(): Result | null {
     return this.whole
