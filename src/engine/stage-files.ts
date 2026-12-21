@@ -10,7 +10,10 @@
 // copies): each is tried in turn, and a file that is not the one the index names is passed over.
 
 /** A stage file's bytes by its name, "header/common_0"; rejects when it cannot be had. */
-export type StageSource = (name: string) => Promise<Uint8Array<ArrayBuffer>>
+export type StageSource = {
+  (name: string): Promise<Uint8Array<ArrayBuffer>>
+  choose(): Promise<StageChoice>
+}
 
 type Entry = { name: string; file: string; size: number; sha256: string }
 
@@ -26,7 +29,9 @@ async function bytesOf(get: Get, url: string): Promise<Uint8Array<ArrayBuffer>> 
 
 /** The plain files of a folder; `folder` ends with a slash. */
 export function folderStage(folder: string, get: Get = (url) => fetch(url)): StageSource {
-  return (name) => bytesOf(get, `${folder}${name}.otanim`)
+  return Object.assign((name: string) => bytesOf(get, `${folder}${name}.otanim`), {
+    choose: () => choose([folder + 'catalog.json'], get),
+  })
 }
 
 function readIndex(value: unknown): Map<string, Entry> {
@@ -53,8 +58,11 @@ async function sha256Of(bytes: Uint8Array<ArrayBuffer>): Promise<string | null> 
   return Array.from(digest, (byte) => byte.toString(16).padStart(2, '0')).join('')
 }
 
-/** The published files; each of `roots` ends with a slash and is tried in the order given. */
-export function publishedStage(roots: readonly string[], get: Get = (url) => fetch(url)): StageSource {
+/** The published files; distribution roots are tried in the order given. */
+export function publishedStage(distributionRoots: readonly string[], get: Get = (url) => fetch(url)): StageSource {
+  const bases = distributionRoots.map(root => root.endsWith('/') ? root : root + '/')
+  const roots = bases.map(base => base + 'stage/otanim/')
+  const catalogs = bases.map(base => base + 'stage/bundle/2/catalog.json')
   let index: Promise<Map<string, Entry>> | null = null
   const entries = async (): Promise<Map<string, Entry>> => {
     let failure: unknown = new Error('no root to read the stage from')
@@ -69,9 +77,9 @@ export function publishedStage(roots: readonly string[], get: Get = (url) => fet
     }
     throw failure
   }
-  return async (name) => {
-    index ??= entries()
-    const entry = (await index).get(name)
+  const manifest = () => index ??= entries()
+  const read = async (name: string) => {
+    const entry = (await manifest()).get(name)
     if (!entry) throw new Error(`${name} is not among the published stage files`)
     let failure: unknown = null
     for (const root of roots) {
@@ -87,4 +95,46 @@ export function publishedStage(roots: readonly string[], get: Get = (url) => fet
     }
     throw failure
   }
+  // StageLibrary.BundleVersion 2 shares its catalog with the raw otanim files.
+  return Object.assign(read, {
+    choose: async () => choose(catalogs, get, await manifest()),
+  })
+}
+
+// StageCatalog.Choose for a solo play without a preset. Each part draws independently.
+const parts = ['header', 'renda', 'scene', 'clear', 'dancers', 'footer', 'crowd'] as const
+type Part = typeof parts[number]
+type SetInfo = { random?: boolean; leave?: number; spread?: [number, number][] }
+type Catalog = { version: number; sets: Record<Part, Record<string, SetInfo>> }
+export type StageChoice = Partial<Record<Part, string>> & { leave?: number; scatter?: [number, number] }
+
+async function choose(urls: string[], get: Get, available?: Map<string, Entry>): Promise<StageChoice> {
+  for (const url of urls) {
+    try {
+      const response = await get(url)
+      if (!response.ok) continue
+      const catalog: Catalog = await response.json()
+      if (catalog.version !== 1 || !catalog.sets) continue
+      const choice: StageChoice = {}
+      for (const part of parts) {
+        const pool = Object.entries(catalog.sets[part] ?? {}).filter(([name, info]) => {
+          if (info.random === false || !/^[\w-]+$/.test(name)) return false
+          if (!available) return true
+          return part === 'dancers'
+            ? [0, 1, 2, 3, 4].every(i => available.has(`dancers/${name}_${i}`))
+            : available.has(`${part}/${name}`)
+        })
+        if (!pool.length) continue
+        const [name, info] = pool[Math.floor(Math.random() * pool.length)]
+        choice[part] = name
+        if (part === 'dancers') choice.leave = info.leave
+        if (part === 'renda') choice.scatter = info.spread?.[0]
+      }
+      return choice
+    } catch {
+      // Try the next mirror.
+    }
+  }
+  // Older folders and mirrors may have the files alone.
+  return Object.fromEntries(parts.map(part => [part, 'common_0']))
 }

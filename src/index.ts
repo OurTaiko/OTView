@@ -5,7 +5,7 @@
 //   import 'otview/style.css'
 //
 //   const controls = new Controls(host, wordsFor('ja'), { keys: 'player' })
-//   const player = await Player.create(host, { assets, stageRoot, fonts, don })
+//   const player = await Player.create(host, { assets, distributionRoot, fonts, don })
 //   controls.attach(player)
 //   await player.open({ text, course })
 //   ...
@@ -14,8 +14,8 @@
 //
 // `host` is an element with a size; the picture is the largest 16:9 box that fits it. `assets` is
 // where the skin is fetched from: the package's `skin` folder, which the page serves as
-// `${assets}skin/`. The stage is not in the package: `stageRoot` is where the published one is
-// (the distribution root's stage/otanim/); without it the stage is read from under `assets` too.
+// `${assets}skin/`. The stage is not in the package: `distributionRoot` points to the distribution root;
+// without it the stage is read from under `assets` too.
 // Nor are fonts: `fonts` names the page's own (see Fonts). `don` is the page's Don (see Don) and
 // `nameplate` its nameplate (see Nameplate), each drawn by the page into a canvas the player
 // shows in its picture: the package has neither of its own. `player.exportVideo()` makes a video

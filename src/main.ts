@@ -8,7 +8,7 @@
 //   &replay=<url of a play record>   shows that play instead of the chart playing itself
 //   &t=<seconds>                     where to start
 //   &autoplay  &mute  &lang=ja|en|zh  &stage=0  &don=0
-//   &stageRoot=<the published stage files' folder, instead of the game checkout's>
+//   &distributionRoot=<distribution root, e.g. https://distrib.ourtaiko.org/>
 //   &puchi=<id>  &costume=<id>  &head=<id>  &body=<id>   the Don's companion and clothes
 //
 // Opened without a chart it asks for files, which never leave the browser.
@@ -150,7 +150,7 @@ async function main(): Promise<void> {
     fonts: gameFonts(assets),
     mute,
     stage: !query.has('stage') || flag('stage'),
-    stageRoot: query.get('stageRoot') ?? undefined,
+    distributionRoot: query.get('distributionRoot') ?? undefined,
   })
   controls.attach(player)
   if (!query.has('don') || flag('don')) {

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { folderStage, publishedStage } from '../src/engine/stage-files'
 
 const text = (value: string) => new TextEncoder().encode(value)
@@ -38,8 +38,8 @@ describe('the published stage files', () => {
 
   it('reads the file the index names, and the index once', async () => {
     const { asked, get } = served({
-      'https://a/index.json': await index({ 'header/common_0': ['header/common_0.0123456789abcdef.otanim', header] }),
-      'https://a/header/common_0.0123456789abcdef.otanim': header,
+      'https://a/stage/otanim/index.json': await index({ 'header/common_0': ['header/common_0.0123456789abcdef.otanim', header] }),
+      'https://a/stage/otanim/header/common_0.0123456789abcdef.otanim': header,
     })
     const stage = publishedStage(['https://a/'], get)
     expect(await stage('header/common_0')).toEqual(header)
@@ -50,9 +50,9 @@ describe('the published stage files', () => {
 
   it('goes on to the next root for an index or a file the first does not have', async () => {
     const list = await index({ 'header/common_0': ['header/common_0.aa.otanim', header] })
-    const none = publishedStage(['https://mirror/', 'https://root/'], served({ 'https://root/index.json': list, 'https://root/header/common_0.aa.otanim': header }).get)
+    const none = publishedStage(['https://mirror/', 'https://root/'], served({ 'https://root/stage/otanim/index.json': list, 'https://root/stage/otanim/header/common_0.aa.otanim': header }).get)
     expect(await none('header/common_0')).toEqual(header)
-    const half = publishedStage(['https://mirror/', 'https://root/'], served({ 'https://mirror/index.json': list, 'https://root/header/common_0.aa.otanim': header }).get)
+    const half = publishedStage(['https://mirror/', 'https://root/'], served({ 'https://mirror/stage/otanim/index.json': list, 'https://root/stage/otanim/header/common_0.aa.otanim': header }).get)
     expect(await half('header/common_0')).toEqual(header)
   })
 
@@ -61,21 +61,57 @@ describe('the published stage files', () => {
     const other = text('the HEADER') // the same size, other bytes
     const mended = publishedStage(
       ['https://mirror/', 'https://root/'],
-      served({ 'https://mirror/index.json': list, 'https://mirror/header/common_0.aa.otanim': other, 'https://root/header/common_0.aa.otanim': header }).get,
+      served({ 'https://mirror/stage/otanim/index.json': list, 'https://mirror/stage/otanim/header/common_0.aa.otanim': other, 'https://root/stage/otanim/header/common_0.aa.otanim': header }).get,
     )
     expect(await mended('header/common_0')).toEqual(header)
-    const wrong = publishedStage(['https://a/'], served({ 'https://a/index.json': list, 'https://a/header/common_0.aa.otanim': other }).get)
+    const wrong = publishedStage(['https://a/'], served({ 'https://a/stage/otanim/index.json': list, 'https://a/stage/otanim/header/common_0.aa.otanim': other }).get)
     await expect(wrong('header/common_0')).rejects.toThrow('not the file the index names')
-    const short = publishedStage(['https://a/'], served({ 'https://a/index.json': list, 'https://a/header/common_0.aa.otanim': text('short') }).get)
+    const short = publishedStage(['https://a/'], served({ 'https://a/stage/otanim/index.json': list, 'https://a/stage/otanim/header/common_0.aa.otanim': text('short') }).get)
     await expect(short('header/common_0')).rejects.toThrow('bytes, not')
   })
 
   it('does not use an index of another version, or a file outside the root', async () => {
-    const later = publishedStage(['https://a/'], served({ 'https://a/index.json': await index({ 'header/x': ['header/x.otanim', header] }, 2) }).get)
+    const later = publishedStage(['https://a/'], served({ 'https://a/stage/otanim/index.json': await index({ 'header/x': ['header/x.otanim', header] }, 2) }).get)
     await expect(later('header/x')).rejects.toThrow('not a stage index')
     for (const file of ['../other.otanim', 'https://elsewhere/x.otanim', '/x.otanim', 'header/../../x.otanim']) {
-      const outside = publishedStage(['https://a/'], served({ 'https://a/index.json': await index({ 'header/x': [file, header] }) }).get)
+      const outside = publishedStage(['https://a/'], served({ 'https://a/stage/otanim/index.json': await index({ 'header/x': [file, header] }) }).get)
       await expect(outside('header/x')).rejects.toThrow('not among the published')
     }
+  })
+})
+
+describe('solo stage selection', () => {
+  it('draws parts independently and excludes preset-only sets', async () => {
+    const { get } = served({
+      '/stage/catalog.json': JSON.stringify({ version: 1, sets: {
+        header: { dojo: { random: false }, a: {}, b: {} },
+        scene: { a: {}, b: {} },
+        dancers: { c: { leave: 400 } },
+        renda: { d: { spread: [[0, 150]] } },
+      } }),
+    })
+    const random = vi.spyOn(Math, 'random').mockReturnValueOnce(0).mockReturnValueOnce(0).mockReturnValue(0.99)
+    try {
+      expect(await folderStage('/stage/', get).choose()).toEqual({
+        header: 'a', scene: 'b', dancers: 'c', leave: 400, renda: 'd', scatter: [0, 150],
+      })
+    } finally {
+      random.mockRestore()
+    }
+  })
+
+  it('uses the next catalog mirror and skips unavailable files and incomplete troupes', async () => {
+    const names = ['header/b', ...[0, 1, 2, 3].map(i => 'dancers/c_' + i)]
+    const { get } = served({
+      '/a/assets/stage/otanim/index.json': await index(Object.fromEntries(names.map(n => [n, [n, text(n)]]))),
+      '/b/stage/bundle/2/catalog.json': JSON.stringify({ version: 1, sets: {
+        header: { a: {}, b: {} }, dancers: { c: {} },
+      } }),
+    })
+    expect(await publishedStage(['/a/assets', '/b/'], get).choose()).toEqual({ header: 'b' })
+  })
+
+  it('keeps older folders without a catalog usable', async () => {
+    expect((await folderStage('/stage/', served({}).get).choose()).scene).toBe('common_0')
   })
 })

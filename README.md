@@ -18,7 +18,7 @@
 &replay=<游玩记录的地址>       播放这次游玩，而不是谱面自己演奏
 &t=<秒>                        从哪里开始
 &autoplay &mute &lang=zh|en|ja &stage=0 &don=0 &puchi=<小伙伴 id>
-&stageRoot=<已发布的舞台文件的地址，例如 https://distrib.ourtaiko.org/stage/otanim/；不给就读游戏检出里的>
+&distributionRoot=<分发根，例如 https://distrib.ourtaiko.org/；不给就读游戏检出里的>
 ```
 
 不带 `chart` 打开时页面会让你选或拖入本地文件（`.tja`、音频、回放 `.json`），文件不离开浏览器。
@@ -85,7 +85,11 @@
 `skin/SOURCE` 记着拷自皮肤仓库的哪个提交，以及动画拷自游戏仓库的哪个提交（皮肤是游戏的子模块，两边的提交不一样）。
 
 其余的不进本仓库：舞台、自带页面用的字体和测试歌曲从旁边游戏的检出 `../OurTaikoPlay` 里读（`OURTAIKO_GAME` 可改）。播放器本身不带
-字体，页面给什么用什么（`fonts`）；舞台可以读分发根上已发布的（`stageRoot`）。
+字体，页面给什么用什么（`fonts`）；舞台可以读分发根上已发布的（`distributionRoot`）。
+
+每次 `player.open()` 按游戏单人模式分别随机抽取七个舞台部件，舞者按组抽取。暂停、跳转和重播沿用当前组合。
+发布布局从 `stage/bundle/2/catalog.json` 读随机池，以 `stage/otanim/index.json` 核对可用文件。
+散装布局读 `stage/catalog.json`，游戏自带的目录只有一套普通舞台。缺少目录时沿用 `common_0`。
 本仓库的页面（`pnpm dev`、`pnpm build`、`pnpm check`）还要旁边 OurTaikoNet 的检出：页面的咚读的是
 `../OurTaikoNet/web/src/kit/don3d`（`OURTAIKO_DON3D` 可改），并且要是带 `externalClock` 的版本。包（`pnpm build:lib`）
 不需要它。
@@ -141,10 +145,10 @@ void don.setLook(look) // 穿什么是网站的事，比如回放里那位玩家
 
 // host：一个有大小的元素。keys: 'player'：快捷键只在播放器有焦点或全屏时生效，不抢页面的按键
 const controls = new Controls(host, wordsFor('ja'), { keys: 'player' })
-// assets：包里的 skin/ 放在哪（它下面要有 skin/），以 / 结尾。stageRoot：已发布的舞台文件在哪（分发根的
-// stage/otanim/），可以给几个（镜像在前、源在后）；不给就从 assets 下的 stage/ 读散装文件。
+// assets：包里的 skin/ 放在哪（它下面要有 skin/），以 / 结尾。distributionRoot：分发根，
+// 可以给几个（镜像在前、源在后）；不给就从 assets 下的 stage/ 读散装文件。
 // fonts：曲名和数字用页面的哪个字体（CSS 的 font-family 值，页面自己声明或系统里有的）；不给就是普通的无衬线字体
-const player = await Player.create(host, { assets, stageRoot, fonts: { title: '"My Title Font"' }, don })
+const player = await Player.create(host, { assets, distributionRoot, fonts: { title: '"My Title Font"' }, don })
 controls.attach(player)
 await player.open({ text, course: 'Oni', side: 'p2', replay }) // side：双人谱面放哪一侧，不给就是 1P 那侧
 player.seek(42) // 评论里点时间跳转之类，直接调
@@ -162,7 +166,7 @@ OurTaikoNet 的谱面预览和成绩回放就是这样用的（它的 `web/src/k
 [OurTaiko/OTView 的 release](https://github.com/OurTaiko/OTView/releases) 里，使用方按那个文件的地址引用，例如：
 
 ```
-"otview": "https://github.com/OurTaiko/OTView/releases/download/v0.7.1/otview-0.7.1.tgz"
+"otview": "https://github.com/OurTaiko/OTView/releases/download/v0.8.0/otview-0.8.0.tgz"
 ```
 
 发新版本：改 `package.json` 的版本号，提交并推送，`pnpm build:lib`，`pnpm pack`，打 tag `v<版本>`，把打出的文件放到这个 tag 的

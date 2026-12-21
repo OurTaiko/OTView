@@ -6,7 +6,7 @@
 
 import { Container, ImageSource, Mesh, MeshGeometry, Rectangle, Sprite, Texture } from 'pixi.js'
 import { type Clip, type Otanim, type Playhead, frameAt, framesOf, readOtanim } from './otanim'
-import type { StageSource } from './stage-files'
+import type { StageChoice, StageSource } from './stage-files'
 import type { Rect } from './painter'
 
 /** What the stage follows of the play. */
@@ -43,26 +43,18 @@ const FADE = 0.25
 const DARK = 0.55
 
 /** The files of a set of the game's catalog, in their slots; none for no backdrop. */
-function filesOf(set: string): [number, string][] {
-  if (set === 'none') return []
-  if (set === 'practice' || set === 'dojo' || set === 'tutorial') {
-    return [
-      [HEADER, `header/${set}`],
-      [SCENE, `scene/${set}`],
-    ]
+function filesOf(choice: StageChoice): [number, string][] {
+  const files: [number, string][] = []
+  for (const [slot, part] of [[HEADER, 'header'], [SCENE, 'scene'], [FOOTER, 'footer'],
+    [CLEAR, 'clear'], [CROWD, 'crowd'], [THROWN, 'renda']] as const) {
+    if (choice[part]) files.push([slot, `${part}/${choice[part]}`])
   }
-  return [
-    [HEADER, 'header/common_0'],
-    [SCENE, 'scene/common_0'],
-    [FOOTER, 'footer/common_0'],
-    ...Array.from({ length: 5 }, (_, i): [number, string] => [DANCERS + i, `dancers/common_0_${i}`]),
-    [CLEAR, 'clear/common_0'],
-    [CROWD, 'crowd/common_0'],
-    [THROWN, 'renda/common_0'],
-  ]
+  if (choice.dancers) {
+    for (let i = 0; i < 5; i++) files.push([DANCERS + i, `dancers/${choice.dancers}_${i}`])
+  }
+  return files
 }
 
-/** The file's picture as a texture, decoded once. */
 async function pictureOf(file: Otanim): Promise<Texture> {
   const blob = new Blob([file.picture], { type: 'image/png' })
   // A picture whose colours are already multiplied is kept as it is, and not multiplied again.
@@ -259,7 +251,7 @@ export class Backdrop {
   /** Where a thrown thing's file is laid: the screen, moved by its scatter. */
   private readonly spot: Rect = { ...SCREEN }
 
-  private constructor() {}
+  private constructor(private readonly choice: StageChoice) {}
 
   /**
    * Fetches a set of the game's catalog from where the stage's files are: `practice`, `dojo`,
@@ -267,9 +259,12 @@ export class Backdrop {
    * is left out.
    */
   static async load(source: StageSource, set = 'common'): Promise<Backdrop> {
-    const backdrop = new Backdrop()
+    const choice = set === 'none' ? {}
+      : set === 'practice' || set === 'dojo' || set === 'tutorial' ? { header: set, scene: set }
+      : await source.choose()
+    const backdrop = new Backdrop(choice)
     await Promise.all(
-      filesOf(set).map(async ([slot, name]) => {
+      filesOf(choice).map(async ([slot, name]) => {
         try {
           const file = await readOtanim(await source(name))
           backdrop.files[slot] = new Layer(file, await pictureOf(file))
@@ -307,14 +302,15 @@ export class Backdrop {
     this.thrown.length = 0
   }
 
-  /** A drumroll's hit throws one of the file's clips (StageRendaView: anywhere 375 to the sides and 15 up or down). */
+  /** A drumroll's hit throws one of the file's clips. */
   throw(): void {
     const layer = this.files[THROWN]
     if (!layer || layer.file.clips.length === 0) return
     const { clips } = layer.file
     const clip = clips[this.pick() % clips.length]
-    const x = this.spread(375)
-    const y = this.spread(15)
+    const [width, height] = this.choice.scatter ?? [375, 15]
+    const x = this.spread(width)
+    const y = this.spread(height)
     this.thrown.push({ clip, at: this.seconds, x, y })
   }
 
@@ -375,7 +371,7 @@ export class Backdrop {
     // The rig's frames are pictures of their own: none is eased into the next.
     for (let slot = 0; slot < 5; slot++) {
       const dancer = files[DANCERS + slot]
-      const frame = this.troupe.frameOf(slot)
+      const frame = this.troupe.frameOf(slot, this.choice.leave, dancer?.rig ? framesOf(dancer.rig) : undefined)
       if (dancer?.rig && frame >= 0) {
         const shown = Math.min(frame, framesOf(dancer.rig) - 1)
         dancer.drawFrames(dancer.rig, shown, shown, 0, SCREEN, 1)
@@ -493,8 +489,8 @@ export class Troupe {
   }
 
   /** The frame of its file a dancer shows; -1 off the stage. */
-  frameOf(slot: number): number {
-    const { DANCE, LEAVE, FRAMES, MOVE } = Troupe
+  frameOf(slot: number, leave = Troupe.LEAVE, frames = Troupe.FRAMES): number {
+    const { DANCE, MOVE } = Troupe
     const dancer = this.dancers[slot]
     // How far through its hop it is, of 1.
     const hop = (this.clock - dancer.start) / MOVE
@@ -504,11 +500,11 @@ export class Troupe {
       if (this.clock < dancer.start) return -1
       frame = Math.min(Math.floor(DANCE * hop), DANCE - 1)
     } else if (dancer.state === 'going' && !Number.isNaN(dancer.start)) {
-      frame = LEAVE + Math.floor((FRAMES - LEAVE) * hop)
+      frame = leave + Math.floor((frames - leave) * hop)
     } else {
-      const span = LEAVE - DANCE
+      const span = leave - DANCE
       frame = DANCE + Math.floor((((this.frame - DANCE) % span) + span) % span)
     }
-    return frame < FRAMES ? Math.max(frame, 0) : -1
+    return frame < frames ? Math.max(frame, 0) : -1
   }
 }

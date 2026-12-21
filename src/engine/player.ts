@@ -34,7 +34,7 @@ export type { Video } from './video'
 export type PlayerOptions = {
   /**
    * Where the skin is fetched from (the package's `skin` folder, served as `${assets}skin/`), and
-   * the stage too unless stageRoot says where that is; ends with a slash.
+   * the stage too unless distributionRoot says where that is; ends with a slash.
    */
   assets: string
   /** The page's fonts for what is written over the lane; without them a plain sans-serif. */
@@ -45,12 +45,12 @@ export type PlayerOptions = {
    */
   nameplate?: Nameplate | null
   /**
-   * Where the published stage files are: the distribution root's `stage/otanim/` (an index.json
-   * and the files it names), ending with a slash. Several roots holding the same files, a mirror
+   * Distribution root, e.g. https://distrib.ourtaiko.org/.
+   * OTView resolves the catalog and stage files underneath it. Several roots holding the same files, a mirror
    * before the root it copies, are tried in turn. Without it the stage is `${assets}stage/`, plain
    * files as the game carries them.
    */
-  stageRoot?: string | readonly string[]
+  distributionRoot?: string | readonly string[]
   /** Nothing is heard and no audio is set up (a test run). */
   mute?: boolean
   /** Whether the stage behind the lane is shown. */
@@ -131,6 +131,7 @@ export class Player {
   private rank: RankBadge | null = null
   private ending: Ending | null = null
   private readonly transport: Transport
+  private stageVisible = true
   private backdrop: Backdrop | null = null
   private don: DonActor | null = null
   private donShown = true
@@ -210,12 +211,20 @@ export class Player {
 
   /** The stage arrives when it arrives; the lane does not wait for it. */
   private furnish(): void {
-    const { assets, stage = true, stageRoot, don } = this.options
+    const { don, nameplate } = this.options
+    if (don) this.setDon(don)
+    if (nameplate) this.setNameplate(nameplate)
+  }
+
+  private drawStage(core: Core): void {
+    const { assets, stage = true, distributionRoot } = this.options
     if (stage) {
-      const roots = stageRoot === undefined ? [] : typeof stageRoot === 'string' ? [stageRoot] : stageRoot
+      const roots = distributionRoot === undefined ? [] : typeof distributionRoot === 'string' ? [distributionRoot] : distributionRoot
       this.staging = Backdrop.load(roots.length ? publishedStage(roots) : folderStage(`${assets}stage/`)).then(
         (backdrop) => {
-          if (this.destroyed) return backdrop.destroy()
+          if (this.destroyed || this.core !== core) return backdrop.destroy()
+          this.backdrop?.destroy()
+          backdrop.view.visible = this.stageVisible
           this.backdrop = backdrop
           this.behind.addChildAt(backdrop.view, 0)
           this.dirty = true
@@ -223,8 +232,6 @@ export class Player {
         (error: unknown) => console.warn('The stage could not be loaded.', error),
       )
     }
-    if (don) this.setDon(don)
-    if (this.options.nameplate) this.setNameplate(this.options.nameplate)
   }
 
   /**
@@ -327,6 +334,7 @@ export class Player {
     this.core?.dispose()
     this.lane?.destroy()
     this.core = core
+    this.drawStage(core)
     this.lane = new Lane(this.skin, core.info, this.options.fonts)
     this.middle.addChild(this.lane.view)
     this.front.addChild(this.lane.over)
@@ -523,7 +531,10 @@ export class Player {
   }
 
   setVisible(part: 'stage' | 'don', shown: boolean): void {
-    if (part === 'stage' && this.backdrop) this.backdrop.view.visible = shown
+    if (part === 'stage') {
+      this.stageVisible = shown
+      if (this.backdrop) this.backdrop.view.visible = shown
+    }
     if (part === 'don') {
       this.donShown = shown
       if (this.don) this.don.back.visible = this.don.front.visible = shown
