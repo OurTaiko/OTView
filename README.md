@@ -204,7 +204,6 @@ player.setBackground(0x151110) // 没有舞台的地方的颜色，null 是游�
 
 // 改了文字就换；抛错时画面不变。页面已经读过这个谱块的话把它放在 read 里，就不再读一遍文字
 await player.replace({ text, course: 'Oni', scene: 'miku', read })
-player.noteAt(event.clientX, event.clientY) // 点到的音符是谱面里的第几个，没有就是 null
 
 await player.setMusic(song) // 歌曲文件的字节，或页面已经解好的 AudioBuffer
 await player.setHitSounds({ don, ka }) // 换掉皮肤的咚和咔（文件的字节），null 换回来；读不了时返回 false

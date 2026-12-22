@@ -96,9 +96,9 @@ export type Chart = {
    */
   side?: Side
   /**
-   * That block itself, where the page has read it already (`parse` of `otview/chart`, or an
-   * editor's analysis, which may have read on past errors): the text is not read again then, and
-   * `noteAt` counts its notes. It is only read. Not with a `replay`.
+   * That block itself, where the page has read it already (`parse` of `tjaparser`, or an
+   * editor's analysis, which may have read on past errors): the text is not read again then. It is
+   * only read. Not with a `replay`.
    */
   read?: TaikoChart
   /** A recorded play of it, as the game writes them (JSON). */
@@ -172,9 +172,6 @@ const CROWNS: readonly Crown[] = ['fail', 'clear', 'fullCombo', 'donderful']
 /** The lane framed alone: the design's rows it cannot do without (the gauge to the lane's foot), and where they end. */
 const LANE_ROWS = 360
 const LANE_FOOT = 560
-/** How far from a note's middle it is still pointed at: a small one's face, a big one's. */
-const NOTE_REACH = 58
-const BIG_REACH = 88
 /** How long a video waits for what is still arriving (the stage, the Don, fonts, sounds) before it starts without it. */
 const VIDEO_WAIT_MS = 15000
 
@@ -772,30 +769,6 @@ export class Player {
   setBackground(colour: number | null): void {
     this.background = colour
     this.dirty = true
-  }
-
-  /**
-   * The note drawn at a point of the page (an event's clientX and clientY), as its index in the
-   * chart's notes (ChartInfo), the one on top where several are; null for none.
-   */
-  noteAt(clientX: number, clientY: number): number | null {
-    const { core, last } = this
-    if (!core || !last) return null
-    const box = this.app.canvas.getBoundingClientRect()
-    if (!(box.width > 0)) return null
-    const seen = this.app.screen.width / box.width
-    const scale = this.scene.scale.x
-    const x = ((clientX - box.left) * seen - this.scene.position.x) / scale
-    const y = ((clientY - box.top) * seen - this.scene.position.y) / scale
-    for (let i = last.notes.length - 1; i >= 0; i--) {
-      const shown = last.notes[i]
-      const { kind } = core.info.notes[shown.index]
-      const reach = kind === Kind.BigDon || kind === Kind.BigKa || kind === Kind.BigRoll || kind === Kind.Kusudama || kind === Kind.Kadon ? BIG_REACH : NOTE_REACH
-      const roll = kind === Kind.Roll || kind === Kind.BigRoll
-      const across = roll ? x - Math.min(Math.max(x, Math.min(shown.x, shown.tailX)), Math.max(shown.x, shown.tailX)) : x - shown.x
-      if (Math.hypot(across, y - shown.y) <= reach) return shown.index
-    }
-    return null
   }
 
   /**

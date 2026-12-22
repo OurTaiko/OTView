@@ -74,7 +74,7 @@ export function load(text: string, course: string, asked?: Side): Loaded {
   return loadRead(parser.parseLines(text, read, course, side))
 }
 
-/** A chart that is read already (`otview/chart`), as `load` has it. */
+/** A chart that is read already (`tjaparser`), as `load` has it. */
 export function loadRead(chart: TaikoChart): Loaded {
   return { chart, scoring: scoringOf(chart), hash: canonical.hash(chart), record: undefined }
 }
