@@ -39,6 +39,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@wasm-audio-decoders/ogg-vorbis": "0.1.20",
     "mediabunny": "^1.66.8",
     "pixi.js": "^8.24.0"
   },

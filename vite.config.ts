@@ -93,8 +93,8 @@ function don3dDistribution(): Plugin {
 
 // `vite build --mode lib` builds the package (src/index.ts into lib/): the player without a page,
 // a Don or any art, and the virtual hands beside it (src/hands into lib/hands.js), with pixi.js,
-// three.js (only the hands') and mediabunny (only making a video fetches it) left for whoever
-// uses it to bundle once. Anything else is the page: the dev server, and `vite build`
+// three.js (only the hands'), mediabunny (only making a video fetches it) and the Ogg decoder (only
+// a browser without its own fetches it) left for whoever uses it to bundle once. Anything else is the page: the dev server, and `vite build`
 // into dist/ with the art copied beside it.
 export default defineConfig(({ mode }) =>
   mode === 'lib'
@@ -109,7 +109,7 @@ export default defineConfig(({ mode }) =>
             fileName: (_, name) => `${name}.js`,
             cssFileName: 'style',
           },
-          rollupOptions: { external: ['pixi.js', 'mediabunny', /^three(?:\/|$)/] },
+          rollupOptions: { external: ['pixi.js', 'mediabunny', '@wasm-audio-decoders/ogg-vorbis', /^three(?:\/|$)/] },
         },
       }
     : {

@@ -6,6 +6,11 @@
   --dim: rgb(255 255 255 / 0.66);
   --glass: rgb(18 18 20 / 0.86);
   --line: rgb(255 255 255 / 0.14);
+  /* What a phone's notch and home bar take of the player's edges, when it fills the screen. */
+  --safe-top: 0px;
+  --safe-right: 0px;
+  --safe-bottom: 0px;
+  --safe-left: 0px;
   position: relative;
   width: 100%;
   height: 100%;
@@ -18,7 +23,54 @@
   user-select: none;
   -webkit-user-select: none;
   -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
   outline: none;
+}
+
+.otp:fullscreen,
+.otp.otp-filled {
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+}
+
+/* Over the whole window, where the browser has no fullscreen for an element (iPhone). It wins over
+   what the page says of the element's place, inline styles included, and over a popover's own. */
+.otp.otp-filled {
+  position: fixed !important;
+  inset: 0 auto auto 0 !important;
+  z-index: 2147483647;
+  box-sizing: border-box;
+  width: 100vw !important;
+  height: 100vh !important;
+  height: 100dvh !important;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+}
+
+/* A phone held upright: the picture lies on its side, its top to the right (Controls.turned). */
+@media (orientation: portrait) and (pointer: coarse) {
+  .otp.otp-filled {
+    --safe-top: env(safe-area-inset-right, 0px);
+    --safe-right: env(safe-area-inset-bottom, 0px);
+    --safe-bottom: env(safe-area-inset-left, 0px);
+    --safe-left: env(safe-area-inset-top, 0px);
+    width: 100vh !important;
+    width: 100dvh !important;
+    height: 100vw !important;
+    transform-origin: 0 0;
+    transform: translateX(100vw) rotate(90deg);
+  }
+
+  /* The settings scroll across the screen there, and a slider runs down it. */
+  .otp.otp-filled input[type='range'] {
+    touch-action: pan-x;
+  }
 }
 
 /* The picture: the largest 16:9 box the page has room for. */
@@ -37,12 +89,18 @@
   display: block;
 }
 
-/* Takes the clicks, drags and wheel meant for the picture. */
+/* Takes the clicks, drags and wheel meant for the picture. A finger going up or down scrolls the
+   page the player is in, unless the player is all there is. */
 .otp-shield {
   position: absolute;
   inset: 0;
-  touch-action: none;
+  touch-action: pan-y;
   cursor: pointer;
+}
+
+.otp:fullscreen .otp-shield,
+.otp-filled .otp-shield {
+  touch-action: none;
 }
 
 .otp-idle .otp-shield {
@@ -81,7 +139,7 @@
   pointer-events: none;
 }
 
-.otp-big {
+.otp .otp-big {
   width: 84px;
   height: 84px;
   border-radius: 50%;
@@ -103,6 +161,17 @@
 .otp-loading .otp-big {
   opacity: 0;
   transform: scale(1.25);
+}
+
+/* Under a finger it is the play button, there with the rest of the controls. */
+.otp-touch:not(.otp-loading, .otp-idle, .otp-moving) .otp-big {
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+}
+
+.otp-touch:is(.otp-idle, .otp-moving) .otp-big {
+  opacity: 0;
 }
 
 .otp-spinner {
@@ -144,7 +213,7 @@
 
 .otp-toast {
   position: absolute;
-  top: 18px;
+  top: calc(18px + var(--safe-top));
   left: 50%;
   transform: translateX(-50%);
   padding: 6px 14px;
@@ -162,8 +231,8 @@
 
 .otp-stats {
   position: absolute;
-  top: 10px;
-  left: 10px;
+  top: calc(10px + var(--safe-top));
+  left: calc(10px + var(--safe-left));
   padding: 6px 10px;
   border-radius: 6px;
   background: var(--glass);
@@ -178,7 +247,7 @@
   left: 0;
   right: 0;
   bottom: 0;
-  padding: 28px 12px 6px;
+  padding: 28px calc(12px + var(--safe-right)) calc(6px + var(--safe-bottom)) calc(12px + var(--safe-left));
   background: linear-gradient(to top, rgb(0 0 0 / 0.78), rgb(0 0 0 / 0));
   transition:
     opacity 0.2s,
@@ -196,6 +265,13 @@
   height: 16px;
   cursor: pointer;
   touch-action: none;
+}
+
+/* A finger needs more to hit than the line shows. */
+.otp-touch .otp-progress::before {
+  content: '';
+  position: absolute;
+  inset: -14px 0 -2px;
 }
 
 .otp-track,
@@ -229,8 +305,8 @@
   width: 0;
 }
 
-.otp-progress:hover .otp-track,
-.otp-progress:hover .otp-fill,
+.otp:not(.otp-touch) .otp-progress:hover .otp-track,
+.otp:not(.otp-touch) .otp-progress:hover .otp-fill,
 .otp-progress.drag .otp-track,
 .otp-progress.drag .otp-fill {
   top: 5px;
@@ -250,6 +326,7 @@
   transition: transform 0.12s;
 }
 
+.otp-touch .otp-thumb,
 .otp-progress:hover .otp-thumb,
 .otp-progress.drag .otp-thumb {
   transform: scale(1);
@@ -268,7 +345,7 @@
   display: none;
 }
 
-.otp-progress:hover .otp-tip,
+.otp:not(.otp-touch) .otp-progress:hover .otp-tip,
 .otp-progress.drag .otp-tip {
   display: block;
 }
@@ -289,7 +366,7 @@
   flex: none;
 }
 
-.otp-row > button:hover {
+.otp:not(.otp-touch) .otp-row > button:hover {
   background: rgb(255 255 255 / 0.12);
 }
 
@@ -297,6 +374,8 @@
   margin: 0 8px;
   font-size: 13px;
   white-space: nowrap;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .otp-time span {
@@ -320,7 +399,7 @@
   border-radius: 6px;
 }
 
-.otp-volume button:hover {
+.otp:not(.otp-touch) .otp-volume button:hover {
   background: rgb(255 255 255 / 0.12);
 }
 
@@ -332,8 +411,8 @@
     opacity 0.15s;
 }
 
-.otp-volume:hover input,
-.otp-volume:focus-within input {
+.otp:not(.otp-touch) .otp-volume:hover input,
+.otp-volume:has(:focus-visible) input {
   width: 72px;
   opacity: 1;
   margin-right: 6px;
@@ -373,12 +452,53 @@
   background: var(--ink);
 }
 
+/* A finger: the whole height takes it, and the knob is one to hold. */
+.otp-touch input[type='range'] {
+  height: 32px;
+  background: none;
+  touch-action: pan-y;
+}
+
+.otp-touch input[type='range']::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background: rgb(255 255 255 / 0.28);
+}
+
+.otp-touch input[type='range']::-moz-range-track {
+  height: 4px;
+  border-radius: 2px;
+  background: rgb(255 255 255 / 0.28);
+}
+
+.otp-touch input[type='range']::-webkit-slider-thumb {
+  width: 22px;
+  height: 22px;
+  margin-top: -9px;
+}
+
+.otp-touch input[type='range']::-moz-range-thumb {
+  width: 22px;
+  height: 22px;
+}
+
+/* The dialogs: in the player, or sheets over the page (.otp-sheet) where it is too small. */
+.otp dialog {
+  margin: 0;
+  border: 0;
+  color: inherit;
+  outline: none;
+}
+
+.otp dialog:not([open]) {
+  display: none;
+}
+
 /* What opens over the bar's right end: the speeds, the settings. */
 .otp-menu,
 .otp-panel {
   position: absolute;
-  right: 12px;
-  bottom: 62px;
+  inset: auto calc(12px + var(--safe-right)) calc(62px + var(--safe-bottom)) auto;
   border-radius: 10px;
   background: var(--glass);
   box-shadow:
@@ -388,10 +508,6 @@
   -webkit-backdrop-filter: blur(12px);
 }
 
-.otp-menu[hidden],
-.otp-panel[hidden],
-.otp-guide[hidden],
-.otp-export[hidden],
 .otp-export-fps[hidden],
 .otp-export-bar[hidden],
 .otp-export button[hidden],
@@ -404,6 +520,10 @@
 }
 
 .otp-menu {
+  box-sizing: border-box;
+  max-height: calc(100% - 74px - var(--safe-bottom));
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 6px;
   display: grid;
   min-width: 96px;
@@ -415,7 +535,7 @@
   text-align: left;
 }
 
-.otp-menu button:hover {
+.otp:not(.otp-touch) .otp-menu button:hover {
   background: rgb(255 255 255 / 0.12);
 }
 
@@ -425,12 +545,14 @@
 
 .otp-panel {
   width: min(340px, calc(100% - 24px));
-  max-height: calc(100% - 84px);
+  max-height: calc(100% - 84px - var(--safe-bottom));
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 14px 16px;
   box-sizing: border-box;
 }
 
+.otp-menu h2,
 .otp-panel h2,
 .otp-guide h2 {
   margin: 0 0 10px;
@@ -539,6 +661,10 @@
   inset: 0;
   display: grid;
   place-items: center;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
   background: rgb(0 0 0 / 0.55);
   padding: 16px;
   box-sizing: border-box;
@@ -647,14 +773,166 @@
   font-size: 12px;
 }
 
-@media (max-width: 560px) {
-  .otp-volume input {
-    display: none;
+/* Over the page: from its lower edge, as wide as a phone. */
+.otp-menu h2,
+.otp-close {
+  display: none;
+}
+
+.otp dialog.otp-sheet::backdrop {
+  background: rgb(0 0 0 / 0.4);
+}
+
+.otp-menu.otp-sheet,
+.otp-panel.otp-sheet {
+  position: fixed;
+  inset: auto 0 0;
+  margin: 0 auto;
+  width: min(100%, 480px);
+  max-width: none;
+  max-height: 70vh;
+  max-height: 70dvh;
+  padding: 16px 20px calc(16px + env(safe-area-inset-bottom, 0px));
+  border-radius: 16px 16px 0 0;
+}
+
+.otp-menu.otp-sheet {
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.otp-menu.otp-sheet h2 {
+  display: block;
+  grid-column: 1 / -1;
+}
+
+.otp-menu.otp-sheet button[role] {
+  min-height: 44px;
+  text-align: center;
+  background: rgb(255 255 255 / 0.08);
+}
+
+.otp-sheet .otp-close {
+  display: grid;
+  place-items: center;
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  color: var(--dim);
+}
+
+.otp-veil.otp-sheet {
+  position: fixed;
+  padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  align-items: end;
+}
+
+.otp-veil.otp-sheet::backdrop {
+  background: none;
+}
+
+/* Fingers again: rows to hit, and type an iPhone does not zoom the page in for. */
+.otp-touch .otp-menu:not(.otp-sheet) button[role] {
+  min-height: 40px;
+}
+
+.otp-touch .otp-field {
+  min-height: 28px;
+}
+
+.otp-touch .otp-field select,
+.otp-touch .otp-field input[type='number'] {
+  font-size: 16px;
+  min-height: 36px;
+}
+
+.otp-touch .otp-link {
+  min-height: 32px;
+}
+
+/* What a narrow player's bar has no room for is in the settings. */
+.otp-narrow {
+  display: none;
+}
+
+@container (max-width: 479px) {
+  .otp-restart,
+  .otp-volume {
+    display: none !important;
   }
 
+  .otp-narrow {
+    display: grid;
+  }
+
+  .otp-row {
+    gap: 0;
+  }
+
+  .otp-time {
+    margin: 0 4px;
+    font-size: 12px;
+  }
+}
+
+@container (max-width: 319px) {
+  .otp-hands {
+    display: none !important;
+  }
+}
+
+/* A low player: the controls leave the picture as much of it as they can. */
+@container (max-height: 359px) {
+  .otp-bar {
+    padding-top: 14px;
+    padding-bottom: calc(2px + var(--safe-bottom));
+  }
+
+  .otp .otp-big {
+    width: 60px;
+    height: 60px;
+  }
+
+  .otp .otp-big svg {
+    width: 32px;
+    height: 32px;
+  }
+
+  .otp-toast,
+  .otp-note {
+    top: calc(8px + var(--safe-top));
+  }
+}
+
+@container (max-width: 640px) {
   .otp-result {
-    gap: 10px;
-    padding: 8px 10px;
+    display: grid;
+    grid-template-columns: repeat(4, auto);
+    gap: 4px 14px;
+    padding: 6px 12px;
+  }
+
+  .otp-result b {
+    font-size: 13px;
+  }
+
+  .otp-result span {
+    font-size: 10px;
+  }
+}
+
+/* The result takes the middle there: the bar's button plays again. */
+@container (max-width: 640px) and (max-height: 359px) {
+  .otp-result {
+    top: 6px;
+    transform: translateX(-50%);
+  }
+
+  .otp-ended .otp-big {
+    display: none;
   }
 }
 

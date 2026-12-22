@@ -11,6 +11,10 @@ const STORE = 'OTViewPlayer.v1'
 const DRAG_SPAN = 60
 const HOLD_MS = 450
 const IDLE_MS = 2600
+/** Two taps of a finger this close together are one double tap. */
+const DOUBLE_TAP_MS = 300
+/** A player smaller than this (CSS pixels) has no room for its menus: they open over the page. */
+const ROOM = { width: 480, height: 360 }
 
 export type Settings = {
   /** How many times as far apart the notes are drawn. */
@@ -85,6 +89,7 @@ const icons = {
   // Two sticks over a drum.
   hands: 'M4.2 3.2 11 8.6l-1.1 1.5-6.9-5.3zm15.6 0L13 8.6l1.1 1.5 6.9-5.3zM12 10.5c4.6 0 8 1.5 8 3.6v2.8c0 2.2-3.4 3.9-8 3.9s-8-1.7-8-3.9v-2.8c0-2.1 3.4-3.6 8-3.6zm0 1.8c-3.6 0-6 1-6 1.8s2.4 1.8 6 1.8 6-1 6-1.8-2.4-1.8-6-1.8z',
   fullscreen: 'M5 5h5v2H7v3H5V5zm9 0h5v5h-2V7h-3V5zM5 14h2v3h3v2H5v-5zm12 0h2v5h-5v-2h3v-3z',
+  close: 'M6.4 5 12 10.6 17.6 5 19 6.4 13.4 12l5.6 5.6-1.4 1.4-5.6-5.6L6.4 19 5 17.6l5.6-5.6L5 6.4z',
   shrink: 'M8 5h2v5H5V8h3V5zm6 0h2v3h3v2h-5V5zM5 14h5v5H8v-3H5v-2zm9 0h5v2h-3v3h-2v-5z',
 }
 
@@ -128,10 +133,14 @@ export class Controls {
   readonly settings: Settings
   /** Ends what listens outside the player's own element (destroy). */
   private readonly gone = new AbortController()
-  private readonly watcher = new ResizeObserver(() => this.player?.redraw())
+  private readonly watcher = new ResizeObserver(() => {
+    this.settle()
+    this.player?.redraw()
+  })
   private player: Player | null = null
   private readonly shield = el('div', 'otp-shield')
   private readonly center = el('div', 'otp-center')
+  private readonly big = el('button', 'otp-big')
   private readonly note = el('div', 'otp-note')
   private readonly toast = el('div', 'otp-toast')
   private readonly stats = el('div', 'otp-stats')
@@ -146,13 +155,18 @@ export class Controls {
   private readonly time = el('div', 'otp-time')
   private readonly volumeButton = el('button')
   private readonly volumeSlider = el('input')
+  /** The same volume in the settings, for a player too narrow to have it on the bar. */
+  private readonly volumeField = el('input')
+  private readonly volumeOut = el('output')
   private readonly rateButton = el('button', 'otp-rate')
   private readonly handsButton = el('button')
   private readonly fullButton = el('button')
-  private readonly menu = el('div', 'otp-menu')
-  private readonly panel = el('div', 'otp-panel')
-  private readonly guide = el('div', 'otp-guide otp-veil')
-  private readonly exporter = el('div', 'otp-export otp-veil')
+  private readonly menu = el('dialog', 'otp-menu')
+  private readonly panel = el('dialog', 'otp-panel')
+  private readonly guide = el('dialog', 'otp-guide otp-veil')
+  private readonly guideList = el('dl')
+  private readonly exporter = el('dialog', 'otp-export otp-veil')
+  private readonly dialogs = [this.menu, this.panel, this.guide, this.exporter]
   private readonly exportBar = el('div', 'otp-export-fill')
   private readonly exportText = el('p', 'otp-export-text')
   /** The video's frame rate, chosen before it is made; the meter shows while it is. */
@@ -169,6 +183,15 @@ export class Controls {
   /** The rate to go back to when a held 2× ends. */
   private heldFrom: number | null = null
   private scrubbing = false
+  /** Fills the window by itself, where the browser gives no element the screen (iPhone). */
+  private filled = false
+  /** The page's own scrolling, put back when the window is given back. */
+  private pageOverflow = ''
+  /** Has played since the chart was opened: until then a tap anywhere plays. */
+  private begun = false
+  /** Keeps the phone's screen on while the play runs or a video is made. */
+  private awake: WakeLockSentinel | null = null
+  private waking = false
   private resumeAfterWheel = 0
   private wheelWasPlaying = false
   private routeField: HTMLElement | null = null
@@ -183,6 +206,7 @@ export class Controls {
   ) {
     this.settings = readSettings()
     root.classList.add('otp', 'otp-loading')
+    root.classList.toggle('otp-touch', matchMedia('(pointer: coarse)').matches)
     root.tabIndex = 0
     this.build()
     this.listen()
@@ -190,12 +214,15 @@ export class Controls {
 
   private build(): void {
     const w = this.words
-    this.center.append(el('div', 'otp-big', svg(icons.play)), el('div', 'otp-spinner'), this.note)
+    // A mouse's clicks go through it to the picture; a finger presses it. The bar's button is the
+    // one for the keyboard and for screen readers.
+    this.big.innerHTML = svg(icons.play)
+    this.big.tabIndex = -1
+    this.big.setAttribute('aria-hidden', 'true')
+    this.big.addEventListener('click', () => this.player?.toggle())
+    this.center.append(this.big, el('div', 'otp-spinner'), this.note)
     this.stats.hidden = true
     this.result.hidden = true
-    this.menu.hidden = true
-    this.panel.hidden = true
-    this.guide.hidden = true
 
     this.track.setAttribute('aria-hidden', 'true')
     this.progress.append(this.track, this.fill, this.thumb, this.tip)
@@ -208,7 +235,7 @@ export class Controls {
       node.setAttribute('aria-label', label)
       return node
     }
-    const restart = button(el('button'), icons.restart, w.restart)
+    const restart = button(el('button', 'otp-restart'), icons.restart, w.restart)
     restart.addEventListener('click', () => this.restart())
     button(this.playButton, icons.play, w.play)
     this.playButton.addEventListener('click', () => this.player?.toggle())
@@ -224,18 +251,21 @@ export class Controls {
     this.rateButton.textContent = '1×'
     this.rateButton.title = w.speed
     this.rateButton.addEventListener('click', () => this.toggle(this.menu))
+    this.menu.setAttribute('aria-label', w.speed)
+    this.menu.append(el('h2', '', w.speed))
     for (const speed of SPEEDS) {
       const item = el('button', '', `${speed}×`)
       item.setAttribute('role', 'menuitemradio')
       item.dataset.speed = String(speed)
       item.addEventListener('click', () => {
         this.player?.setRate(speed)
-        this.menu.hidden = true
+        this.menu.close()
       })
       this.menu.append(item)
     }
     const settings = button(el('button'), icons.settings, w.settings)
     settings.addEventListener('click', () => this.toggle(this.panel))
+    this.handsButton.className = 'otp-hands'
     button(this.handsButton, icons.hands, w.hands)
     this.handsButton.hidden = true
     this.handsButton.addEventListener('click', () => {
@@ -245,7 +275,7 @@ export class Controls {
       this.flash(`${w.hands} · ${this.handsWord(s.hands)}`)
     })
     button(this.fullButton, icons.fullscreen, w.fullscreen)
-    this.fullButton.addEventListener('click', () => this.fullscreen())
+    this.fullButton.addEventListener('click', () => void this.fullscreen())
 
     const row = el('div', 'otp-row')
     row.append(this.playButton, restart, this.time, el('div', 'otp-spacer'), volume, this.rateButton, this.handsButton, settings, this.fullButton)
@@ -253,12 +283,31 @@ export class Controls {
     this.buildPanel()
     this.buildGuide()
     this.buildExport()
+    for (const dialog of this.dialogs) {
+      dialog.addEventListener('close', () => this.wake())
+      dialog.addEventListener('cancel', (event) => {
+        if (dialog === this.exporter && this.exportStop) event.preventDefault()
+      })
+    }
+    for (const popup of [this.menu, this.panel]) {
+      const close = button(el('button', 'otp-close'), icons.close, w.close)
+      close.addEventListener('click', () => popup.close())
+      popup.prepend(close)
+      // Over the page: a press beside it, on the page behind, closes it.
+      popup.addEventListener('click', (event) => {
+        if (event.target !== popup) return
+        const box = popup.getBoundingClientRect()
+        const inside = event.clientX >= box.left && event.clientX <= box.right && event.clientY >= box.top && event.clientY <= box.bottom
+        if (!inside) popup.close()
+      })
+    }
     this.root.append(this.shield, this.center, this.result, this.toast, this.stats, this.bar, this.menu, this.panel, this.guide, this.exporter)
   }
 
   private buildPanel(): void {
     const w = this.words
     const s = this.settings
+    this.panel.setAttribute('aria-label', w.settings)
     this.panel.append(el('h2', '', w.settings))
     const field = (label: string, control: HTMLElement, hint = '', readout?: HTMLElement) => {
       const row = el('div', 'otp-field')
@@ -309,6 +358,11 @@ export class Controls {
     route.addEventListener('change', () => this.player?.setRoute(Number(route.value)))
     this.routeField = field(w.route, route)
     this.routeField.hidden = true
+
+    Object.assign(this.volumeField, { type: 'range', min: '0', max: '1', step: '0.05' })
+    this.volumeField.setAttribute('aria-label', w.volume)
+    this.volumeField.addEventListener('input', () => this.setVolume(Number(this.volumeField.value)))
+    field(w.volume, this.volumeField, '', this.volumeOut).classList.add('otp-narrow')
 
     const musicOut = el('output', '', `${Math.round(s.music * 100)}%`)
     const music = slider(0, 1, 0.05, s.music)
@@ -379,8 +433,8 @@ export class Controls {
     toggle('autoplay', w.autoplay)
     const help = el('button', 'otp-link', w.help)
     help.addEventListener('click', () => {
-      this.panel.hidden = true
-      this.guide.hidden = false
+      this.panel.close()
+      this.openGuide()
     })
     const last = el('div', 'otp-field otp-links')
     last.append(help)
@@ -388,7 +442,7 @@ export class Controls {
     if (typeof VideoEncoder === 'function') {
       const video = el('button', 'otp-link', w.exportVideo)
       video.addEventListener('click', () => {
-        this.panel.hidden = true
+        this.panel.close()
         this.openExport()
       })
       last.append(video)
@@ -403,7 +457,6 @@ export class Controls {
 
   private buildExport(): void {
     const w = this.words
-    this.exporter.hidden = true
     const card = el('div', 'otp-card')
     card.setAttribute('role', 'dialog')
     card.setAttribute('aria-label', w.exportVideo)
@@ -455,12 +508,12 @@ export class Controls {
     this.exportChoice.hidden = this.exportStart.hidden = false
     this.exportMeter.hidden = true
     this.exportText.textContent = ''
-    this.exporter.hidden = false
+    this.open(this.exporter)
     this.exportStart.focus()
   }
 
   private closeExport(): void {
-    this.exporter.hidden = true
+    this.exporter.close()
     this.root.focus()
   }
 
@@ -482,7 +535,8 @@ export class Controls {
     show(null)
     this.exportChoice.hidden = this.exportStart.hidden = true
     meter.hidden = false
-    this.exporter.hidden = false
+    this.open(this.exporter)
+    void this.keepAwake()
     const fps = VIDEO_FPS.includes(this.settings.videoFps) ? this.settings.videoFps : 60
     try {
       const video = await player.exportVideo({ signal: stop.signal, onProgress: show, fps })
@@ -501,6 +555,7 @@ export class Controls {
       }
     } finally {
       this.exportStop = null
+      void this.keepAwake()
       this.closeExport()
     }
   }
@@ -510,18 +565,6 @@ export class Controls {
     const card = el('div', 'otp-card')
     card.setAttribute('role', 'dialog')
     card.setAttribute('aria-label', w.guide)
-    const list = el('dl')
-    for (const [what, does] of [
-      [w.guideClick, w.guideClickDo],
-      [w.guideWheel, w.guideWheelDo],
-      [w.guideArrows, w.guideArrowsDo],
-      [w.guideHold, w.guideHoldDo],
-      [w.guideBar, w.guideBarDo],
-      [w.guideFull, w.guideFullDo],
-      [w.guideVolume, w.guideVolumeDo],
-    ]) {
-      list.append(el('dt', '', what), el('dd', '', does))
-    }
     const footer = el('footer')
     const keep = el('label')
     const check = el('input')
@@ -532,12 +575,37 @@ export class Controls {
     begin.addEventListener('click', () => {
       this.settings.guideSeen = check.checked
       writeSettings(this.settings)
-      this.guide.hidden = true
+      this.guide.close()
       this.root.focus()
     })
     footer.append(keep, begin)
-    card.append(el('h2', '', w.guide), list, footer)
+    card.append(el('h2', '', w.guide), this.guideList, footer)
     this.guide.append(card)
+  }
+
+  /** The guide, in the words of what the player is worked with: fingers, or a mouse and keys. */
+  private openGuide(): void {
+    const w = this.words
+    const lines = this.touch
+      ? [
+          [w.guideTap, w.guideTapDo],
+          [w.guideTapSides, w.guideTapSidesDo],
+          [w.guideTapMiddle, w.guideClickDo],
+          [w.guideSwipe, w.guideWheelDo],
+          [w.guidePress, w.guideHoldDo],
+          [w.guideBar, w.guideBarDo],
+        ]
+      : [
+          [w.guideClick, w.guideClickDo],
+          [w.guideWheel, w.guideWheelDo],
+          [w.guideArrows, w.guideArrowsDo],
+          [w.guideHold, w.guideHoldDo],
+          [w.guideBar, w.guideBarDo],
+          [w.guideFull, w.guideFullDo],
+          [w.guideVolume, w.guideVolumeDo],
+        ]
+    this.guideList.replaceChildren(...lines.flatMap(([what, does]) => [el('dt', '', what), el('dd', '', does)]))
+    this.open(this.guide)
   }
 
   /**
@@ -546,6 +614,7 @@ export class Controls {
    */
   destroy(): void {
     this.exportStop?.abort()
+    this.fillWindow(false)
     this.gone.abort()
     this.watcher.disconnect()
     cancelAnimationFrame(this.raf)
@@ -553,14 +622,15 @@ export class Controls {
     window.clearTimeout(this.idleTimer)
     window.clearTimeout(this.resumeAfterWheel)
     this.player = null
+    void this.keepAwake()
     for (const part of [this.shield, this.center, this.result, this.toast, this.stats, this.bar, this.menu, this.panel, this.guide, this.exporter]) part.remove()
-    this.root.classList.remove('otp', 'otp-loading', 'otp-playing', 'otp-idle')
+    this.root.classList.remove('otp', 'otp-loading', 'otp-playing', 'otp-idle', 'otp-ended', 'otp-touch', 'otp-moving')
   }
 
   /** Whether a key pressed on `target` is the player's to act on. */
   private hears(target: EventTarget | null): boolean {
     if (this.options.keys !== 'player') return true
-    return document.fullscreenElement === this.root || (target instanceof Node && this.root.contains(target))
+    return this.full || (target instanceof Node && this.root.contains(target))
   }
 
   /** The player is there: the controls act on it from now on. */
@@ -578,6 +648,7 @@ export class Controls {
     const player = this.player
     const state = player?.state
     if (!player || !state?.info) return
+    this.begun = false
     this.root.classList.remove('otp-loading')
     this.setNote('')
     this.track.replaceChildren()
@@ -589,7 +660,8 @@ export class Controls {
       this.track.append(mark)
     }
     if (this.routeField) this.routeField.hidden = !state.info.branches || state.info.replay
-    if (!this.settings.guideSeen) this.guide.hidden = false
+    // Not over the page around a small player: nobody asked for it there. The settings have it.
+    if (!this.settings.guideSeen && !this.small) this.openGuide()
     this.apply()
     this.sync()
   }
@@ -616,7 +688,8 @@ export class Controls {
     const player = this.player
     writeSettings(s)
     this.stats.hidden = !s.stats
-    this.volumeSlider.value = String(s.muted ? 0 : s.volume)
+    this.volumeSlider.value = this.volumeField.value = String(s.muted ? 0 : s.volume)
+    this.volumeOut.textContent = `${Math.round((s.muted ? 0 : s.volume) * 100)}%`
     this.handsSelect.value = s.hands
     this.handsButton.setAttribute('aria-pressed', String(s.hands !== 'off'))
     this.volumeButton.innerHTML = svg(s.muted || s.volume === 0 ? icons.muted : icons.volume)
@@ -648,16 +721,116 @@ export class Controls {
     void player.start()
   }
 
-  private toggle(popup: HTMLElement): void {
-    const open = popup.hidden
-    this.menu.hidden = true
-    this.panel.hidden = true
-    popup.hidden = !open
+  /** The fingers are what the player is worked with, as far as the last press tells. */
+  private get touch(): boolean {
+    return this.root.classList.contains('otp-touch')
   }
 
-  private fullscreen(): void {
-    if (document.fullscreenElement) void document.exitFullscreen()
-    else void this.root.requestFullscreen?.().catch(() => undefined)
+  /** The player has the whole screen, or the whole window. */
+  private get full(): boolean {
+    return this.filled || document.fullscreenElement === this.root
+  }
+
+  /** On its side: it fills the window of a phone held upright (style.css turns it). */
+  private get turned(): boolean {
+    return this.filled && matchMedia('(orientation: portrait) and (pointer: coarse)').matches
+  }
+
+  /** No room inside the player for a menu. */
+  private get small(): boolean {
+    return !this.full && (this.root.clientWidth < ROOM.width || this.root.clientHeight < ROOM.height)
+  }
+
+  /** Opens a dialog in the player, or as a sheet over the page where the player is too small. */
+  private open(dialog: HTMLDialogElement): void {
+    if (dialog.open) return
+    const sheet = this.small
+    dialog.classList.toggle('otp-sheet', sheet)
+    if (sheet) dialog.showModal()
+    // (not show(), which would take the focus from the button that opened it)
+    else dialog.open = true
+  }
+
+  /** The player has another size: what is open goes where it now belongs. */
+  private settle(): void {
+    for (const dialog of this.dialogs) {
+      if (!dialog.open || dialog.classList.contains('otp-sheet') === this.small) continue
+      dialog.close()
+      this.open(dialog)
+    }
+  }
+
+  private toggle(popup: HTMLDialogElement): void {
+    const closed = !popup.open
+    this.closePopups()
+    if (closed) this.open(popup)
+  }
+
+  private closePopups(): void {
+    for (const popup of [this.menu, this.panel]) if (popup.open) popup.close()
+  }
+
+  private async fullscreen(): Promise<void> {
+    if (document.fullscreenElement) return document.exitFullscreen()
+    if (this.filled) return this.fillWindow(false)
+    try {
+      await this.root.requestFullscreen()
+    } catch {
+      // Not given to an element here (iPhone), or refused: the window has to do.
+      return this.fillWindow(true)
+    }
+    // A phone turns the picture, whichever way it is held; elsewhere this is refused.
+    const orientation = screen.orientation as (ScreenOrientation & { lock?: (to: string) => Promise<void> }) | undefined
+    await orientation?.lock?.('landscape').catch(() => undefined)
+  }
+
+  /** Over the whole window, above everything on the page, or back in its place. */
+  private fillWindow(on: boolean): void {
+    if (this.filled === on) return
+    const { root } = this
+    const page = document.documentElement
+    this.closePopups()
+    this.filled = on
+    root.classList.toggle('otp-filled', on)
+    if (on) {
+      this.pageOverflow = page.style.overflow
+      page.style.overflow = 'hidden'
+      // The top layer: no box around the player clips it or holds it below another.
+      if (typeof root.showPopover === 'function') {
+        root.popover = 'manual'
+        root.showPopover()
+      }
+    } else {
+      page.style.overflow = this.pageOverflow
+      root.removeAttribute('popover')
+    }
+    this.sync()
+    this.player?.redraw()
+  }
+
+  /** The screen stays on while the play runs or a video is made: nobody touches it then. */
+  private async keepAwake(): Promise<void> {
+    const wanted = () => (this.player?.state.playing ?? false) || this.exportStop !== null
+    if (!wanted()) {
+      void this.awake?.release()
+      this.awake = null
+      return
+    }
+    if (this.awake || this.waking || !navigator.wakeLock || document.hidden) return
+    this.waking = true
+    try {
+      const lock = await navigator.wakeLock.request('screen')
+      this.awake = lock
+      // The browser lets go of it when the page is hidden.
+      lock.addEventListener('release', () => {
+        if (this.awake === lock) this.awake = null
+      })
+    } catch {
+      // Refused (a low battery, say): the screen does as it always does.
+    } finally {
+      this.waking = false
+    }
+    if (!wanted()) void this.keepAwake()
   }
 
   /** What changes rarely: the buttons' faces, the result. */
@@ -666,7 +839,10 @@ export class Controls {
     const state = this.player?.state
     if (!state) return
     this.root.classList.toggle('otp-playing', state.playing)
-    this.playButton.innerHTML = svg(state.playing ? icons.pause : icons.play)
+    this.root.classList.toggle('otp-ended', state.ended)
+    if (state.playing) this.begun = true
+    void this.keepAwake()
+    this.playButton.innerHTML = this.big.innerHTML = svg(state.playing ? icons.pause : icons.play)
     const label = state.playing ? w.pause : w.play
     this.playButton.title = label
     this.playButton.setAttribute('aria-label', label)
@@ -678,9 +854,10 @@ export class Controls {
     else if (this.note.textContent === w.blocked) this.setNote('')
     this.handsButton.hidden = !state.hands
     for (const row of this.handsFields) row.hidden = !state.hands
-    const full = document.fullscreenElement !== null
+    const full = this.full
     this.fullButton.innerHTML = svg(full ? icons.shrink : icons.fullscreen)
     this.fullButton.title = full ? w.exitFullscreen : w.fullscreen
+    this.fullButton.setAttribute('aria-label', this.fullButton.title)
 
     const result = state.result
     this.result.hidden = !(state.ended && result)
@@ -738,7 +915,7 @@ export class Controls {
     this.root.classList.remove('otp-idle')
     window.clearTimeout(this.idleTimer)
     this.idleTimer = window.setTimeout(() => {
-      const open = !this.menu.hidden || !this.panel.hidden || !this.guide.hidden || !this.exporter.hidden
+      const open = this.dialogs.some((dialog) => dialog.open)
       if (this.player?.state.playing && !open && !this.scrubbing) this.root.classList.add('otp-idle')
     }, IDLE_MS)
   }
@@ -778,6 +955,8 @@ export class Controls {
 
   private listen(): void {
     const root = this.root
+    root.addEventListener('pointerdown', (event) => root.classList.toggle('otp-touch', event.pointerType === 'touch'), { capture: true })
+    document.addEventListener('visibilitychange', () => void this.keepAwake(), { signal: this.gone.signal })
     for (const type of ['pointermove', 'pointerdown', 'keydown'] as const) root.addEventListener(type, () => this.wake())
     document.addEventListener(
       'fullscreenchange',
@@ -795,15 +974,15 @@ export class Controls {
     root.addEventListener('pointerdown', (event) => {
       const target = event.target as Node
       if (this.bar.contains(target)) return
-      if (!this.menu.contains(target)) this.menu.hidden = true
-      if (!this.panel.contains(target)) this.panel.hidden = true
+      for (const popup of [this.menu, this.panel]) if (popup.open && !popup.contains(target)) popup.close()
     })
   }
 
   private listenProgress(): void {
     const at = (event: PointerEvent) => {
       const box = this.progress.getBoundingClientRect()
-      return Math.min(Math.max((event.clientX - box.left) / box.width, 0), 1)
+      const along = this.turned ? (event.clientY - box.top) / box.height : (event.clientX - box.left) / box.width
+      return Math.min(Math.max(along, 0), 1)
     }
     const timeAt = (fraction: number) => {
       const player = this.player
@@ -838,18 +1017,53 @@ export class Controls {
     this.progress.addEventListener('pointercancel', release)
   }
 
-  /** The picture: a click plays and pauses, twice is fullscreen, a drag or the wheel seeks, a hold is 2×. */
+  /**
+   * The picture: a drag or the wheel seeks, a hold is 2×. A click plays and pauses, twice is
+   * fullscreen. A finger's tap shows and hides the controls instead, as there is no pointer to
+   * wake them with; twice seeks at the sides, and plays and pauses in the middle.
+   */
   private listenPicture(): void {
     const shield = this.shield
-    let down: { x: number; time: number; id: number; wasPlaying: boolean } | null = null
+    type Down = { x: number; time: number; id: number; wasPlaying: boolean; wasIdle: boolean; closes: boolean }
+    let down: Down | null = null
+    let tappedAt = -Infinity
+    /** Where along the picture's width the pointer is. */
+    const along = (event: PointerEvent) => {
+      const box = shield.getBoundingClientRect()
+      return this.turned ? event.clientY - box.top : event.clientX - box.left
+    }
+    const tap = (event: PointerEvent, was: Down) => {
+      const player = this.player
+      if (!player) return
+      if (!this.begun || player.state.blocked) return player.toggle()
+      if (event.timeStamp - tappedAt < DOUBLE_TAP_MS) {
+        tappedAt = -Infinity
+        const side = along(event) / shield.clientWidth
+        if (side < 1 / 3) this.nudge(-5)
+        else if (side > 2 / 3) this.nudge(5)
+        else player.toggle()
+        return
+      }
+      tappedAt = event.timeStamp
+      // (the press itself has shown them)
+      if (!was.wasIdle) this.root.classList.add('otp-idle')
+    }
     let dragging = false
     let held = false
     let holdTimer = 0
     shield.addEventListener('pointerdown', (event) => {
       const player = this.player
-      if (!player || event.button !== 0) return
+      // (one finger at a time)
+      if (!player || event.button !== 0 || down) return
       capture(shield, event)
-      down = { x: event.clientX, time: player.time, id: event.pointerId, wasPlaying: player.state.playing }
+      down = {
+        x: along(event),
+        time: player.time,
+        id: event.pointerId,
+        wasPlaying: player.state.playing,
+        wasIdle: this.root.classList.contains('otp-idle'),
+        closes: this.menu.open || this.panel.open,
+      }
       dragging = held = false
       holdTimer = window.setTimeout(() => {
         if (!down || dragging) return
@@ -860,11 +1074,12 @@ export class Controls {
     shield.addEventListener('pointermove', (event) => {
       const player = this.player
       if (!down || !player || event.pointerId !== down.id || held) return
-      const moved = event.clientX - down.x
+      const moved = along(event) - down.x
       if (!dragging && Math.abs(moved) < 10) return
       if (!dragging) {
         dragging = true
         this.scrubbing = true
+        this.root.classList.add('otp-moving')
         window.clearTimeout(holdTimer)
         player.pause()
       }
@@ -879,21 +1094,25 @@ export class Controls {
       window.clearTimeout(holdTimer)
       const was = down
       down = null
+      this.root.classList.remove('otp-moving')
       if (held) this.hold(false)
       else if (dragging) {
         this.scrubbing = false
         this.toast.classList.remove('on')
         if (was.wasPlaying) void player.start()
       } else if (event.type === 'pointerup') {
-        if (!this.menu.hidden || !this.panel.hidden) {
-          this.menu.hidden = this.panel.hidden = true
-        } else player.toggle()
+        // A press that closed a menu does only that.
+        if (was.closes) return
+        if (event.pointerType === 'touch') tap(event, was)
+        else player.toggle()
       }
       dragging = held = false
     }
     shield.addEventListener('pointerup', up)
     shield.addEventListener('pointercancel', up)
-    shield.addEventListener('dblclick', () => this.fullscreen())
+    shield.addEventListener('dblclick', () => {
+      if (!this.touch) void this.fullscreen()
+    })
     shield.addEventListener('contextmenu', (event) => event.preventDefault())
     // A sideways swipe of the trackpad seeks anywhere; the wheel itself only in fullscreen,
     // where the page behind has nothing to scroll.
@@ -903,7 +1122,7 @@ export class Controls {
         const player = this.player
         if (!player) return
         const sideways = Math.abs(event.deltaX) > Math.abs(event.deltaY)
-        if (!sideways && !document.fullscreenElement && window.parent !== window) return
+        if (!sideways && !this.full && window.parent !== window) return
         event.preventDefault()
         const delta = (sideways ? event.deltaX : event.deltaY) * (event.deltaMode === 1 ? 16 : 1)
         if (!this.resumeAfterWheel) {
@@ -933,7 +1152,7 @@ export class Controls {
       const target = event.target as HTMLElement
       if (!player || event.metaKey || event.ctrlKey || event.altKey || !this.hears(target)) return
       if (typing(target) && event.key !== 'Escape') return
-      if (!this.guide.hidden) return
+      if (this.guide.open) return
       let used = true
       switch (event.key) {
         case ' ':
@@ -965,7 +1184,7 @@ export class Controls {
           break
         case 'f':
         case 'F':
-          this.fullscreen()
+          void this.fullscreen()
           break
         case ',':
           player.pause()
@@ -980,8 +1199,10 @@ export class Controls {
           player.seek(player.begin)
           break
         case 'Escape':
-          this.menu.hidden = this.panel.hidden = true
-          if (!this.exportStop && !this.exporter.hidden) this.closeExport()
+          if (this.menu.open || this.panel.open) this.closePopups()
+          else if (this.exporter.open) {
+            if (!this.exportStop) this.closeExport()
+          } else this.fillWindow(false)
           break
         default:
           used = false
@@ -1000,7 +1221,7 @@ export class Controls {
         window.clearTimeout(rightTimer)
         rightHeld = false
         if (held) this.hold(false)
-        else if (this.player && this.guide.hidden && this.hears(event.target) && !typing(event.target as HTMLElement)) this.nudge(5)
+        else if (this.player && !this.guide.open && this.hears(event.target) && !typing(event.target as HTMLElement)) this.nudge(5)
       },
       outside,
     )
