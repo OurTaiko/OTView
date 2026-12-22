@@ -40,6 +40,10 @@ export type SongInfo = {
   movieOffset: number
   bpm: number
   offset: number
+  /** SCENEPRESET: the name of the play backdrop the chart asks for. */
+  scenePreset: string
+  /** LYRICS (or LYRICFILE): the lyric files in the order written. Only the first such header is read, as in OpenTaiko. */
+  lyrics: string[]
   blocks: TjaBlock[]
 }
 
@@ -54,7 +58,7 @@ export function read(lines: readonly TjaLine[]): SongInfo {
       throw new TjaError('format', `Unsupported COURSE '${line.value}' (line ${line.line}).`)
     }
   }
-  const info: SongInfo = { title: 'Untitled', subtitle: '', wave: '', movie: '', movieOffset: 0, bpm: 120, offset: 0, blocks: [] }
+  const info: SongInfo = { title: 'Untitled', subtitle: '', wave: '', movie: '', movieOffset: 0, bpm: 120, offset: 0, scenePreset: '', lyrics: [], blocks: [] }
   let course = 'Oni'
   let level = 0
   for (const line of lines) {
@@ -97,6 +101,17 @@ export function read(lines: readonly TjaLine[]): SongInfo {
             break
           case 'MOVIEOFFSET':
             info.movieOffset = tjaNumber(value) ?? 0
+            break
+          case 'SCENEPRESET':
+            info.scenePreset = trim(value)
+            break
+          case 'LYRICS':
+          case 'LYRICFILE':
+            if (info.lyrics.length > 0) break
+            info.lyrics = value
+              .split(',')
+              .map(trim)
+              .filter((file) => file.length > 0)
             break
           case 'BPM':
             info.bpm = tjaNumber(value) ?? info.bpm

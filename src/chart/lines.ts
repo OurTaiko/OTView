@@ -1,8 +1,8 @@
-// The line reader: TJAParser's `Runtime/TjaLines.cs` without the source positions an editor
-// needs. Comments, case and block boundaries are decided here, for the parser and the block
-// list alike.
+// The line reader: TJAParser's `Runtime/TjaLines.cs`. Comments, case and block boundaries are
+// decided here, for the parser, the block list and the editor alike.
 
 import { eqIgnoreAsciiCase, isWhiteSpace, startsWithIgnoreAsciiCase, trim, upperInvariant } from './text'
+import { TextSpan } from './textSpan'
 
 export const LineKind = {
   /** `KEY:VALUE` outside a chart block. */
@@ -30,6 +30,38 @@ export type TjaLine = {
   line: number
 }
 
+/**
+ * Where a line's text stands in the file (`read` with positions, for an editor): `text[i]` is at
+ * `sourceOffset(i)`. A line without comments is one stretch of the file; a line with comments is
+ * several, kept as pairs (index in the text, offset in the file). An implicit #END has no text
+ * and stands where the line that ended its block starts (or at the end of the file).
+ */
+export class LineSource {
+  readonly offset: number
+  private readonly pieces: readonly number[] | undefined
+
+  constructor(offset: number, pieces?: readonly number[]) {
+    this.offset = offset
+    this.pieces = pieces
+  }
+
+  sourceOffset(index: number): number {
+    const pieces = this.pieces
+    if (pieces === undefined) return this.offset + index
+    let k = 0
+    while (k + 2 < pieces.length && pieces[k + 2] <= index) k += 2
+    return pieces[k + 1] + (index - pieces[k])
+  }
+
+  /**
+   * The file's span of `text[from..to)`: from its first to its last character (comments inside
+   * included); empty where `from` stands when there are none.
+   */
+  span(from: number, to: number): TextSpan {
+    return to <= from ? new TextSpan(this.sourceOffset(from), 0) : TextSpan.fromBounds(this.sourceOffset(from), this.sourceOffset(to - 1) + 1)
+  }
+}
+
 function asciiLetter(code: number): boolean {
   return (code >= 0x41 && code <= 0x5a) || (code >= 0x61 && code <= 0x7a)
 }
@@ -55,11 +87,15 @@ function made(kind: LineKind, text: string, line: number, key = '', value = '', 
  * The file's meaningful lines: without the BOM, `//` and `/* *\/` comments or surrounding
  * spaces; empty lines are skipped. CRLF and a lone CR end a line as LF does. Every Start gets
  * an End: a block without `#END` ends at the next `COURSE:`, `#START` or the file's end.
+ *
+ * With `positions`, each line's place in the file is added to it beside the line.
  */
-export function read(text: string): TjaLine[] {
+export function read(text: string, positions?: LineSource[]): TjaLine[] {
   const lines: TjaLine[] = []
   let inBlock = false
   const comment = { open: false }
+  // The pieces of a commented line, as (index in what is kept, offset in the file).
+  const pieces: number[] | undefined = positions ? [] : undefined
   let number = 0
   let next = 0
   while (next < text.length && text.charCodeAt(next) === 0xfeff) next++
@@ -75,13 +111,17 @@ export function read(text: string): TjaLine[] {
     if (end >= text.length) next = text.length + 1
     else next = end + (text.charCodeAt(end) === 0x0d && text.charCodeAt(end + 1) === 0x0a ? 2 : 1)
     number++
-    const line = uncomment(text.slice(start, end), comment)
+    if (pieces) pieces.length = 0
+    const line = uncomment(text.slice(start, end), comment, pieces, start)
     if (line.length === 0) continue
+    const source = pieces && sourceOf(text, start, pieces)
     const starts = isStart(line)
     if (inBlock && (starts || isCourseLine(line))) {
       inBlock = false
+      if (source) positions?.push(new LineSource(source.offset))
       lines.push(made(LineKind.End, '#END', number, '', '', true))
     }
+    if (source) positions?.push(source)
     if (starts) {
       inBlock = true
       lines.push(made(LineKind.Start, line, number, '', upperInvariant(trim(line.slice(6)))))
@@ -96,16 +136,36 @@ export function read(text: string): TjaLine[] {
       else lines.push(made(LineKind.Header, line, number, upperInvariant(trim(line.slice(0, colon))), trim(line.slice(colon + 1))))
     }
   }
-  if (inBlock) lines.push(made(LineKind.End, '#END', number, '', '', true))
+  if (inBlock) {
+    positions?.push(new LineSource(text.length))
+    lines.push(made(LineKind.End, '#END', number, '', '', true))
+  }
   return lines
+}
+
+/** Where a line that is not empty stands: from its first character kept, `pieces` of a commented one. */
+function sourceOf(text: string, start: number, pieces: readonly number[]): LineSource {
+  if (pieces.length === 0) {
+    let offset = start
+    while (isWhiteSpace(text.charCodeAt(offset))) offset++
+    return new LineSource(offset)
+  }
+  // The last number is how many spaces were trimmed off the start of what was kept.
+  const lead = pieces[pieces.length - 1]
+  const map: number[] = []
+  for (let k = 0; k + 1 < pieces.length; k += 2) map.push(pieces[k] - lead, pieces[k + 1])
+  return new LineSource(new LineSource(0, map).sourceOffset(0), map)
 }
 
 /**
  * One line without its comments, trimmed. `//` runs to the end of the line; `/* … *\/` may span
  * lines and leaves a space within a line. Neither can be escaped, so `TITLE:http://…` ends at
  * `http:`, as in OpenTaiko.
+ *
+ * `pieces`, when given, gets the kept pieces of a line with comments and then the number of
+ * spaces trimmed off their start (see `sourceOf`); it stays empty for a line kept whole.
  */
-function uncomment(line: string, comment: { open: boolean }): string {
+function uncomment(line: string, comment: { open: boolean }, pieces: number[] | undefined, start: number): string {
   if (!comment.open && !line.includes('/')) return trim(line)
   let kept = ''
   let i = 0
@@ -114,12 +174,14 @@ function uncomment(line: string, comment: { open: boolean }): string {
       const close = line.indexOf('*/', i)
       if (close < 0) break
       comment.open = false
+      pieces?.push(kept.length, start + close)
       kept += ' '
       i = close + 2
       continue
     }
     const slash = line.indexOf('//', i)
     const block = line.indexOf('/*', i)
+    pieces?.push(kept.length, start + i)
     if (block < 0 || (slash >= 0 && slash < block)) {
       kept += line.slice(i, slash < 0 ? line.length : slash)
       break
@@ -127,6 +189,11 @@ function uncomment(line: string, comment: { open: boolean }): string {
     kept += line.slice(i, block)
     comment.open = true
     i = block + 2
+  }
+  if (pieces) {
+    let lead = 0
+    while (lead < kept.length && isWhiteSpace(kept.charCodeAt(lead))) lead++
+    pieces.push(lead)
   }
   return trim(kept)
 }

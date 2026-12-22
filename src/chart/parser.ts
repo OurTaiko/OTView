@@ -1,7 +1,8 @@
-// The parser: TJAParser's `Runtime/TjaParser.cs` as it parses for play (`TjaParser.Parse`),
-// statement by statement, so that the chart and its canonical text come out the same. Not here:
-// the editor's analysis (diagnostics with spans, the source map, position capture). Warnings and
-// errors are worded as the C# words them (`TjaDiagnostic.cs`); errors stop the read as they do there.
+// The parser: TJAParser's `Runtime/TjaParser.cs`, statement by statement, so that the chart and
+// its canonical text come out the same. One parser for both reads: for play (`parse`) an error
+// stops it, as in C#; for an editor (`record`, behind src/editor's `analyze`) it tells a
+// `Recorder` every problem and where each part of the chart is written, and reads on past errors
+// as each one's recovery says. Problems are worded as the C# words them (`problems.ts`).
 
 import {
   BranchCondition,
@@ -13,18 +14,24 @@ import {
   isLong,
   noteKindFromValue,
   type ChartBranch,
+  type ChartGogo,
   type ChartJudgeMove,
   type ChartLaneAlpha,
   type ChartNote,
+  type ChartSection,
+  type ChartTempo,
   type NoteRef,
   type TaikoChart,
 } from './chart'
 import { Fraction } from './fraction'
-import { LineKind, read as readLines, type TjaLine } from './lines'
+import { LineKind, read as readLines, type LineSource, type TjaLine } from './lines'
 import * as moji from './moji'
 import { compareTo, normalize, parseDouble, parseInt, subI64, time, tjaNumber, toI32 } from './number'
+import { PROBLEMS, type ProblemArg, type TjaDiagnosticKind } from './problems'
+import type { Recorder, TjaPositionState } from './recording'
 import { COURSE_NAMES, difficultyOf } from './songInfo'
 import { WHITE_SPACE, eqIgnoreCase, isBlank, isWhiteSpace, lowerInvariant, trim, upperInvariant } from './text'
+import { NO_SPAN, TextSpan } from './textSpan'
 
 /**
  * Why a block or a file was not read: `format` is C#'s `FormatException` (it cannot be played
@@ -72,7 +79,7 @@ export function parse(text: string, requestedCourse = 'Oni', requestedSide = 'si
 
 /** The same from the file's lines already read. */
 export function parseLines(text: string, lines: readonly TjaLine[], requestedCourse: string, requestedSide: string): TaikoChart {
-  return new ChartParser(false).run(text, lines, requestedCourse, requestedSide)
+  return played(new ChartParser(false).run(text, lines, requestedCourse, requestedSide))
 }
 
 /**
@@ -82,7 +89,63 @@ export function parseLines(text: string, lines: readonly TjaLine[], requestedCou
  * that only moved against the audio from one that plays differently.
  */
 export function parseWithoutOffset(text: string, lines: readonly TjaLine[], requestedCourse: string, requestedSide: string): TaikoChart {
-  return new ChartParser(true).run(text, lines, requestedCourse, requestedSide)
+  return played(new ChartParser(true).run(text, lines, requestedCourse, requestedSide))
+}
+
+/** A read for play throws where a recorded one has no chart. */
+function played(chart: TaikoChart | undefined): TaikoChart {
+  if (chart === undefined) throw new Error('A read for play ended without a chart or an error.')
+  return chart
+}
+
+/** What `record` found: the chart (undefined when there is no such block), and where the block is. */
+export type Recorded = {
+  chart: TaikoChart | undefined
+  startSpan: TextSpan | undefined
+  endSpan: TextSpan | undefined
+  /** The block's #START among the lines (-1 when there is none), and the last line read. */
+  startLineIndex: number
+  endLineIndex: number
+}
+
+/** Reads a block for an editor: `recorder` is told every problem and where everything is written. */
+export function record(text: string, lines: readonly TjaLine[], requestedCourse: string, requestedSide: string, recorder: Recorder): Recorded {
+  const parser = new ChartParser(false, recorder)
+  const chart = parser.run(text, lines, requestedCourse, requestedSide)
+  const { startSpan, endSpan, startLineIndex, endLineIndex } = parser
+  return { chart, startSpan, endSpan, startLineIndex, endLineIndex }
+}
+
+/**
+ * What is in force at an offset of a block's body (C# `TjaAnalysis.StateAt`): the block is read
+ * up to the first token at or after it.
+ */
+export function captureState(
+  text: string,
+  lines: readonly TjaLine[],
+  positions: readonly LineSource[],
+  requestedCourse: string,
+  requestedSide: string,
+  offset: number,
+): TjaPositionState | undefined {
+  const ignore = (): void => {}
+  const recorder: Recorder = { positions, captureAt: offset, problem: ignore, item: ignore, note: ignore, tail: ignore, measure: ignore }
+  try {
+    new ChartParser(false, recorder).run(text, lines, requestedCourse, requestedSide)
+  } catch (stopped) {
+    if (stopped instanceof Captured) return stopped.state
+    throw stopped
+  }
+  return undefined
+}
+
+/** Stops the read at `captureAt` with what was in force there. */
+class Captured {
+  readonly state: TjaPositionState
+
+  constructor(state: TjaPositionState) {
+    this.state = state
+  }
 }
 
 // C# `Infinity`: `inf(?:inity)?`, ignoring case. .NET's case-insensitive match also takes `İ`
@@ -381,7 +444,7 @@ class TimingState {
 /** A note or bar while the block is read: by its index in the order created. */
 type Made = { bar: boolean; index: number }
 type MadeEntry = { target: Made; isTail: boolean }
-type Written = { value: string; line: number }
+type Written = { value: string; line: TjaLine; index: number }
 type PerRoute = [number | undefined, number | undefined, number | undefined]
 
 /** C# `Enumerable.Max` over `double?`: the largest that is set; a NaN only when nothing else is. */
@@ -419,7 +482,7 @@ const DIVIDE_BY_ZERO = 'Attempted to divide by zero.'
  * A warning with the file line it was met at: `… (measure n)` becomes `… (measure n, line l)`,
  * anything else gets ` (line l)`.
  */
-function atLine(warning: string, line: number): string {
+export function atLine(warning: string, line: number): string {
   if (line <= 0) return warning
   const measure = warning.lastIndexOf('(measure ')
   if (measure >= 0 && warning.indexOf(')', measure) === warning.length - 1) return `${warning.slice(0, -1)}, line ${line})`
@@ -444,8 +507,18 @@ class ChartParser {
   // count, `7[10]`); and the file line of each.
   private readonly tokens: string[] = []
   private readonly tokenLines: number[] = []
-  /** Where the parser is: the file line, for the warnings. */
+  /** What an editor's read is told; undefined when reading for play. */
+  private readonly recorder: Recorder | undefined
+  /** Each token's span in the file, when recorded. */
+  private readonly tokenSpans: TextSpan[] = []
+  /** Where the parser is: the file line, for the warnings, and when recorded the span. */
   private line = 0
+  private span: TextSpan = NO_SPAN
+  /** Where the block is (`Recorded`). */
+  startSpan: TextSpan | undefined
+  endSpan: TextSpan | undefined
+  startLineIndex = -1
+  endLineIndex = -1
   private offsetMs = 0
   /** `parseWithoutOffset`: times are read as if OFFSET were 0. */
   private readonly withoutOffset: boolean
@@ -481,12 +554,18 @@ class ChartParser {
   /** The measure's number as played: the routes of a branch each count on from its start. */
   private played = 0
   private branchPlayed = 0
+  /** The measure's number as written, across routes. */
+  private measureIndex = 0
+  /** The note slot being read in the measure, and how many it has (0, 0 between measures). */
+  private slot = 0
+  private slotCount = 0
   /** The warnings' texts so far (`TaikoChart.warnings` keeps each once). */
   private readonly warned = new Set<string>()
   private warnedCommonInBranch = false
 
-  constructor(withoutOffset: boolean) {
+  constructor(withoutOffset: boolean, recorder?: Recorder) {
     this.withoutOffset = withoutOffset
+    this.recorder = recorder
   }
 
   /**
@@ -524,26 +603,40 @@ class ChartParser {
    * Where a warning says it is: the measure's number as played, from 1, and in a route of a
    * branch the route before it (`M-12`), as the routes count the same measures.
    */
-  private where(): string {
-    return this.inRoute() ? `${'NEM'[this.route]}-${this.played + 1}` : String(this.played + 1)
+  private where(): string | number {
+    return this.inRoute() ? `${'NEM'[this.route]}-${this.played + 1}` : this.played + 1
   }
 
-  /** `TaikoChart.warnings` keeps each text once, with the line it was first met at. */
-  private warn(message: string): void {
-    if (this.warned.has(message)) return
-    this.warned.add(message)
-    this.chart.warnings.push(atLine(message, this.line))
+  /**
+   * `TaikoChart.warnings` keeps each text once, with the line it was first met at; a recorder is
+   * told every occurrence.
+   */
+  private warn(kind: TjaDiagnosticKind, ...args: ProblemArg[]): void {
+    const message = kind.message(args)
+    if (!this.warned.has(message)) {
+      this.warned.add(message)
+      this.chart.warnings.push(atLine(message, this.line))
+    }
+    this.recorder?.problem(kind, message, args, this.line, this.span)
   }
 
-  /** The block cannot be played as written. */
-  private error(message: string): TjaError {
-    return new TjaError('format', message)
+  /**
+   * An error: the block cannot be played as written. Read for play it is thrown; a recorder is
+   * told and the caller recovers.
+   */
+  private fail(kind: TjaDiagnosticKind, ...args: ProblemArg[]): void {
+    const message = kind.message(args)
+    if (!this.recorder) throw new TjaError(kind.notSupported ? 'notSupported' : 'format', message)
+    this.recorder.problem(kind, message, args, this.line, this.span)
   }
 
-  /** A number the block needs; one that does not read is an error, worded as .NET's `double.Parse` words it. */
-  private readNumber(value: string): number {
+  /**
+   * A number the block needs; one that does not read is an error, worded as .NET's
+   * `double.Parse` words it (undefined when recorded).
+   */
+  private readNumber(value: string): number | undefined {
     const n = tjaNumber(value)
-    if (n === undefined) throw this.error(`The input string '${normalize(value)}' was not in a correct format.`)
+    if (n === undefined) this.fail(PROBLEMS.NumberUnreadable, `The input string '${normalize(value)}' was not in a correct format.`)
     return n
   }
 
@@ -553,17 +646,33 @@ class ChartParser {
    * scored wrong: white space before a trailing comma (`4\t,`) is what a double takes and this
    * does not.
    */
-  private readFraction(text: string): Fraction {
+  private readFraction(text: string): Fraction | undefined {
     const value = Fraction.parse(text)
-    if (!value) throw this.error('Exact timing number is unreadable.')
+    if (!value) this.fail(PROBLEMS.NumberUnreadable, 'Exact timing number is unreadable.')
     return value
   }
 
-  run(text: string, lines: readonly TjaLine[], requestedCourse: string, requestedSide: string): TaikoChart {
-    if (isBlank(text)) throw new TjaError('format', 'The TJA chart is empty.')
+  /** Where a header's value is, for its problems. */
+  private atHeader(header: Written): void {
+    this.line = header.line.line
+    if (!this.recorder) return
+    const text = header.line.text
+    let from = text.indexOf(':') + 1
+    while (from < text.length && isWhiteSpace(text.charCodeAt(from))) from++
+    this.span = this.recorder.positions[header.index].span(from, text.length)
+  }
+
+  run(text: string, lines: readonly TjaLine[], requestedCourse: string, requestedSide: string): TaikoChart | undefined {
+    const positions = this.recorder?.positions
+    // An editor's read of a file without the block has no chart.
+    if (isBlank(text)) {
+      this.fail(PROBLEMS.EmptyChart)
+      return undefined
+    }
     if (!(SIDES as readonly string[]).includes(requestedSide)) throw new TjaError('argument', `Unknown side '${requestedSide}'.`)
     const chart = this.chart
     let endLine = 0
+    let endSpan = NO_SPAN
     // Balloon hits per route (Normal, Expert, Master); headers before any COURSE are every
     // course's defaults, and each COURSE starts again from them.
     const globalBalloons: [number[], number[], number[]] = [[], [], []]
@@ -580,33 +689,37 @@ class ChartParser {
     // A scroll command after the course's COURSE: and before its #START sets how it begins.
     let startMode: ScrollMode = ScrollMode.Normal
     // The first block of the requested course on the requested side is played.
-    for (const line of lines) {
+    for (let index = 0; index < lines.length; index++) {
+      const line = lines[index]
       this.line = line.line
+      this.endLineIndex = index
+      if (positions) this.span = positions[index].span(0, line.implicit ? 0 : line.text.length)
       if (line.kind === LineKind.Start) {
         reading = sameCourse(course, requestedCourse) && sideOfStart(line.value) === requestedSide
         if (reading) {
           found = true
+          this.startSpan = this.span
+          this.startLineIndex = index
           chart.course = courseName(course).split('_')[0]
-          if (level) {
-            this.line = level.line
-            chart.level = toI32(this.readNumber(level.value))
-          } else {
-            chart.level = 0
-          }
+          if (level) this.atHeader(level)
+          // Recovery: an unreadable LEVEL is 0.
+          chart.level = toI32((level && this.readNumber(level.value)) ?? 0)
         }
         continue
       }
       if (line.kind === LineKind.End) {
         if (!reading) continue
-        if (line.implicit) this.warn('#END missing')
+        if (line.implicit) this.warn(PROBLEMS.EndMissing)
         endLine = line.line
+        endSpan = this.span
+        this.endSpan = endSpan
         ended = true
         break
       }
       if (line.kind === LineKind.Body) {
         if (!reading) continue
-        if (line.text[0] === '#') this.addToken(line.text, line.line)
-        else this.noteTokens(line)
+        if (line.text[0] === '#') this.addToken(line.text, line.line, this.span)
+        else this.noteTokens(line, positions?.[index])
         continue
       }
       if (line.kind === LineKind.Other) {
@@ -623,10 +736,10 @@ class ChartParser {
           chart.subtitle = value.replace(/^[-+]+/, '')
           break
         case 'BPM':
-          bpm = { value, line: line.line }
+          bpm = { value, line, index }
           break
         case 'OFFSET':
-          offset = { value, line: line.line }
+          offset = { value, line, index }
           break
         case 'COURSE':
           course = value
@@ -636,7 +749,7 @@ class ChartParser {
           this.balloons = [[...globalBalloons[0]], [...globalBalloons[1]], [...globalBalloons[2]]]
           break
         case 'LEVEL':
-          level = { value, line: line.line }
+          level = { value, line, index }
           break
         // OpenTaiko: BALLOON is the Normal route's list; each header replaces its route's list.
         case 'BALLOON':
@@ -646,7 +759,7 @@ class ChartParser {
           const route = line.key === 'BALLOONEXP' ? 1 : line.key === 'BALLOONMAS' ? 2 : 0
           const hits = balloons(value)
           if (!hits) {
-            this.warn(line.text)
+            this.warn(PROBLEMS.BalloonHeaderUnreadable, line.text)
             break
           }
           this.balloons[route] = hits
@@ -655,66 +768,137 @@ class ChartParser {
         }
       }
     }
-    if (!found || !ended) throw new TjaError('format', `No ${requestedCourse} course (#START) on the ${requestedSide} side.`)
+    if (!found || !ended) {
+      this.line = 0
+      this.span = NO_SPAN
+      this.fail(PROBLEMS.CourseNotFound, requestedCourse, requestedSide)
+      return undefined
+    }
+    // Recovery: an unreadable BPM or OFFSET keeps the default (120, 0); a BPM that is not
+    // positive and finite is 120.
     let scoreBpm = Fraction.from(120)
     if (bpm) {
-      this.line = bpm.line
+      this.atHeader(bpm)
       const tempo = this.readNumber(bpm.value)
-      chart.bpm = tempo
-      if (tempo > 0 && Number.isFinite(tempo)) scoreBpm = this.readFraction(bpm.value)
+      if (tempo !== undefined) {
+        chart.bpm = tempo
+        if (tempo > 0 && Number.isFinite(tempo)) scoreBpm = this.readFraction(bpm.value) ?? scoreBpm
+      }
     }
     // OFFSET to the grid of chart times. OpenTaiko cuts it to a whole millisecond, which also
     // reads one in a hundred three-decimal values a millisecond off (-4.095 as -4094).
     if (offset) {
-      this.line = offset.line
-      chart.offset = time.onGrid(this.readNumber(offset.value) * 1000)
+      this.atHeader(offset)
+      const seconds = this.readNumber(offset.value)
+      if (seconds !== undefined) chart.offset = time.onGrid(seconds * 1000)
     }
-    if (!(chart.bpm > 0) || chart.bpm === Infinity) throw this.error('BPM must be positive and finite.')
+    if (!(chart.bpm > 0) || chart.bpm === Infinity) {
+      if (bpm) this.atHeader(bpm)
+      this.fail(PROBLEMS.BpmNotPositive)
+      chart.bpm = 120
+    }
 
     this.offsetMs = this.withoutOffset ? 0 : time.millis(chart.offset)
     this.state = new TimingState(chart.bpm, startMode)
     this.setScoreBpm(scoreBpm)
     this.lists.push([])
     this.addClockPoint()
-    this.read(endLine)
+    this.read(endLine, endSpan)
     return this.finish()
   }
 
   /**
    * A BPM too small for the scoring clock (it reads as zero past forty decimals) ends the block:
-   * the C# divides by it, and its `DivideByZeroException` is the block's error.
+   * the C# divides by it, and its `DivideByZeroException` is the block's error. (It ends the C#
+   * library's analysis too; here an editor's read notes it and keeps the scoring BPM in force.)
    */
   private setScoreBpm(bpm: Fraction): void {
-    if (!this.state.scoreBpm(bpm)) throw this.error(DIVIDE_BY_ZERO)
+    if (!this.state.scoreBpm(bpm)) this.fail(PROBLEMS.NumberUnreadable, DIVIDE_BY_ZERO)
   }
 
-  private addToken(token: string, line: number): void {
+  private addToken(token: string, line: number, span: TextSpan): void {
     this.tokens.push(token)
     this.tokenLines.push(line)
+    if (this.recorder) this.tokenSpans.push(span)
   }
 
   /**
    * A note line's tokens: one per character, spaces skipped. `[…]` (not in OpenTaiko) stays on
    * the note before it, as in `7[10]`, and must close on the same line.
    */
-  private noteTokens(line: TjaLine): void {
+  private noteTokens(line: TjaLine, source: LineSource | undefined): void {
     const text = line.text
     for (let i = 0; i < text.length; i++) {
       if (isWhiteSpace(text.charCodeAt(i))) continue
       if (text[i] !== '[') {
-        this.addToken(text[i], line.line)
+        this.addToken(text[i], line.line, source ? source.span(i, i + 1) : NO_SPAN)
         continue
       }
       const close = text.indexOf(']', i)
       this.line = line.line
-      if (close < 0) throw this.error(`Unclosed [ in: ${text}`)
+      // Recovery: an unclosed [ drops the rest of its line; a [ after no note drops up to its ].
+      if (close < 0) {
+        if (source) this.span = source.span(i, text.length)
+        this.fail(PROBLEMS.UnclosedBracket, text)
+        break
+      }
       const last = this.tokens.length - 1
-      if (i === 0 || this.tokens[last].length !== 1 || this.tokens[last] === ',') throw this.error(`[ without a note before it in: ${text}`)
+      if (i === 0 || last < 0 || this.tokens[last].length !== 1 || this.tokens[last] === ',') {
+        if (source) this.span = source.span(i, close + 1)
+        this.fail(PROBLEMS.BracketWithoutNote, text)
+        i = close
+        continue
+      }
       let count = ''
       for (let k = i; k <= close; k++) if (!isWhiteSpace(text.charCodeAt(k))) count += text[k]
       this.tokens[last] += count
+      if (source) this.tokenSpans[last] = TextSpan.fromBounds(this.tokenSpans[last].start, source.sourceOffset(close) + 1)
       i = close
     }
+  }
+
+  /** Where token `t` is. */
+  private at(t: number): void {
+    this.line = this.tokenLines[t]
+    if (this.recorder) this.span = this.tokenSpans[t]
+  }
+
+  /** Stops the read here when this is the first token at or after the offset asked for. */
+  private checkpoint(): void {
+    if (this.recorder && this.recorder.captureAt >= 0 && this.span.start >= this.recorder.captureAt) this.capture()
+  }
+
+  private capture(): never {
+    const state = this.state
+    const inRoute = this.inRoute()
+    const list = inRoute ? this.route : 0
+    const next = this.balloonIndex[list]
+    const listed = next < this.balloons[list].length
+    const open = this.openRoll[list]
+    throw new Captured({
+      time: this.now(),
+      beat: state.beat,
+      bpm: state.bpm,
+      measureLength: state.measure,
+      scrollX: state.scrollX,
+      scrollY: state.scrollY,
+      scrollMode: state.mode,
+      barline: state.barline,
+      gogo: state.gogo,
+      suddenShow: state.suddenShow,
+      suddenMove: state.suddenMove,
+      measure: this.measureIndex,
+      playedMeasure: this.played,
+      slot: this.slot,
+      slots: this.slotCount,
+      branchId: this.branch ?? -1,
+      route: inRoute ? this.route : undefined,
+      openRoll: open === undefined ? undefined : this.notes[open].kind,
+      balloonList: BALLOON_HEADERS[list],
+      balloonIndex: next,
+      nextBalloonHits: listed ? this.balloons[list][next] : 5,
+      balloonListed: listed,
+    })
   }
 
   /**
@@ -733,17 +917,18 @@ class ChartParser {
     })
   }
 
-  private read(endLine: number): void {
+  private read(endLine: number, endSpan: TextSpan): void {
     const tokens = this.tokens
     for (let t = 0; t < tokens.length; t++) {
       const token = tokens[t]
-      this.line = this.tokenLines[t]
+      this.at(t)
       if (token === ',') {
-        this.flush()
+        this.flush(true)
       } else if (token[0] === '#' && isBranchCommand(commandKey(token))) {
         this.flushCommands()
         // The commands before it moved the position; the branch command is here.
-        this.line = this.tokenLines[t]
+        this.at(t)
+        this.checkpoint()
         this.command(token)
       } else {
         // A `#` inside a note line is a token of its own that starts like a command: it takes
@@ -754,17 +939,20 @@ class ChartParser {
     }
     // OpenTaiko reads notes after the last comma as a measure of their own.
     if (this.pendingNotes > 0) {
-      this.warn('Last measure without a comma')
-      this.flush()
+      this.warn(PROBLEMS.LastMeasureWithoutComma)
+      this.flush(false)
     } else {
       this.flushCommands()
     }
+    // A position after the last token: the state the block ends in.
+    if (this.recorder && this.recorder.captureAt >= 0) this.capture()
     this.line = endLine
+    this.span = endSpan
     // #BRANCHEND is optional before #END.
     if (this.branch !== undefined) this.endBranch()
     // OpenTaiko (TaikoJiro compatibility): #END ends unended rolls.
     for (const head of this.openRolls()) {
-      this.warn('An unended roll is ended by #END')
+      this.warn(PROBLEMS.RollEndedByEnd)
       this.closeRoll(head, ZERO)
     }
     this.chart.duration = Math.max(this.chart.duration, this.now())
@@ -807,11 +995,17 @@ class ChartParser {
   }
 
   private flushCommands(): void {
-    if (this.pendingNotes > 0) throw this.error('A measure is missing its comma before a branch boundary.')
+    if (this.pendingNotes > 0) {
+      // Recovery: the notes before the branch boundary are a measure of their own.
+      this.fail(PROBLEMS.MissingCommaBeforeBranch)
+      this.flush(false)
+      return
+    }
     const pending = this.pending
     this.pending = []
     for (const t of pending) {
-      this.line = this.tokenLines[t]
+      this.at(t)
+      this.checkpoint()
       this.command(this.tokens[t])
     }
   }
@@ -832,13 +1026,13 @@ class ChartParser {
 
   /**
    * Ends a long note here on the routes being written. One opened outside the routes is shared
-   * by all three, and a note has one end, so ending it on a route is an error.
+   * by all three, and a note has one end, so ending it on a route is an error (it may run
+   * through the branch and end after it). Recovery: the first route to end it gives its end; the
+   * others still get the tail entry in their own lists.
    */
   private closeRoll(note: number, tailPadding: Fraction): void {
     const head = this.notes[note]
-    if (this.inRoute() && head.branchId < 0) {
-      throw this.error(`A long note opened before the routes ends inside one (measure ${this.where()}): end it before #BRANCHSTART or after the branch.`)
-    }
+    if (this.inRoute() && head.branchId < 0) this.fail(PROBLEMS.RollEndsInRoute, this.where())
     const now = this.now()
     if (!this.closedRolls.has(note)) {
       this.closedRolls.add(note)
@@ -858,13 +1052,14 @@ class ChartParser {
       }
     }
     this.entries().push({ target: { bar: false, index: note }, isTail: true })
+    this.recorder?.tail(head, this.span)
   }
 
   private endBranch(): void {
     if (this.branch === undefined) return
     const id = this.branch
     // OpenTaiko: a branch without #N plays an empty normal route.
-    if (!this.routesSeen[0]) this.warn(`Branch ${id} has no #N: its normal route is empty`)
+    if (!this.routesSeen[0]) this.warn(PROBLEMS.BranchWithoutNormal, id)
     const branch = this.chart.branches[id]
     // Match Fanmade's image renderer: omitted E uses N; omitted M uses E.
     if (!this.routesSeen[1]) branch.routes[1] = BranchRoute.Normal
@@ -903,6 +1098,7 @@ class ChartParser {
     branch.decisionTime = this.judgeTime(branch.condition === BranchCondition.Drumroll || branch.condition === BranchCondition.BalloonHits)
     this.branch = this.chart.branches.length
     this.chart.branches.push(branch)
+    this.recorder?.item(branch, this.span)
     this.firstEntries.push([undefined, undefined, undefined])
     this.routeLists = this.lists.length
     this.lists.push([], [], [])
@@ -936,7 +1132,7 @@ class ChartParser {
     const expert = parts.length < 3 || parts[0].length === 0 ? undefined : tjaNumber(parts[1])
     const master = expert === undefined ? undefined : tjaNumber(parts[2])
     if (expert === undefined || master === undefined) {
-      this.warn(`#BRANCHSTART ${arg}`)
+      this.warn(PROBLEMS.BranchConditionUnreadable, arg)
       return
     }
     const upper = /^\p{Lu}/u.test(parts[0])
@@ -944,7 +1140,7 @@ class ChartParser {
     const condition = Object.hasOwn(CONDITIONS, name) ? CONDITIONS[name] : undefined
     const range = parts.length > 3 ? parts[3] : ''
     if (condition === undefined || (range !== '' && range !== 'l' && range !== 'm')) {
-      this.warn(`#BRANCHSTART ${arg}`)
+      this.warn(PROBLEMS.BranchConditionUnreadable, arg)
       return
     }
     target.condition = condition
@@ -960,8 +1156,15 @@ class ChartParser {
   }
 
   private selectRoute(selected: BranchRoute): void {
-    if (this.branch === undefined) throw this.error('Route marker without #BRANCHSTART.')
-    if (this.routesSeen[selected]) throw this.error(`Duplicate branch route: ${ROUTE_NAMES[selected]}`)
+    // Recovery: a route marker out of a branch, or written twice, is ignored.
+    if (this.branch === undefined) {
+      this.fail(PROBLEMS.RouteWithoutBranch)
+      return
+    }
+    if (this.routesSeen[selected]) {
+      this.fail(PROBLEMS.DuplicateRoute, ROUTE_NAMES[selected])
+      return
+    }
     this.routesSeen[selected] = true
     this.state = this.branchStart.copy()
     this.played = this.branchPlayed
@@ -1011,7 +1214,9 @@ class ChartParser {
 
   private setGogo(on: boolean): void {
     this.state.gogo = on
-    this.chart.gogos.push({ time: this.now(), on, branchId: this.branchId(), route: this.route })
+    const gogo: ChartGogo = { time: this.now(), on, branchId: this.branchId(), route: this.route }
+    this.chart.gogos.push(gogo)
+    this.recorder?.item(gogo, this.span)
   }
 
   /** Marks the current route, or every route outside a branch. */
@@ -1019,10 +1224,10 @@ class ChartParser {
     for (let r = 0; r < 3; r++) if (!this.inRoute() || r === this.route) perRoute[r] = value
   }
 
-  private addBar(): void {
+  private addBar(): ChartNote {
     if (this.branch !== undefined && !this.hasRoute && !this.warnedCommonInBranch) {
       // OpenTaiko: these measures are common, and each route then starts over them.
-      this.warn(`Notes between #BRANCHSTART and its first #N/#E/#M are common and overlap the routes (measure ${this.where()})`)
+      this.warn(PROBLEMS.CommonNotesInBranch, this.where())
       this.warnedCommonInBranch = true
     }
     // A bar line is NoteKind 0, which is no note's kind.
@@ -1043,6 +1248,7 @@ class ChartParser {
     this.branchBar = false
     this.track(this.lastBar, this.now())
     this.track(this.rollEndAfterBar, undefined)
+    return bar
   }
 
   /**
@@ -1089,8 +1295,8 @@ class ChartParser {
         this.startBranch(arg)
         break
       case '#BRANCHEND':
-        if (this.branch === undefined) throw this.error('#BRANCHEND without #BRANCHSTART.')
-        this.endBranch()
+        if (this.branch === undefined) this.fail(PROBLEMS.BranchEndWithoutStart)
+        else this.endBranch()
         break
       case '#N':
         this.selectRoute(BranchRoute.Normal)
@@ -1102,7 +1308,7 @@ class ChartParser {
         this.selectRoute(BranchRoute.Master)
         break
       case '#SECTION':
-        this.chart.sections.push({ time: this.now(), branchId: this.branchId(), route: this.route })
+        this.section()
         break
       case '#LEVELHOLD':
         // OpenTaiko: inside a route it holds that route once the branch chooses it; anywhere
@@ -1129,34 +1335,62 @@ class ChartParser {
         read = this.laneAlpha(command, arg)
         break
       default:
-        this.warn(key)
+        this.warn(PROBLEMS.UnknownCommand, key)
         break
     }
-    if (!read) this.warn(command)
+    if (!read) this.warn(PROBLEMS.CommandDropped, command)
   }
 
   private bpmChange(arg: string): void {
     const bpm = this.readNumber(arg)
-    if (!(bpm > 0) || bpm === Infinity) throw this.error('Invalid BPMCHANGE.')
-    this.setScoreBpm(this.readFraction(arg))
+    if (bpm === undefined) return
+    if (!(bpm > 0) || bpm === Infinity) {
+      this.fail(PROBLEMS.InvalidBpmChange)
+      return
+    }
+    const exact = this.readFraction(arg)
+    if (exact) this.setScoreBpm(exact)
     this.state.bpm = bpm
     const now = this.now()
-    this.chart.tempos.push({ time: now, resumeTime: now, beat: this.state.beat, bpm, branchId: this.branchId(), route: this.route })
+    this.addTempo({ time: now, resumeTime: now, beat: this.state.beat, bpm, branchId: this.branchId(), route: this.route })
     this.addClockPoint()
+  }
+
+  private addTempo(tempo: ChartTempo): void {
+    this.chart.tempos.push(tempo)
+    this.recorder?.item(tempo, this.span)
+  }
+
+  private section(): void {
+    const section: ChartSection = { time: this.now(), branchId: this.branchId(), route: this.route }
+    this.chart.sections.push(section)
+    this.recorder?.item(section, this.span)
   }
 
   /** OpenTaiko keeps the two numbers as floats and divides them as floats. */
   private measure(command: string, arg: string): void {
     const parts = arg.split('/')
-    if (parts.length < 2) throw this.error(`Invalid MEASURE (a/b): ${command}`)
+    if (parts.length < 2) {
+      this.fail(PROBLEMS.MeasureWithoutSlash, command)
+      return
+    }
     const beats = this.readNumber(parts[0])
-    const unit = this.readNumber(parts[1])
+    const unit = beats === undefined ? undefined : this.readNumber(parts[1])
+    if (beats === undefined || unit === undefined) return
     const length = Math.fround(Math.fround(beats) / Math.fround(unit))
-    if (!(length > 0) || length === Infinity) throw this.error('Invalid MEASURE.')
-    const exact = this.readFraction(parts[0]).div(this.readFraction(parts[1]))
-    // A unit too small for the scoring clock (zero past forty decimals) ends the block, as in C#.
-    if (!exact) throw this.error(DIVIDE_BY_ZERO)
-    this.state.scoreMeasure = exact
+    if (!(length > 0) || length === Infinity) {
+      this.fail(PROBLEMS.InvalidMeasure)
+      return
+    }
+    const exactBeats = this.readFraction(parts[0])
+    const exactUnit = exactBeats && this.readFraction(parts[1])
+    if (exactBeats && exactUnit) {
+      const exact = exactBeats.div(exactUnit)
+      // A unit too small for the scoring clock (zero past forty decimals) ends the block, as in
+      // C#; an editor's read notes it (see `setScoreBpm`).
+      if (exact) this.state.scoreMeasure = exact
+      else this.fail(PROBLEMS.NumberUnreadable, DIVIDE_BY_ZERO)
+    }
     this.state.measure = length
   }
 
@@ -1164,11 +1398,12 @@ class ChartParser {
     const delay = tjaNumber(arg)
     if (delay === undefined || !Number.isFinite(delay)) return false
     const state = this.state
-    state.setScoreTime(state.scoreTime().add(this.readFraction(arg).mul(MILLION)))
+    const exact = this.readFraction(arg)
+    if (exact) state.setScoreTime(state.scoreTime().add(exact.mul(MILLION)))
     const start = this.now()
     // The beat clock keeps running through a delay (OpenTaiko dbNowBMScollTime).
     state.moveBy(delay * 1000, 0, (delay * 1000 * state.bpm) / 15000)
-    this.chart.tempos.push({ time: start, resumeTime: this.now(), beat: state.beat, bpm: state.bpm, branchId: this.branchId(), route: this.route })
+    this.addTempo({ time: start, resumeTime: this.now(), beat: state.beat, bpm: state.bpm, branchId: this.branchId(), route: this.route })
     return true
   }
 
@@ -1197,6 +1432,7 @@ class ChartParser {
     }
     const judgeMove: ChartJudgeMove = { time: this.now(), duration: Math.max(0, 1000 * seconds), moveX: x, moveY: y, fromX: 0, fromY: 0 }
     this.chart.judgeMoves.push(judgeMove)
+    this.recorder?.item(judgeMove, this.span)
     return true
   }
 
@@ -1244,115 +1480,169 @@ class ChartParser {
     }
     // The game knows a route only once the branch is decided.
     if (this.branch !== undefined && this.hasRoute && alpha.startTime < this.chart.branches[this.branch].decisionTime) {
-      this.warn(`#LANE_ALPHA on a route starts before branch ${this.branch} is decided: ${command}`)
+      this.warn(PROBLEMS.LaneAlphaBeforeDecision, this.branch, command)
     }
     this.chart.laneAlphas.push(alpha)
+    this.recorder?.item(alpha, this.span)
     return true
   }
 
-  /** The measure waiting: its commands and notes, at the comma (or, without one, where it ends). */
-  private flush(): void {
+  /**
+   * The measure waiting: its commands and notes, at the comma (or, without one, where it ends).
+   * A bar line's source is its measure, from its first note to its comma.
+   */
+  private flush(atComma: boolean): void {
     const slots = this.pendingNotes
     const commaLine = this.line
+    const commaSpan = this.span
     let index = 0
     let scorePosition = ZERO
-    let addedBar = false
+    let bar: ChartNote | undefined
+    let barStart = 0
+    let barLength = 0
+    this.slotCount = slots
     const pending = this.pending
     this.pending = []
     for (const t of pending) {
       const token = this.tokens[t]
-      this.line = this.tokenLines[t]
+      this.at(t)
+      this.slot = index
+      this.checkpoint()
       if (token[0] === '#') {
         this.command(token)
         continue
       }
-      if (!addedBar) {
-        this.addBar()
-        addedBar = true
+      if (!bar) {
+        bar = this.addBar()
+        barStart = this.span.start
+        barLength = this.state.measure
       }
       // A note character is its NoteKind in base 36 (G is 16), upper case only as in OpenTaiko;
       // 0 (blank), 8 (roll end) and E (unused) are read but make no note.
-      const [type, partner] = noteValue(token)
-      const kind = noteKindFromValue(type)
-      if (type !== 0 && type !== 8 && type !== UNUSED && kind === undefined) {
-        throw new TjaError('notSupported', `Unsupported TJA note: ${token}`)
-      }
-      let inlineHits: number | undefined
-      if (token.length > 1) {
-        if (type !== 7 && type !== 9) throw this.error(`A balloon count on a note that is not a balloon: ${token}`)
-        inlineHits = inlineBalloon(token)
-        if (inlineHits === undefined) throw this.error(`Invalid balloon count: ${token}`)
-      }
-      // OpenTaiko's roll rules (CTja, TaikoJiro compatibility): an 8 ends the open roll of the
-      // routes being written and is a blank where none is open; a roll head while a roll is
-      // open is a blank (the 9…9…8 kusudama); any other note ends the open roll where it stands
-      // and is then placed itself.
-      if (type === 8) {
-        const open = this.openRolls()
-        // A roll ended off the beat is scored a little past its end: a slot, a twelfth of a beat at most.
-        let padding = ZERO
-        if (open.length > 0 && !scorePosition.mul(FOUR).isInteger()) {
-          const step = this.state.scoreStep(slots)
-          padding = step.min(TWELFTH).mul(this.state.scoreBeatMicros)
-        }
-        for (const head of open) this.closeRoll(head, padding)
-        if (open.length === 0) this.warn(`A stray 8 with no roll to end is treated as a blank (measure ${this.where()})`)
-      } else if (type !== 0) {
-        let blank = false
-        for (const head of this.openRolls()) {
-          if (type >= 5 && type <= 9) {
-            this.warn(`A roll head inside a roll is treated as a blank (measure ${this.where()})`)
-            blank = true
-          } else {
-            this.warn(`An unended roll is ended by a note of type ${type} (measure ${this.where()})`)
-            this.closeRoll(head, ZERO)
-          }
-        }
-        // OpenTaiko's unknown symbol: it ends an open roll as a note would, then is a blank.
-        if (type === UNUSED) {
-          this.warn(`The unused note E is treated as a blank (measure ${this.where()})`)
-          blank = true
-        }
-        if (!blank && kind !== undefined) {
-          const note = this.newNote(kind)
-          note.partner = partner
-          if (isBalloon(note)) {
-            // The list the count comes from: the route's, or outside a route the Normal one.
-            const list = this.inRoute() ? this.route : 0
-            const listed = this.balloonIndex[list] < this.balloons[list].length
-            if (this.inRoute()) {
-              note.balloonHits = this.nextBalloon(list)
-            } else {
-              note.balloonHits = this.nextBalloon(0)
-              this.nextBalloon(1)
-              this.nextBalloon(2)
-            }
-            // An inline count still takes its place in the lists.
-            if (inlineHits !== undefined) note.balloonHits = inlineHits
-            else if (!listed) this.warn(`A balloon has no count in ${BALLOON_HEADERS[list]}; it takes 5 hits (measure ${this.where()})`)
-          }
-          const long = isLong(note)
-          const made = this.notes.length
-          if (long) this.scoreStarts.set(made, this.state.scoreTime())
-          this.notes.push(note)
-          this.entries().push({ target: { bar: false, index: made }, isTail: false })
-          if (long) for (let r = this.firstRoute(), last = this.lastRoute(); r <= last; r++) this.openRoll[r] = made
-        }
-      }
+      this.place(token, slots, scorePosition)
       scorePosition = scorePosition.add(this.state.scoreStep(slots))
       this.state.step(slots)
       index++
     }
     // The comma: the measure's slots are all read.
-    if (index === 0) {
+    this.slot = index
+    if (atComma) {
+      this.span = commaSpan
+      this.checkpoint()
+    }
+    if (!bar) {
       this.line = commaLine
-      this.addBar()
+      this.span = commaSpan
+      bar = this.addBar()
+      barStart = this.span.start
+      barLength = this.state.measure
       this.state.moveMeasure()
     }
     this.state.end()
     this.chart.duration = Math.max(this.chart.duration, this.now())
+    if (this.recorder) {
+      const span = TextSpan.fromBounds(barStart, atComma ? commaSpan.end : this.span.end)
+      this.recorder.item(bar, span)
+      this.recorder.measure({
+        index: this.measureIndex,
+        playedIndex: this.played,
+        span,
+        startTime: bar.time,
+        endTime: this.now(),
+        bpm: bar.bpm,
+        length: barLength,
+        slots,
+        branchId: bar.branchId,
+        route: bar.route,
+        bar,
+      })
+    }
+    this.measureIndex++
     this.played++
     this.pendingNotes = 0
+    this.slot = 0
+    this.slotCount = 0
+  }
+
+  /**
+   * What one note character of a measure of `slots` does where the cursor is; `scorePosition` is
+   * its place in the measure on the scoring clock.
+   */
+  private place(token: string, slots: number, scorePosition: Fraction): void {
+    const [type, partner] = noteValue(token)
+    const kind = noteKindFromValue(type)
+    // Recovery: a note the parser does not know is a blank; an inline count on a note that is not
+    // a balloon, or one that does not read, is ignored.
+    if (type !== 0 && type !== 8 && type !== UNUSED && kind === undefined) {
+      this.fail(PROBLEMS.UnsupportedNote, token)
+      return
+    }
+    let inlineHits: number | undefined
+    if (token.length > 1) {
+      if (type !== 7 && type !== 9) {
+        this.fail(PROBLEMS.CountOnNonBalloon, token)
+      } else {
+        inlineHits = inlineBalloon(token)
+        if (inlineHits === undefined) this.fail(PROBLEMS.InvalidBalloonCount, token)
+      }
+    }
+    if (type === 0) return
+    // OpenTaiko's roll rules (CTja, TaikoJiro compatibility): an 8 ends the open roll of the
+    // routes being written and is a blank where none is open; a roll head while a roll is open is
+    // a blank (the 9…9…8 kusudama); any other note ends the open roll where it stands and is then
+    // placed itself.
+    if (type === 8) {
+      const open = this.openRolls()
+      // A roll ended off the beat is scored a little past its end: a slot, a twelfth of a beat at most.
+      let padding = ZERO
+      if (open.length > 0 && !scorePosition.mul(FOUR).isInteger()) {
+        const step = this.state.scoreStep(slots)
+        padding = step.min(TWELFTH).mul(this.state.scoreBeatMicros)
+      }
+      for (const head of open) this.closeRoll(head, padding)
+      if (open.length === 0) this.warn(PROBLEMS.StrayRollEnd, this.where())
+      return
+    }
+    let blank = false
+    for (const head of this.openRolls()) {
+      if (type >= 5 && type <= 9) {
+        this.warn(PROBLEMS.RollHeadInRoll, this.where())
+        blank = true
+      } else {
+        this.warn(PROBLEMS.RollEndedByNote, type, this.where())
+        this.closeRoll(head, ZERO)
+      }
+    }
+    // OpenTaiko's unknown symbol: it ends an open roll as a note would, then is a blank.
+    if (type === UNUSED) {
+      this.warn(PROBLEMS.UnusedNoteE, this.where())
+      return
+    }
+    if (blank || kind === undefined) return
+    const note = this.newNote(kind)
+    note.partner = partner
+    if (isBalloon(note)) {
+      // The list the count comes from: the route's, or outside a route the Normal one.
+      const list = this.inRoute() ? this.route : 0
+      const listed = this.balloonIndex[list] < this.balloons[list].length
+      if (this.inRoute()) {
+        note.balloonHits = this.nextBalloon(list)
+      } else {
+        note.balloonHits = this.nextBalloon(0)
+        this.nextBalloon(1)
+        this.nextBalloon(2)
+      }
+      // An inline count still takes its place in the lists.
+      if (inlineHits !== undefined) note.balloonHits = inlineHits
+      else if (!listed) this.warn(PROBLEMS.BalloonWithoutCount, BALLOON_HEADERS[list], this.where())
+    }
+    const long = isLong(note)
+    const made = this.notes.length
+    if (long) this.scoreStarts.set(made, this.state.scoreTime())
+    this.notes.push(note)
+    this.recorder?.note(note, this.span)
+    this.entries().push({ target: { bar: false, index: made }, isTail: false })
+    if (long) for (let r = this.firstRoute(), last = this.lastRoute(); r <= last; r++) this.openRoll[r] = made
   }
 }
 
