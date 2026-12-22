@@ -14,6 +14,7 @@
 // Muted (a test run, or no audio at all), nothing is heard and the clock is the page's own.
 
 import type { Sound } from './core'
+import { decodeOgg, isOgg } from './decode'
 
 /** How far ahead of the clock sounds are handed to the audio thread, and how often. */
 const AHEAD = 0.25
@@ -66,6 +67,9 @@ export class Transport {
   /** `mute`: no audio at all (a test run). */
   constructor(private readonly mute: boolean) {
     if (mute || typeof AudioContext === 'undefined') return
+    // As a video is heard: an iPhone's silent switch mutes a page's sounds, not what it plays.
+    const session = (navigator as Navigator & { audioSession?: { type: string } }).audioSession
+    if (session) session.type = 'playback'
     this.context = new AudioContext({ latencyHint: 'interactive' })
     this.master = this.context.createGain()
     this.musicGain = this.context.createGain()
@@ -90,10 +94,12 @@ export class Transport {
   /** Decodes a fetched file; null muted or if it is not audio the browser reads. */
   async decode(bytes: ArrayBuffer): Promise<AudioBuffer | null> {
     if (!this.context) return null
+    // (decodeAudioData takes the bytes away, whether it reads them or not)
+    const ogg = isOgg(bytes) ? bytes.slice(0) : null
     try {
       return await this.context.decodeAudioData(bytes)
     } catch {
-      return null
+      return ogg ? decodeOgg(ogg).catch(() => null) : null
     }
   }
 
