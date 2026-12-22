@@ -21,7 +21,7 @@
 // shows in its picture: the package has neither of its own. `hands` makes a recorded play's virtual
 // hands, which the package does have, as an entry of its own (`otview/hands`, with three.js). `player.exportVideo()` makes a video
 // file of the play, picture and sound, frame by frame (where the browser has WebCodecs).
-// An editor also has `replace`, `startPlay` with `hit`, `setLyrics`, `setMovie`, `setHitSounds` and
+// An editor also has `replace`, `showPlay` (a play it judges itself), `setLyrics`, `setMovie`, `setHitSounds` and
 // `setLatency`: see the README.
 
 import './ui/style.css'
@@ -38,7 +38,6 @@ export type {
   LyricsFile,
   Movie,
   Nameplate,
-  PlayOptions,
   PlayerOptions,
   PlayerState,
   Stats,
@@ -47,7 +46,7 @@ export type {
 } from './engine/player'
 export type { Fonts } from './engine/lane'
 export { Core } from './engine/core'
-export type { ChartInfo, Frame, Press, Result, Side, Song } from './engine/core'
+export type { ChartInfo, Frame, OutsidePlay, Press, Result, Side, Song } from './engine/core'
 export { decodeOgg, isOgg } from './engine/decode'
 export { donFrame } from './engine/don'
 export type { Don } from './engine/don'

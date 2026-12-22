@@ -1,8 +1,8 @@
 # OTView
 
 太鼓谱面的**网页播放器**：像视频播放器那样，给它谱面和音频的地址就播，有回放记录就播那次游玩；自带进度条、倍速和设置，
-背景、舞台、3D 咚和小伙伴都有，回放还能看虚拟手元（一个 3D 的人在机台前按记录打鼓），也能把整局导出成视频文件。播放器自己的控制条只播放、不能敲；把它放进谱面编辑器的页面还可以改着谱面播、接按键试玩、
-放歌词和背景视频（见「给编辑器用」）。不走 Unity 播放器（`OurTaikoView_Web`）那套 `ourtaiko-view` 协议。
+背景、舞台、3D 咚和小伙伴都有，回放还能看虚拟手元（一个 3D 的人在机台前按记录打鼓），也能把整局导出成视频文件。不接入游玩（不能敲）。放进谱面编辑器的页面时还可以改着谱面播、放歌词和背景视频、
+显示编辑器自己判的一局（见「给编辑器用」）。不走 Unity 播放器（`OurTaikoView_Web`）那套 `ourtaiko-view` 协议。
 
 两种用法：
 
@@ -90,10 +90,10 @@
 - **换谱面不等于重新打开。** `player.replace()` 用改过的文字（或同一首的另一难度）接替正在放的谱面：时间、播放与否、歌曲、舞台、
   咚、倍速、固定的分歧都不动，新的一局静默判到现在这个时间再画下一帧，音频时钟不停，所以边放边改不跳也不闪。
   读不了的谱面抛出读谱器的话，画面留着原来的。1200 个音符的谱面在本机 Chromium 里约 15 毫秒。
-- **试玩按按键的时间判，不按画面。** `player.hit(press, event.timeStamp)` 把事件的时间换算到音频时钟上，问的是「按下那一刻耳朵里
-  听到哪了」，和这一帧什么时候画无关。判定、分歧、分数、魂槽和回放是同一个 `PlaySession`，结束时放同样的结束动画。
-  打开「自动」时由谱面自己接着打，随时可以换回手打。
-- **所有时间都是同一个时间。** `player.time`、`seek`、`startPlay({ from })` 用的秒和读出来的音符的 `time` 一样，从歌曲开头算，没有另外的偏移。
+- **这里只播放，不接入游玩。** 播放器不收按键，也没有开始、重来之类的流程。页面要自己判一局（OurTaikoEdit 的试玩）时，用
+  `otview/play` 的 `PlaySession` 判，再交给 `player.showPlay()` 显示：时钟、画面、声音和结束动画与自动演奏、回放相同，
+  判定从哪来播放器不知道。`player.timeAt(event.timeStamp)` 是「那一刻耳朵里听到哪了」，和这一帧什么时候画无关。
+- **所有时间都是同一个时间。** `player.time`、`seek`、`showPlay` 用的秒和读出来的音符的 `time` 一样，从歌曲开头算，没有另外的偏移。
   `setLead` 是谱面比歌晚多少，`setLatency` 是声音实际传到耳朵还要多久（蓝牙耳机）：只让画面和判定等一等耳朵，不改这个时间的含义。
 - **歌词和背景视频是画面的一部分**，所以导出的视频里也有。歌词读 LRC（含逐字）、SRT、VTT 和 ASS／SSA（位置、对齐、颜色、
   逐字、淡入淡出，不管字体、粗体、旋转、裁切、变形动画和矢量图），几个文件可以一起显示。背景视频占舞台的位置，由浏览器自己解码（一个静音的 `<video>`），
@@ -210,16 +210,12 @@ player.setLatency(120) // 毫秒，浏览器不知道的那部分延迟
 const refused = player.setLyrics([{ name: 'song.lrc', text }]) // 返回用不了的文件名；null 是不要歌词
 const shown = await player.setMovie({ file, offset: 1.5, laneOpacity: 0.4 }) // 视频从谱面的 1.5 秒开始；null 是换回舞台
 
-player.startPlay({ from: 42 }) // 试玩：从 42 秒的音符起算，提前两秒开始；不给 from 就是整局
-addEventListener('keydown', (event) => {
-  if (!event.repeat && event.code === 'KeyF') player.hit({ ka: false, right: false }, event.timeStamp)
-})
-player.setAuto(true) // 让谱面自己接着打
-player.restartPlay()
-player.endPlay() // 回到试玩之前的地方
+player.showPlay(play, 42) // 显示页面自己判的一局（OutsidePlay），停在 42 秒；null 是换回谱面自己演奏
+player.showPress({ ka: false, right: false }, judged) // 那一局里打了一下、判出了什么
+player.amendPlay(() => {}) // 改这一局接下来怎么走（比如交给谱面自己打），后面的声音跟着重排
 ```
 
-试玩时 `player.state.live` 不是 `null`，暂停和继续还是 `pause()`、`start()`；`player.play` 是当前的分数、连击和判定，
+显示页面自己的一局时，暂停和继续还是 `pause()`、`start()`；`player.play` 是当前的分数、连击和判定，
 最后一个音符结束后 `player.state.result` 是整局的结果。能读的歌词格式在 `lyricExtensions`。
 页面自己要解 Ogg（比如画波形）时可以用播放器的备用解码器：`isOgg(bytes)`、`decodeOgg(bytes)`。
 页面设了 CSP 的话，背景视频要 `media-src blob:`。

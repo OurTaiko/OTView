@@ -11,8 +11,9 @@
 // The cut is sudden, as the game's: BASSmix would ramp a rewound sample in, but skips that when the
 // sound begins below -42 dB, which every sound of the skin does, and it never ramps the old one out.
 //
-// A live play's presses are not known ahead: they are heard at once (strike), and the time of one is
-// the event's own reading of the page's clock, laid on the audio's (timeAt).
+// The presses of a play the page judges itself are not known ahead: they are heard at once
+// (strike), and the time of one is the event's own reading of the page's clock, laid on the
+// audio's (timeAt).
 //
 // Muted (a test run, or no audio at all), nothing is heard and the clock is the page's own.
 
@@ -138,7 +139,7 @@ export class Transport {
     this.buffers.set(sound, buffer)
   }
 
-  /** A sound now, as soon as the audio can have it: a press of a live play. */
+  /** A sound now, as soon as the audio can have it: a press that was not known ahead. */
   strike(sound: number): void {
     const buffer = this.buffers.get(sound)
     if (this.context && buffer) this.sing(this.context, sound, buffer, this.context.currentTime)

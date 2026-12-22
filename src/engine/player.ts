@@ -14,16 +14,18 @@
 // ending of its crown takes, the song fading out under it, as the game's play scene does.
 //
 // For an editor: another chart can take the place of the one shown without the play noticing
-// (replace), and the chart can be played live (startPlay, hit), judged from the page's presses.
+// (replace), and a play the page judges itself can be shown instead of the chart playing itself
+// (showPlay). The player plays nothing by hand: it takes no presses and has no rules for them.
 //
 // A video of the play (exportVideo) is the same picture drawn frame by frame at the video's
 // times rather than the screen's, and the same sounds mixed without being played.
 
 import { Application, Container } from 'pixi.js'
 import type { TaikoChart } from '../chart/chart'
+import type { Judged as PlayJudged } from '../play'
 import { Backdrop } from './backdrop'
 import { folderStage, publishedStage, type StageSource } from './stage-files'
-import { Core, Kind, type ChartInfo, type ChartNote, type Frame, type Judged, type Press, type Result, type Side } from './core'
+import { Core, Kind, type ChartInfo, type ChartNote, type Frame, type Judged, type OutsidePlay, type Press, type Result, type Side } from './core'
 import { DonActor, type Don, type DonState } from './don'
 import { Effects } from './effects'
 import { Ending, RankBadge, crownOf, endingHeard, type Crown } from './finale'
@@ -120,21 +122,6 @@ export type HitSounds = { don: ArrayBuffer; ka: ArrayBuffer }
  */
 export type Framing = 'whole' | 'lane'
 
-export type PlayOptions = {
-  /**
-   * The chart time to play from: the notes before it are passed over, and the play begins two
-   * seconds earlier. Left out, the whole chart.
-   */
-  from?: number
-  /** Whether the chart plays itself at first (setAuto changes it as the play goes on). */
-  auto?: boolean
-  /**
-   * The route (0–2) the branches before `from` went; those after it are judged. A chart whose
-   * branches lack a route is played on this one throughout. Left out, the one set (setRoute).
-   */
-  route?: number
-}
-
 /** What the controls show; `time` is asked for every frame instead. */
 export type PlayerState = {
   info: ChartInfo | null
@@ -152,11 +139,9 @@ export type PlayerState = {
   hands: boolean
   /**
    * What the whole play comes to (known from the start: the chart plays itself, or the play was
-   * recorded); of a live play, null until its last note is over.
+   * recorded); of the page's own play (showPlay), null until its last note is over.
    */
   result: Result | null
-  /** The live play under way (startPlay), or null: where it was started from, and whether the chart plays itself. */
-  live: { from: number | null; auto: boolean } | null
 }
 
 /** The numbers of the frame last drawn, for the page's own panel. */
@@ -182,10 +167,8 @@ const RED = 0xa52c24
 /** The sounds of the ending (in core's Sound numbers, after those of the play): its own, and its voice. */
 const ENDING_SOUND = 4
 const ENDING_VOICE = 5
-/** Every crown's ending may be a live play's. */
+/** Every crown's ending may be that of the page's own play. */
 const CROWNS: readonly Crown[] = ['fail', 'clear', 'fullCombo', 'donderful']
-/** A live play from the middle begins this many real seconds before the place asked for. */
-const LIVE_LEAD = 2
 /** The lane framed alone: the design's rows it cannot do without (the gauge to the lane's foot), and where they end. */
 const LANE_ROWS = 360
 const LANE_FOOT = 560
@@ -263,8 +246,6 @@ export class Player {
   private drum: [AudioBuffer, AudioBuffer] | null = null
   private framing: Framing = 'whole'
   private background: number | null = null
-  /** The live play: how it was started, and where the play stood before it. */
-  private live: { from: number | null; route: number; stood: number } | null = null
   /** A video is being made: the screen's frames are not drawn. */
   private exporting = false
   private hands: HandsFigure | null = null
@@ -427,7 +408,6 @@ export class Player {
       blocked: this.blocked,
       hands: this.options.hands !== undefined && (this.core?.info.replay ?? false),
       result: this.result,
-      live: this.live && this.core ? { from: this.live.from, auto: this.core.auto } : null,
     }
   }
 
@@ -471,7 +451,6 @@ export class Player {
     this.core?.dispose()
     this.lane?.destroy()
     this.core = core
-    this.live = null
     this.drawStage(chart.scene ?? '')
     this.lane = new Lane(this.skin, core.info, this.options.fonts)
     this.middle.addChild(this.lane.view)
@@ -498,12 +477,12 @@ export class Player {
    * course of it), the play going on as it was: the time, playing or not, the song, the stage, the
    * Don, the rate, the route and what is in the air. Rejects with what the reader says of a chart
    * it cannot read, and leaves everything as it is. The first chart is opened with it as well. It
-   * ends a live play.
+   * takes the page's own play away.
    */
   async replace(chart: Chart): Promise<ChartInfo> {
     if (this.exporting) throw new Error('VIDEO_BUSY')
     const core = await Core.open({ ...chart, route: this.route })
-    if (this.live) this.endPlay()
+    if (this.outside) this.showPlay(null, this.transport.time)
     const { core: was, lane, effects } = this
     if (!was || !lane || !effects || this.destroyed) {
       core.dispose()
@@ -669,8 +648,9 @@ export class Player {
 
   async start(): Promise<void> {
     if (!this.core || this.transport.playing || this.exporting) return
-    if (this.ended && this.live) this.standLive(this.core.auto)
-    else if (this.ended) {
+    if (this.ended) {
+      // Only the page can begin its own play again.
+      if (this.outside) return
       this.ended = false
       this.settle(this.begin)
       this.backdrop?.restart()
@@ -696,9 +676,9 @@ export class Player {
     else void this.start()
   }
 
-  /** To a chart time: the play is there as if it had been played up to it. (Not in a live play: it goes on.) */
+  /** To a chart time: the play is there as if it had been played up to it. (Not in the page's own play: it goes on.) */
   seek(time: number): void {
-    if (!this.core || this.exporting || this.live) return
+    if (!this.core || this.exporting || this.outside) return
     const to = Math.min(Math.max(time, this.begin), this.end)
     const wasEnded = this.ended
     this.ended = false
@@ -715,7 +695,7 @@ export class Player {
    */
   scrub(time: number): void {
     const core = this.core
-    if (!core || this.exporting || this.live) return
+    if (!core || this.exporting || this.outside) return
     const to = Math.min(Math.max(time, this.begin), this.end)
     const from = this.transport.time
     if (this.transport.playing || this.ended || to <= from || to - from > SCRUB_THROUGH) return this.seek(to)
@@ -729,9 +709,9 @@ export class Player {
     this.dirty = true
   }
 
-  /** How fast the play runs; the song's pitch goes with it. A live play keeps the rate it was started at. */
+  /** How fast the play runs; the song's pitch goes with it. The page's own play keeps the rate it was begun at. */
   setRate(rate: number): void {
-    if (this.exporting || this.live) return
+    if (this.exporting || this.outside) return
     this.transport.move(this.transport.time, rate)
     if (this.core) this.transport.setFade(this.core.info.end, this.end)
     this.changed()
@@ -739,13 +719,13 @@ export class Player {
 
   /**
    * A fixed route for a chart with branches (0–2), or -1 for its own conditions. A recorded play
-   * keeps its own, and a live play goes on by the conditions.
+   * keeps its own, and so does the page's.
    */
   setRoute(route: number): void {
     if (this.exporting) return
     this.route = route
     const core = this.core
-    if (!core || core.info.replay || this.live) return
+    if (!core || core.info.replay || this.outside) return
     const time = this.transport.time
     core.retune(route, 1, time)
     this.listen()
@@ -874,116 +854,97 @@ export class Player {
     this.dirty = true
   }
 
+  /** The page's own play that is shown, or null. */
+  get outside(): OutsidePlay | null {
+    return this.core?.outside ?? null
+  }
+
   /**
-   * Plays the chart live: judged by the game's rules from the presses `hit` gives it, with the
-   * branches by their conditions. It begins at once (once the page may be heard; `state.blocked`
-   * says when it may not yet), and `start`, `pause`, `setAuto` and `restartPlay` are its controls.
-   * When the last note is over its result is in the state and its ending is played. `endPlay` goes
-   * back to where the chart stood. False if there is nothing to play: no chart, or a recorded play.
+   * Shows a play the page judges itself, standing at a chart time, paused: from then on it is
+   * brought on with the clock as the chart playing itself is, and `showPress` shows what is done to
+   * it in between. When its last note is over its result is in the state and its ending is played.
+   * Null: the chart plays itself again. False if it cannot be shown: there is no chart, or a
+   * recorded play is, or a video is being made.
    */
-  startPlay({ from, auto = false, route = this.route }: PlayOptions = {}): boolean {
+  showPlay(play: OutsidePlay | null, time: number): boolean {
     const { core } = this
-    if (!core || core.info.replay || this.exporting) return false
+    if (!core || this.exporting || (play && core.info.replay)) return false
     this.transport.pause()
-    this.live = { from: from ?? null, route, stood: this.live?.stood ?? this.transport.time }
-    // Whichever ending it comes to is heard on time.
-    if (this.transport.audible) {
-      for (const crown of CROWNS) {
-        const { sound, voice } = endingHeard(crown)
-        void this.soundOf(sound)
-        if (voice) void this.soundOf(voice)
-      }
+    this.ended = false
+    if (play) {
+      this.fetchEndings()
+      core.show(play)
+      // What it comes to is not known yet.
+      this.result = null
+      this.setEnding(null)
+      this.transport.setFade(0, 0)
+      this.transport.setSounds(core.rest())
+      this.stand(core, time)
+    } else {
+      core.retune(this.route, 1, time)
+      this.listen()
+      this.settle(time)
     }
-    this.standLive(auto)
+    this.backdrop?.restart()
     this.changed()
-    void this.start()
     return true
   }
 
-  /** The live play from its beginning again, at once. */
-  restartPlay(): void {
+  /** Changes how the page's own play goes on (whether it plays itself), from now: what will be heard follows. */
+  amendPlay(change: () => void): void {
     const { core } = this
-    if (!core || !this.live) return
-    this.transport.pause()
-    this.standLive(core.auto)
-    this.changed()
-    void this.start()
-  }
-
-  /** Ends the live play: the chart stands where it did before, paused. */
-  endPlay(): void {
-    const { core, live } = this
-    if (!core || !live) return
-    this.transport.pause()
-    this.live = null
-    this.ended = false
-    core.retune(this.route, 1, live.stood)
-    this.listen()
-    this.settle(live.stood)
-    this.backdrop?.restart()
-    this.changed()
-  }
-
-  /** The chart plays the live play from here on, or the player does again. */
-  setAuto(auto: boolean): void {
-    const { core } = this
-    if (!core || !this.live || core.auto === auto) return
+    if (!core?.outside) return
     if (this.transport.playing) this.advance()
-    core.setAuto(auto)
+    change()
     this.transport.setSounds(core.rest())
     this.changed()
   }
 
-  /**
-   * A press of the live play. `stamp` is the event's `timeStamp`: it is judged at what was heard
-   * then, however long ago the last frame was drawn. False if nothing is played by hand now.
-   */
-  hit(press: Press, stamp = performance.now()): boolean {
+  /** The chart time that was heard at an event's `timeStamp`, however long ago the last frame was drawn. */
+  timeAt(stamp: number): number {
+    return this.transport.timeAt(stamp)
+  }
+
+  /** Shows a press of the page's own play and what it judged there, and strikes the drum for it. */
+  showPress(press: Press, judged: readonly PlayJudged[]): void {
     const { core, effects, transport } = this
-    if (!core || !effects || !this.live || core.auto || !transport.playing || this.result) return false
+    if (!core?.outside || !effects) return
     transport.strike(press.ka ? 1 : 0)
     effects.press(press, this.clock)
     const combo = this.last?.combo ?? 0
-    const judged = core.press(press.ka, transport.timeAt(stamp))
-    const now = core.at
-    const frame = core.frame(now)
-    this.show(core, effects, judged, frame, now)
-    for (const event of judged) {
+    const told = core.told(judged)
+    const frame = core.frame(core.at)
+    this.show(core, effects, told, frame, core.at)
+    for (const event of told) {
       const { kind, hits } = core.info.notes[event.note]
       if (event.judgment === 3 && event.hits === hits && (kind === Kind.Balloon || kind === Kind.Kusudama)) transport.strike(kind === Kind.Kusudama ? 3 : 2)
     }
     if (frame.combo !== combo && (frame.combo === 50 || (frame.combo > 0 && frame.combo % 100 === 0))) transport.strike(1000 + frame.combo)
     this.dirty = true
-    return true
   }
 
-  /** The live play stands at its beginning. */
-  private standLive(auto: boolean): void {
-    const { core, live } = this
-    if (!core || !live) return
-    const { rate } = this.transport
-    const time = live.from === null ? core.info.begin : live.from - LIVE_LEAD * rate
-    core.attempt({ from: live.from, before: live.route, auto, rate }, time)
-    this.ended = false
-    this.result = null
-    this.setEnding(null)
-    this.transport.setFade(0, 0)
-    this.transport.setSounds(core.rest())
-    this.stand(core, time)
-    this.backdrop?.restart()
+  /** Whichever ending a play comes to is then heard on time. */
+  private fetchEndings(): void {
+    if (!this.transport.audible) return
+    for (const crown of CROWNS) {
+      const { sound, voice } = endingHeard(crown)
+      void this.soundOf(sound)
+      if (voice) void this.soundOf(voice)
+    }
   }
 
-  /** The last note of the live play is over: its result, and the ending of its crown. */
-  private closeLive(core: Core): void {
+  /** The last note of the page's own play is over: its result, and the ending of its crown. */
+  private finish(core: Core): void {
     core.advance(core.info.end)
-    this.result = core.standing()
-    const crown = crownOf(this.result)
+    const result = core.standing()
+    this.result = result
+    const crown = crownOf(result)
     this.setEnding(crown)
     this.transport.setFade(core.info.end, this.end)
     const { sound, voice } = endingHeard(crown)
     for (const [number, file] of [[ENDING_SOUND, sound] as const, ...(voice ? [[ENDING_VOICE, voice] as const] : [])]) {
       void this.loadSound(number, file).then(() => {
-        if (this.live && this.transport.playing) this.transport.strike(number)
+        if (this.result === result && this.transport.playing) this.transport.strike(number)
       })
     }
     this.changed()
@@ -1040,13 +1001,13 @@ export class Player {
    * not recorded: it takes as long as the machine takes, and every frame is there. Meanwhile the
    * canvas shows the frames being made and the play cannot be moved; afterwards it stands where it
    * stood, paused. Rejects with 'VIDEO_UNSUPPORTED' where the browser cannot encode a
-   * video, with 'VIDEO_BUSY' while one is made already or a live play is on, and with an AbortError
+   * video, with 'VIDEO_BUSY' while one is made already or the page's own play is shown, and with an AbortError
    * when `signal` stops it.
    */
   async exportVideo(options: VideoOptions = {}): Promise<Video> {
     const core = this.core
     if (!core) throw new Error('NOT_LOADED')
-    if (this.exporting || this.live) throw new Error('VIDEO_BUSY')
+    if (this.exporting || this.outside) throw new Error('VIDEO_BUSY')
     const width = Math.max(2, Math.round((options.width ?? 1920) / 2) * 2)
     const height = Math.max(2, Math.round((options.height ?? 1080) / 2) * 2)
     const fps = options.fps ?? 60
@@ -1171,7 +1132,7 @@ export class Player {
   private advance(): void {
     const { core, effects } = this
     if (!core || !effects) return
-    if (this.live && !this.result && this.transport.time >= core.info.end) this.closeLive(core)
+    if (core.outside && !this.result && this.transport.time >= core.info.end) this.finish(core)
     const end = this.end
     const over = this.transport.time >= end
     const time = Math.min(this.transport.time, end)
@@ -1248,7 +1209,7 @@ export class Player {
     if (state) this.don?.update(state, video)
     if (core && lane && effects && last) {
       lane.background = this.movie?.laneOpacity ?? 1
-      lane.draw(last, effects, time, this.clock, core.info.replay || this.live !== null)
+      lane.draw(last, effects, time, this.clock, core.info.replay || core.outside !== null)
     }
     this.plate?.frame(core ? Math.max(time - core.info.begin, 0) : 0, video)
     // The ending runs in real seconds, as the game's does, whatever the rate.

@@ -7,15 +7,13 @@
 // So going to a time (`seek`) opens the play again and judges it silently up to there, which
 // takes well under a frame.
 //
-// A live play (`attempt`) is the third kind: judged from presses made as it runs. What was pressed
-// and when is kept, so that the same play can be made again and run ahead (`rest`): that is how
-// the drum of a play left to itself half way is known in time for the audio clock.
+// A play can also be judged outside, by the page (`show`): the core then only asks it on.
 
-import { BranchRoute, NoteKind, type TaikoChart, hasAllRoutes, isAdlib, isBalloon, isKa, isLong } from '../chart/chart'
+import { BranchRoute, NoteKind, type TaikoChart, isAdlib, isBalloon, isKa, isLong } from '../chart/chart'
 import * as lines from '../chart/lines'
 import * as scroll from '../chart/scroll'
 import * as songInfo from '../chart/songInfo'
-import { Face, type Judged as PlayJudged, Judgment, type Loaded, PlaySession, type Side, load, loadRead, loadReplay, play } from '../play'
+import { Face, type Judged as PlayJudged, Judgment, type Loaded, type PlaySession, type Side, load, loadRead, loadReplay, play } from '../play'
 
 export { Judgment }
 
@@ -72,7 +70,7 @@ export type Judged = {
   /** The hits its long note has had after this step. */
   hits: number
 }
-/** A press, of a recorded play or a live one. */
+/** A press of the drum. */
 export type Press = { ka: boolean; right: boolean }
 export type Step = { judged: Judged[]; presses: Press[] }
 
@@ -142,13 +140,23 @@ export type Open = { text: string; course: string; side?: Side; read?: TaikoChar
 export type { Side }
 
 /**
- * A live play. `from`: the chart time it is judged from, the notes before it passed over (null: the
- * whole chart); `before`: the route (0–2) the branches before that went; `auto`: the chart plays
- * itself, for now; `rate`: the playback rate its windows are widened for.
+ * A play of the chart that the page judges itself (an editor's trial of it): what the player asks
+ * of it to show it. Nothing here says where its judgments come from.
  */
-export type Attempt = { from: number | null; before: number; auto: boolean; rate: number }
-/** What was done to a live play: a press at a time, or the chart playing itself from here on, or no longer. */
-type Move = { reached: number; time: number; ka: boolean } | { reached: number; auto: boolean }
+export type OutsidePlay = {
+  /** The play as it stands (`otview/play`), of the chart that is shown. */
+  readonly session: PlaySession
+  /** The notes before this chart time are not shown at all; null for the whole chart. */
+  readonly from: number | null
+  /** Whether the chart plays itself from here on: only then what will be heard is known ahead. */
+  readonly auto: boolean
+  /** The furthest it was brought to. */
+  readonly reached: number
+  /** Brings it on to a time: what that judged. */
+  advance(time: number): readonly PlayJudged[]
+  /** The same play made again as far as this one is, to be run ahead of it. */
+  again(): PlaySession
+}
 
 function routeOf(value: number): BranchRoute | undefined {
   return value === 0 || value === 1 || value === 2 ? value : undefined
@@ -181,9 +189,9 @@ export class Core {
   /** When the last note is over. */
   private readonly last: number
   private whole: Result | null = null
-  /** The live play under way, and what was done in it. */
-  private live: (Attempt & { startedAuto: boolean; moves: Move[] }) | null = null
-  /** The furthest the session was brought to. */
+  /** The page's own play, while that is shown; `session` is its then. */
+  private guest: OutsidePlay | null = null
+  /** The furthest the play was brought to. */
   private reached = -Infinity
 
   private constructor({ text, course, side, read, replay, route = -1, rate = 1 }: Open) {
@@ -247,20 +255,12 @@ export class Core {
 
   /** A recorded play is always judged by the chart's conditions. */
   private reopened(): PlaySession {
-    const live = this.live
-    if (live) {
-      const { chart } = this.loaded
-      const before = routeOf(live.before) ?? BranchRoute.Normal
-      // Without all its routes a branch has no conditions to judge: such a chart keeps to one route.
-      const forced = chart.branches.every(hasAllRoutes) ? undefined : before
-      return live.from === null ? PlaySession.create(chart, forced, live.rate) : PlaySession.practiceAt(chart, live.from, forced, live.rate, before)
-    }
     return play(this.loaded, this.replay ? undefined : this.route, this.rate)
   }
 
-  /** The play at a time, with everything before it judged and nothing shown of that. Ends a live play. */
+  /** The play at a time, with everything before it judged and nothing shown of that. No longer the page's own play. */
   seek(time: number): void {
-    this.live = null
+    this.guest = null
     this.session = this.reopened()
     this.session.advance(time, !this.replay)
     this.session.presses.length = 0
@@ -268,63 +268,34 @@ export class Core {
     this.reached = time
   }
 
-  /** Starts a live play, standing at `time`. A recorded play has none: its presses are the record's. */
-  attempt(attempt: Attempt, time: number): void {
-    if (this.replay) throw new Error('a recorded play cannot be played')
-    this.live = { ...attempt, startedAuto: attempt.auto, moves: [] }
-    this.session = this.reopened()
-    this.session.advance(time, attempt.auto)
+  /** The page's own play from here on, as far as it is. */
+  show(play: OutsidePlay): void {
+    this.guest = play
+    this.session = play.session
     this.drawFrom = 0
-    this.reached = time
+  }
+
+  get outside(): OutsidePlay | null {
+    return this.guest
   }
 
   /** The furthest time the play was brought to. */
   get at(): number {
-    return this.reached
+    return this.guest?.reached ?? this.reached
   }
 
-  /** Whether the chart plays itself: a live play may be left to it. */
+  /** Whether the chart plays itself. */
   get auto(): boolean {
-    return this.live ? this.live.auto : !this.replay
+    return this.guest ? this.guest.auto : !this.replay
   }
 
-  /** The chart plays the live play from here on, or the player does again. */
-  setAuto(auto: boolean): void {
-    const live = this.live
-    if (!live || live.auto === auto) return
-    live.auto = auto
-    live.moves.push({ reached: this.reached, auto })
-  }
-
-  /**
-   * A press of the live play at its own time, which may be a little before the time the play was
-   * brought to (the frame was drawn before the press was told of): what it judged.
-   */
-  press(ka: boolean, time: number): Judged[] {
-    const live = this.live
-    if (!live || live.auto) return []
-    live.moves.push({ reached: this.reached, time, ka })
-    this.reached = Math.max(this.reached, time)
-    const { session } = this
-    return session.hit(ka, time)[1].map((event) => this.told(session, event))
-  }
-
-  /** What the live play will make heard from here on if nobody presses: nothing, unless it is left to itself. */
+  /** What the page's own play will make heard from here on: nothing, unless it is left to itself. */
   rest(): Sound[] {
-    const live = this.live
-    if (!live?.auto) return []
-    const session = this.reopened()
-    let auto = live.startedAuto
-    for (const move of live.moves) {
-      session.advance(move.reached, auto)
-      if ('auto' in move) auto = move.auto
-      else session.hit(move.ka, move.time)
-    }
-    session.advance(this.reached, auto)
-    return this.listen(session, this.reached, true).heard
+    const { guest } = this
+    return guest?.auto ? this.listen(guest.again(), guest.reached, true).heard : []
   }
 
-  /** What the live play comes to as it stands. */
+  /** What the play comes to as it stands. */
   standing(): Result {
     return this.resultOf(this.session, [])
   }
@@ -352,24 +323,26 @@ export class Core {
   /** Brings the play on to a time: what that judged, and the recorded presses made by then. */
   advance(time: number): Step {
     const session = this.session
-    const judged = session.advance(time, this.auto)
+    const judged = this.guest ? this.guest.advance(time) : session.advance(time, !this.replay)
     this.reached = Math.max(this.reached, time)
     const step: Step = { judged: [], presses: [] }
     for (const [ka, right] of session.presses) step.presses.push({ ka, right })
     session.presses.length = 0
-    for (const event of judged) step.judged.push(this.told(session, event))
+    step.judged = this.told(judged)
     return step
   }
 
-  private told(session: PlaySession, event: PlayJudged): Judged {
-    return {
+  /** What the play shown just judged, as the picture takes it. */
+  told(judged: readonly PlayJudged[]): Judged[] {
+    const { session } = this
+    return judged.map((event) => ({
       note: event.note,
       judgment: event.judgment,
       missed: event.missed,
       exploded: event.exploded,
       offsetMs: event.offsetMs ?? null,
       hits: session.longHits[event.note],
-    }
+    }))
   }
 
   frame(time: number): Frame {
@@ -395,11 +368,11 @@ export class Core {
       this.drawFrom += 1
     }
     const shown: Shown[] = []
-    const skipped = (this.live?.from ?? -Infinity) - 1e-7
+    const skipped = (this.guest?.from ?? -Infinity) - 1e-7
     for (let i = notes.length - 1; i >= this.drawFrom; i--) {
       const note = notes[i]
       const long = isLong(note)
-      // What a live play started from the middle passed over is not there at all.
+      // What a play from the middle passed over is not there at all.
       if ((long ? note.endTime : note.time) < skipped) continue
       if (s.gone[i] || !s.isShown(note) || isAdlib(note) || !note.display || !scroll.appeared(note, time) || (long && time > note.endTime)) continue
       const [dx, dy] = scroll.distance(note, time, this.clocks, travel)

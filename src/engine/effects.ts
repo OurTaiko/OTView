@@ -173,7 +173,7 @@ export class Effects {
     return this.missed >= DARK_AFTER
   }
 
-  /** A press of a recorded or a live play: the drum shows it. */
+  /** A press: the drum shows it. */
   press(press: Press, now: number): void {
     this.lastKa = press.ka
     this.struck[(press.ka ? 2 : 0) + (press.right ? 1 : 0)] = now
