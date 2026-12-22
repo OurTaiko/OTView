@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { Troupe } from '../src/engine/backdrop'
+import { Downloads } from '../src/engine/downloads'
 import { folderStage, publishedStage } from '../src/engine/stage-files'
 
 const text = (value: string) => new TextEncoder().encode(value)
@@ -14,7 +15,7 @@ function served(files: Record<string, Uint8Array<ArrayBuffer> | string>) {
     const body = files[url]
     return body === undefined ? new Response(null, { status: 404, statusText: 'Not Found' }) : new Response(body)
   }
-  return { asked, get }
+  return { asked, get: new Downloads(get).get }
 }
 
 async function index(entries: Record<string, [string, Uint8Array<ArrayBuffer>]>, version = 1): Promise<string> {
@@ -66,7 +67,7 @@ describe('the published stage files', () => {
     )
     expect(await mended('header/common_0')).toEqual(header)
     const wrong = publishedStage(['https://a/'], served({ 'https://a/stage/otanim/index.json': list, 'https://a/stage/otanim/header/common_0.aa.otanim': other }).get)
-    await expect(wrong('header/common_0')).rejects.toThrow('not the file the index names')
+    await expect(wrong('header/common_0')).rejects.toThrow('not the file it should be')
     const short = publishedStage(['https://a/'], served({ 'https://a/stage/otanim/index.json': list, 'https://a/stage/otanim/header/common_0.aa.otanim': text('short') }).get)
     await expect(short('header/common_0')).rejects.toThrow('bytes, not')
   })

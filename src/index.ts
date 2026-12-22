@@ -7,7 +7,7 @@
 //   const controls = new Controls(host, wordsFor('ja'), { keys: 'player' })
 //   const player = await Player.create(host, { assets, distributionRoot, fonts, don })
 //   controls.attach(player)
-//   await player.open({ text, course })
+//   await player.open({ text, course, files })
 //   ...
 //   controls.destroy()
 //   player.destroy()
@@ -16,6 +16,8 @@
 // where the skin is fetched from: the package's `skin` folder, which the page serves as
 // `${assets}skin/`. The stage is not in the package: `distributionRoot` points to the distribution root;
 // without it the stage is read from under `assets` too.
+// `files` says where the chart's own files are (its song, movie, picture, lyrics): the player
+// fetches everything itself, at once, and its controls show how far that has come.
 // Nor are fonts: `fonts` names the page's own (see Fonts). `don` is the page's Don (see Don) and
 // `nameplate` its nameplate (see Nameplate), each drawn by the page into a canvas the player
 // shows in its picture: the package has neither of its own. `hands` makes a recorded play's virtual
@@ -30,6 +32,8 @@ export { Player, handsViews, lyricExtensions, nameplateFrame } from './engine/pl
 export type {
   Chart,
   ChartBackdrop,
+  ChartFiles,
+  Download,
   Framing,
   HandPress,
   Hands,
@@ -41,6 +45,8 @@ export type {
   Nameplate,
   PlayerOptions,
   PlayerState,
+  Progress,
+  RemoteFile,
   Stats,
   Video,
   VideoOptions,

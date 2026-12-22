@@ -8,6 +8,7 @@ import { ARC_FRAME, ARC_SECONDS, JUDGE_X, JUDGE_Y, arc, ball, cells, stretch, tr
 import { judgmentScale } from './judgment'
 import { Painter, curve, smooth, type Sheet } from './painter'
 import type { Skin } from './skin'
+import { ball as ballPictures, fireworks } from './skin-files'
 
 export const DESIGN_W = 1920
 export const DESIGN_H = 1080
@@ -90,14 +91,14 @@ export class Lane {
         // not a font-family value: arrived() drops it
       }
     }
-    if (info.notes.some((note) => note.kind === Kind.Kusudama)) skin.wantBall()
+    if (info.notes.some((note) => note.kind === Kind.Kusudama)) skin.want(ballPictures)
   }
 
   /** Another chart in its place: only what is written over the lane is made again, and only if it changed. */
   take(info: ChartInfo): void {
     const renamed = info.title !== this.info.title || info.subtitle !== this.info.subtitle
     this.info = info
-    if (info.notes.some((note) => note.kind === Kind.Kusudama)) this.skin.wantBall()
+    if (info.notes.some((note) => note.kind === Kind.Kusudama)) this.skin.want(ballPictures)
     if (!renamed) return
     this.title.text = info.title
     this.subtitle.text = info.subtitle
@@ -231,9 +232,9 @@ export class Lane {
     }
     // The fireworks under the lane when GOGO starts; they finish even if it does not last.
     const cel = sinceGogo / 0.01667
-    if (cel >= 0 && cel < 30) {
+    const burst = cel >= 0 && cel < 30 ? this.skin.find(fireworks[Math.floor(cel)])?.texture : null
+    if (burst) {
       // Six in a fan: the outer ones lean inwards, and the right half is the left one mirrored.
-      const burst = this.picture(`gogo_time/explosion/explosion_${Math.floor(cel)}.png`).texture
       for (const [x, y, width, degrees] of [
         [152, 729, 392, 11.775],
         [480, 726, 392, 5.8875],

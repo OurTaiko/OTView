@@ -37,8 +37,10 @@ import { mergeTracks, type LyricTrack } from './lyrics/track'
 import { MovieFigure, type Movie } from './movie'
 import { PictureFigure } from './picture'
 import { Painter } from './painter'
+import { type Download, Downloads, type Progress, type RemoteFile } from './downloads'
 import { PlateFigure, type Nameplate } from './plate'
 import { Skin, comboVoice, sounds } from './skin'
+import { fireworks } from './skin-files'
 import { Transport, type Volumes } from './transport'
 import { VideoWriter, type Video } from './video'
 
@@ -49,6 +51,7 @@ export type { Nameplate } from './plate'
 export type { Movie } from './movie'
 export { lyricExtensions } from './lyrics/read'
 export type { Video } from './video'
+export type { Download, Progress, RemoteFile } from './downloads'
 
 export type PlayerOptions = {
   /**
@@ -82,9 +85,9 @@ export type PlayerOptions = {
   /**
    * Makes the virtual hands (`createHands` of `otview/hands`): asked once, when a recorded play is
    * first to be shown with them (setHands). They are the player's from then on, and go with it.
-   * Without it there are none.
+   * Without it there are none. What it is given fetches a file along with the player's own.
    */
-  hands?: () => Promise<Hands>
+  hands?: (download: Download) => Promise<Hands>
 }
 
 export type Chart = {
@@ -109,6 +112,25 @@ export type Chart = {
    * or a name the catalog does not have, the stage's parts are drawn at random.
    */
   scene?: string
+  /**
+   * The files that come with it, for the player to fetch (ChartFiles), {} if there are none. Left
+   * out, the page gives what it has itself (setMusic, setBackdrop, setLyrics). Only `open` takes them.
+   */
+  files?: ChartFiles
+}
+
+/**
+ * A chart's own files by where they are. They are all fetched as soon as the chart is opened,
+ * along with the skin and the stage, and each is used once it is there.
+ */
+export type ChartFiles = {
+  music?: RemoteFile | null
+  /** BGMOVIE. It begins at the chart's MOVIEOFFSET; the stage, which it takes the place of, is not fetched. */
+  movie?: RemoteFile | null
+  /** BGIMAGE. Only fetched where there is no movie to show. */
+  picture?: RemoteFile | null
+  /** Each with a name, whose extension says how it is read (`lyricExtensions`); text in UTF-8. */
+  lyrics?: readonly (RemoteFile & { name: string })[] | null
 }
 
 /** A lyric file: its name, whose extension says how it is read (`lyricExtensions`), and its text. */
@@ -149,6 +171,8 @@ export type PlayerState = {
   blocked: boolean
   /** The play can be shown with virtual hands: it was recorded, and the page can make them. */
   hands: boolean
+  /** Of the chart's `files`, those that could not be had or used; the music too where it has none. */
+  missing: readonly (keyof ChartFiles)[]
   /**
    * What the whole play comes to (known from the start: the chart plays itself, or the play was
    * recorded); of the page's own play (showPlay), null until its last note is over.
@@ -190,6 +214,11 @@ const SCRUB_THROUGH = 2
 const SCRUB_STEP = 1 / 60
 
 export class Player {
+  /**
+   * Settled once the skin is there, or cannot be had. Nothing needs to wait for it: a chart opened
+   * before is shown when it is (and `open` rejects if it is not to be had).
+   */
+  readonly ready: Promise<void>
   private readonly scene = new Container()
   private readonly base = new Painter()
   private readonly shade = new Painter()
@@ -248,6 +277,12 @@ export class Player {
   private movie: MovieFigure | null = null
   private picture: PictureFigure | null = null
   private backdropAsked = 0
+  /** The files of the chart that is there, while they are fetched: stopped with it. */
+  private filesOf: AbortController | null = null
+  private arriving: Promise<unknown> | null = null
+  private missing: (keyof ChartFiles)[] = []
+  /** The chart's movie is being fetched: its place is kept, the stage is not shown for it. */
+  private movieDue = false
   /** The skin's sounds by their files, decoded once. */
   private readonly heard = new Map<string, Promise<AudioBuffer | null>>()
   /** The page's own drum. */
@@ -264,16 +299,18 @@ export class Player {
 
   private constructor(
     private readonly app: Application,
+    private readonly downloads: Downloads,
     private readonly skin: Skin,
     private readonly options: PlayerOptions,
   ) {
+    this.ready = skin.ready
     this.transport = new Transport(options.mute ?? false)
     this.behind.addChild(this.chartLayer)
     this.scene.addChild(this.base.view, this.behind, this.shade.view, this.middle, this.endingLayer, this.plateLayer, this.front, this.rankLayer, this.lyricsLayer)
     app.stage.addChild(this.scene, this.handsLayer)
   }
 
-  /** Puts a canvas into `host` (which it fills) and fetches the skin. */
+  /** Puts a canvas into `host` (which it fills) and begins to fetch the skin. */
   static async create(host: HTMLElement, options: PlayerOptions): Promise<Player> {
     // The picture is 16:9 whatever the host's shape; what is left over stays black.
     const frame = document.createElement('div')
@@ -292,8 +329,8 @@ export class Player {
     })
     app.canvas.classList.add('otp-canvas')
     frame.append(app.canvas)
-    const skin = await Skin.load(options.assets)
-    const player = new Player(app, skin, options)
+    const downloads = new Downloads()
+    const player = new Player(app, downloads, new Skin(options.assets, downloads.get), options)
     player.furnish()
     // Pixi follows the frame only when the window changes size; a page can give the player's box
     // another size without that (a side bar folding away).
@@ -324,7 +361,7 @@ export class Player {
     this.stageDue = !this.stageSeen
     if (!stage || this.stageDue) return
     const roots = distributionRoot === undefined ? [] : typeof distributionRoot === 'string' ? [distributionRoot] : distributionRoot
-    const source = (this.stageFrom ??= roots.length ? publishedStage(roots) : folderStage(`${assets}stage/`))
+    const source = (this.stageFrom ??= roots.length ? publishedStage(roots, this.downloads.get) : folderStage(`${assets}stage/`, this.downloads.get))
     const asked = ++this.stageAsked
     if (scene) {
       void source.knows(scene).then((found) => {
@@ -339,7 +376,7 @@ export class Player {
         this.behind.addChildAt(backdrop.view, 1)
         this.showStage()
       },
-      (error: unknown) => console.warn('The stage could not be loaded.', error),
+      (error: unknown) => this.destroyed || console.warn('The stage could not be loaded.', error),
     )
   }
 
@@ -354,7 +391,7 @@ export class Player {
 
   /** Whether any of the stage is seen: a movie has the place of all of it. */
   private get stageSeen(): boolean {
-    return this.stageVisible && !this.movie
+    return this.stageVisible && !this.movie && !this.movieDue
   }
 
   private showStage(): void {
@@ -423,6 +460,7 @@ export class Player {
       rate: this.transport.rate,
       route: this.route,
       blocked: this.blocked,
+      missing: this.missing,
       hands: this.options.hands !== undefined && (this.core?.info.replay ?? false),
       result: this.result,
     }
@@ -431,6 +469,11 @@ export class Player {
   /** Chart time now: seconds from the song's start, as a note's time, whatever the lead. */
   get time(): number {
     return this.transport.time
+  }
+
+  /** How far what is being fetched has come, all of it together; null when nothing is. Asked for as `time` is. */
+  get progress(): Progress | null {
+    return this.downloads.progress
   }
 
   get begin(): number {
@@ -464,11 +507,19 @@ export class Player {
   /** Shows a chart from its start, paused. Throws what the reader says if it cannot be read. */
   async open(chart: Chart): Promise<ChartInfo> {
     const core = await Core.open({ ...chart, route: this.route })
+    // Everything is asked for now, whatever is there first.
+    const use = this.fetchFiles(chart)
+    const files = this.filesOf
+    this.drawStage(chart.scene ?? '')
+    await this.skin.ready
+    if (this.destroyed || files !== this.filesOf) {
+      core.dispose()
+      throw new DOMException('Another chart was opened, or the player is gone.', 'AbortError')
+    }
     this.transport.pause()
     this.core?.dispose()
     this.lane?.destroy()
     this.core = core
-    this.drawStage(chart.scene ?? '')
     this.lane = new Lane(this.skin, core.info, this.options.fonts)
     this.middle.addChild(this.lane.view)
     this.front.addChild(this.lane.over)
@@ -486,7 +537,81 @@ export class Player {
     this.hands?.hands.play(core.presses())
     this.placeHands()
     this.changed()
+    this.arriving = use()
     return core.info
+  }
+
+  /**
+   * Begins fetching a chart's files, those of the chart before no longer; what is returned puts
+   * each in its place as it comes, once the chart is shown. What cannot be had is left out and
+   * told of (`missing`).
+   */
+  private fetchFiles({ text, files }: Chart): () => Promise<unknown> {
+    this.filesOf?.abort()
+    const stop = new AbortController()
+    this.filesOf = stop
+    this.missing = []
+    this.movieDue = false
+    if (!files) return async () => undefined
+    const { signal } = stop
+    const get = (file: RemoteFile, low = false) => {
+      const bytes = this.downloads.get(file, { signal, low })
+      // It may fail before anyone waits for it.
+      bytes.catch(() => undefined)
+      return bytes
+    }
+    const { movie, picture, lyrics } = files
+    const music = files.music && this.audible ? get(files.music) : null
+    const film = movie ? get(movie, true) : null
+    const image = picture && !movie ? get(picture) : null
+    const words = lyrics?.map(async ({ name, ...file }) => ({ name, text: new TextDecoder().decode(await get(file)) }))
+    const allWords = words?.length ? Promise.all(words) : null
+    allWords?.catch(() => undefined)
+    this.movieDue = film !== null
+    // (The stage follows, for this chart: not the one before's, now that its movie goes.)
+    this.stageDue = false
+    this.setLyrics(null)
+    void this.setBackdrop(null)
+
+    /** Whether it could be used; what comes after another chart was opened is nobody's. */
+    const place = async <T>(kind: keyof ChartFiles, file: Promise<T>, put: (had: T) => Promise<boolean> | boolean) => {
+      let used = false
+      try {
+        const had = await file
+        used = signal.aborted || (await put(had))
+      } catch (error) {
+        if (!signal.aborted) console.warn(`The chart's ${kind} could not be had.`, error)
+      }
+      if (signal.aborted) return true
+      if (!used) {
+        this.missing = [...this.missing, kind]
+        this.changed()
+      }
+      return used
+    }
+    const placePicture = (file: Promise<Uint8Array<ArrayBuffer>>) =>
+      place('picture', file, async (bytes) => !(await this.setBackdrop({ picture: new Blob([bytes]) })).includes('picture'))
+    return () =>
+      Promise.all([
+        music && place('music', music, async (bytes) => {
+          const song = await this.transport.decode(bytes.buffer)
+          if (song && !signal.aborted) this.transport.setMusic(song)
+          return song !== null
+        }),
+        !files.music && this.audible && place('music', Promise.resolve(), () => false),
+        allWords && place('lyrics', allWords, (had) => this.setLyrics(had).length === 0),
+        image && placePicture(image),
+        film && (async () => {
+          const shown = await place('movie', film, async (bytes) => {
+            const { movieOffset: offset } = await Core.song(text)
+            return !(await this.setBackdrop({ movie: { file: new Blob([bytes]), offset } })).includes('movie')
+          })
+          if (signal.aborted) return
+          this.movieDue = false
+          this.showStage()
+          if (!shown && picture) await placePicture(get(picture))
+        })(),
+      ])
   }
 
   /**
@@ -537,6 +662,7 @@ export class Player {
     if (!core) return
     const heard = core.timeline()
     this.result = core.result()
+    if (this.result?.gogos.length) this.skin.want(fireworks)
     // The ending of the crown the whole play comes to, its sound and voice at the play's end.
     const crown = this.result ? crownOf(this.result) : 'fail'
     this.setEnding(crown)
@@ -576,9 +702,8 @@ export class Player {
   private soundOf(file: string): Promise<AudioBuffer | null> {
     let sound = this.heard.get(file)
     if (!sound) {
-      sound = fetch(this.skin.soundUrl(file))
-        .then((response) => (response.ok ? response.arrayBuffer() : Promise.reject(new Error(file))))
-        .then((bytes) => this.transport.decode(bytes))
+      sound = this.skin.sound(file)
+        .then((bytes) => this.transport.decode(bytes.buffer))
         .catch(() => {
           // Asked for again the next time.
           this.heard.delete(file)
@@ -869,6 +994,8 @@ export class Player {
     this.ended = false
     if (play) {
       this.fetchEndings()
+      // (It may come to a GOGO of a branch the chart playing itself does not.)
+      this.skin.want(fireworks)
       core.show(play)
       // What it comes to is not known yet.
       this.result = null
@@ -968,14 +1095,14 @@ export class Player {
   private async makeHands(): Promise<void> {
     if (!this.options.hands) return
     try {
-      const hands = await this.options.hands()
+      const hands = await this.options.hands(this.downloads.get)
       if (this.destroyed) return hands.dispose()
       this.hands = new HandsFigure(hands)
       this.handsLayer.addChild(this.hands.view)
       if (this.core) hands.play(this.core.presses())
       this.placeHands()
     } catch (error) {
-      console.warn('The virtual hands could not be loaded; the play goes on without them.', error)
+      if (!this.destroyed) console.warn('The virtual hands could not be loaded; the play goes on without them.', error)
     }
   }
 
@@ -1079,13 +1206,16 @@ export class Player {
 
   /** Waits for what is still arriving (fonts, the stage, sounds, the Don, the nameplate), a while at most. */
   private async readyForVideo(signal?: AbortSignal): Promise<void> {
+    // The chart's own files are waited for as long as they come (one that does not is given up).
+    const stopped = new Promise<void>((resolve) => (signal?.aborted ? resolve() : signal?.addEventListener('abort', () => resolve(), { once: true })))
+    await Promise.race([this.arriving, stopped])
     const started = performance.now()
     const until = (check: () => boolean) =>
       new Promise<void>((resolve) => {
         const look = () => (check() || signal?.aborted || performance.now() - started > VIDEO_WAIT_MS ? resolve() : setTimeout(look, 100))
         look()
       })
-    const waits: Promise<unknown>[] = []
+    const waits: Promise<unknown>[] = [this.skin.wantedCame()]
     if (this.lane) waits.push(this.lane.fontsLoaded())
     if (this.lyrics) waits.push(this.lyrics.fontsLoaded())
     if (this.staging) waits.push(this.staging)
@@ -1183,7 +1313,7 @@ export class Player {
     const { core, lane, effects, last } = this
     const time = core ? Math.min(this.transport.time, this.end) : 0
     this.base.begin()
-    this.base.fill(0, 0, DESIGN_W, DESIGN_H, this.background ?? RED)
+    this.base.fill(0, 0, DESIGN_W, DESIGN_H, this.movieDue ? 0x000000 : (this.background ?? RED))
     this.base.end()
     let shade = 1
     this.movie?.follow(time, this.transport.playing, this.transport.rate)
@@ -1250,6 +1380,8 @@ export class Player {
 
   destroy(): void {
     this.destroyed = true
+    this.filesOf?.abort()
+    this.downloads.stop()
     cancelAnimationFrame(this.raf)
     this.transport.destroy()
     this.core?.dispose()
@@ -1264,6 +1396,7 @@ export class Player {
     // the picture's box, which `create` put into the host
     const frame = this.app.canvas.parentElement
     this.app.destroy({ removeView: true }, { children: true })
+    this.skin.destroy()
     frame?.remove()
   }
 }

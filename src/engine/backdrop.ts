@@ -279,7 +279,8 @@ export class Backdrop {
           const file = await readOtanim(await source(name))
           backdrop.files[slot] = new Layer(file, await pictureOf(file))
         } catch (error) {
-          console.warn(`backdrop ${name}:`, error)
+          // (Stopped with the player: nothing is amiss.)
+          if (!(error instanceof DOMException && error.name === 'AbortError')) console.warn(`backdrop ${name}:`, error)
         }
       }),
     )

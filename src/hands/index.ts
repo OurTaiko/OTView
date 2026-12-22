@@ -5,7 +5,7 @@
 //
 //   const player = await Player.create(host, {
 //     assets,
-//     hands: async () => (await import('otview/hands')).createHands({ assets }),
+//     hands: async (download) => (await import('otview/hands')).createHands({ assets, download }),
 //   })
 //
 // `assets` is where the package's `hands` folder is served, as `${assets}hands/`.
@@ -31,6 +31,7 @@ import {
   WebGLRenderer,
 } from 'three'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
+import { type Download, Downloads } from '../engine/downloads'
 import type { HandPress, Hands, HandsView } from '../engine/hands'
 import { Cabinet, screenCentre } from './cabinet'
 import { before } from './drum'
@@ -42,6 +43,8 @@ export type { HandPress, Hands, HandsView } from '../engine/hands'
 export type HandsOptions = {
   /** Where the package's `hands` folder is served, as `${assets}hands/`; ends with a slash. */
   assets: string
+  /** What the player hands over to fetch the files with, so that they count in its progress. */
+  download?: Download
 }
 
 /** `near`: nothing closer than this is drawn. */
@@ -70,12 +73,6 @@ const shots: Record<HandsView, { whole: Shot; close: Shot }> = {
     close: { from: [-1.3, 1.28, 0.3], to: [-0.3, 1.05, 0.14], fov: 36 },
   },
   cabinet: { whole: cabinet, close: cabinet },
-}
-
-async function picture(url: string): Promise<ImageBitmap> {
-  const response = await fetch(url)
-  if (!response.ok) throw new Error(`${response.status} ${url}`)
-  return createImageBitmap(await response.blob())
 }
 
 class ThreeHands implements Hands {
@@ -183,9 +180,10 @@ class ThreeHands implements Hands {
 }
 
 /** Fetches the person and the marks and builds the cabinet; rejects where there is no WebGL. */
-export async function createHands({ assets }: HandsOptions): Promise<Hands> {
-  const from = `${assets}hands/`
-  const [person, play, net] = await Promise.all([Person.load(`${from}player.glb`), picture(`${from}play.png`), picture(`${from}net.png`)])
+export async function createHands({ assets, download = new Downloads().get }: HandsOptions): Promise<Hands> {
+  const file = (name: string) => download(`${assets}hands/${name}`)
+  const picture = async (name: string) => createImageBitmap(new Blob([await file(name)]))
+  const [person, play, net] = await Promise.all([file('player.glb').then(Person.load), picture('play.png'), picture('net.png')])
   const renderer = new WebGLRenderer({ antialias: true, powerPreference: 'high-performance', preserveDrawingBuffer: true })
   renderer.toneMapping = NeutralToneMapping
   renderer.toneMappingExposure = 1

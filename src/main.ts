@@ -13,7 +13,7 @@
 //
 // Opened without a chart it asks for files, which never leave the browser.
 
-import { Controls, Core, Player, wordsFor, type Song } from './index'
+import { Controls, Core, Player, wordsFor, type RemoteFile, type Song } from './index'
 import { gameFonts } from './page/fonts'
 
 const query = new URLSearchParams(location.search)
@@ -44,31 +44,30 @@ function hardest(song: Song): string {
   return found?.course ?? 'Oni'
 }
 
-type Given = { chart: string; audio: Promise<ArrayBuffer | null>; replay: string | null }
+type Given = {
+  chart: string
+  replay: string | null
+  /** The song, by where it is, or as a file that was chosen. */
+  music: RemoteFile | ArrayBuffer | null
+}
 
-async function show(player: Player, given: Given): Promise<void> {
+async function show(player: Player, { chart: text, replay, music }: Given): Promise<void> {
   controls.setLoading(true)
-  controls.setNote(words.loading)
-  try {
-    const song = await Core.song(given.chart)
-    const info = await player.open({ text: given.chart, course: hardest(song), replay: given.replay })
-    document.title = info.title ? `${info.title} · OTView` : 'OTView'
-    controls.opened()
-    const from = Number(query.get('t'))
-    if (query.has('t') && Number.isFinite(from)) player.seek(from)
-    // The chart is on screen; the song follows. It plays from wherever the play is by then.
-    if (player.audible) {
-      controls.setNote(words.loadingAudio)
-      const bytes = await given.audio
-      const heard = bytes ? await player.setMusic(bytes) : false
-      controls.setNote(heard ? '' : words.noAudio)
-    }
-    if (flag('autoplay') || controls.settings.autoplay) void player.start()
-  } catch (error) {
-    console.error(error)
-    controls.setLoading(false)
-    controls.setNote(`${words.failedToLoad}: ${error instanceof Error ? error.message : String(error)}`)
-  }
+  const song = await Core.song(text)
+  const chosen = music instanceof ArrayBuffer
+  const info = await player.open({ text, course: hardest(song), replay, files: chosen ? undefined : { music } })
+  document.title = info.title ? `${info.title} · OTView` : 'OTView'
+  controls.opened()
+  const from = Number(query.get('t'))
+  if (query.has('t') && Number.isFinite(from)) player.seek(from)
+  if (chosen && player.audible && !(await player.setMusic(music))) controls.setNote(words.noAudio)
+  if (flag('autoplay') || controls.settings.autoplay) void player.start()
+}
+
+function failed(error: unknown): void {
+  console.error(error)
+  controls.setLoading(false)
+  controls.setNote(`${words.failedToLoad}: ${error instanceof Error ? error.message : String(error)}`)
 }
 
 async function fetchBytes(url: string): Promise<ArrayBuffer> {
@@ -78,29 +77,18 @@ async function fetchBytes(url: string): Promise<ArrayBuffer> {
 }
 
 async function fromAddresses(player: Player, chartUrl: string): Promise<void> {
-  controls.setNote(words.loading)
-  try {
-    const base = new URL(chartUrl, location.href)
-    const [chartBytes, replay] = await Promise.all([
-      fetchBytes(base.href),
-      query.get('replay') ? fetch(new URL(query.get('replay') as string, location.href)).then((response) => (response.ok ? response.text() : null)) : null,
-    ])
-    const chart = decodeChart(chartBytes)
-    const named = query.get('audio')
-    const audio = (async () => {
-      if (!player.audible) return null
-      const wave = named ?? (await Core.song(chart)).wave
-      if (!wave) return null
-      // The WAVE is a file beside the chart.
-      const url = named ? new URL(named, location.href) : new URL(wave.split('/').map(encodeURIComponent).join('/'), base)
-      return fetchBytes(url.href).catch(() => null)
-    })()
-    await show(player, { chart, audio, replay })
-  } catch (error) {
-    console.error(error)
-    controls.setLoading(false)
-    controls.setNote(`${words.failedToLoad}: ${error instanceof Error ? error.message : String(error)}`)
-  }
+  const base = new URL(chartUrl, location.href)
+  const replayUrl = query.get('replay')
+  const [chartBytes, replay] = await Promise.all([
+    fetchBytes(base.href),
+    replayUrl ? fetch(new URL(replayUrl, location.href)).then((response) => (response.ok ? response.text() : null)) : null,
+  ])
+  const chart = decodeChart(chartBytes)
+  const named = query.get('audio')
+  const wave = named ?? (await Core.song(chart)).wave
+  // The WAVE is a file beside the chart.
+  const url = named ? new URL(named, location.href) : new URL(wave.split('/').map(encodeURIComponent).join('/'), base)
+  await show(player, { chart, replay, music: wave ? { urls: [url.href] } : null })
 }
 
 /** Asks for a chart's files: chosen or dropped, read here and sent nowhere. */
@@ -125,9 +113,9 @@ function askForFiles(player: Player): void {
     veil.hidden = true
     await show(player, {
       chart: decodeChart(await chart.arrayBuffer()),
-      audio: song ? song.arrayBuffer() : Promise.resolve(null),
+      music: song ? await song.arrayBuffer() : null,
       replay: record ? await record.text() : null,
-    })
+    }).catch(failed)
   }
   choose.addEventListener('click', () => input.click())
   input.addEventListener('change', () => void take([...(input.files ?? [])]))
@@ -152,7 +140,7 @@ async function main(): Promise<void> {
     stage: !query.has('stage') || flag('stage'),
     distributionRoot: query.get('distributionRoot') ?? undefined,
     // Only fetched when a recorded play is shown with them.
-    hands: async () => (await import('./hands')).createHands({ assets }),
+    hands: async (download) => (await import('./hands')).createHands({ assets, download }),
   })
   controls.attach(player)
   if (!query.has('don') || flag('don')) {
@@ -173,8 +161,4 @@ async function main(): Promise<void> {
   else askForFiles(player)
 }
 
-main().catch((error: unknown) => {
-  console.error(error)
-  controls.setLoading(false)
-  controls.setNote(`${words.failedToLoad}: ${error instanceof Error ? error.message : String(error)}`)
-})
+main().catch(failed)

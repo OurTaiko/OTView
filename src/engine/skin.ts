@@ -2,10 +2,11 @@
 // part of the game's skin the player draws, kept in this repository's `skin` folder (skin-files.ts
 // lists it). Sprite rectangles come from the Unity `.meta` beside each sheet.
 
-import { Assets, Texture } from 'pixi.js'
+import { ImageSource, Texture } from 'pixi.js'
 import type { Clip } from './clip'
+import { type Download, jsonOf } from './downloads'
 import { Sheet, type Rect } from './painter'
-import { ball, pictures, sheets, type ClipName } from './skin-files'
+import { pictures, sheets, type ClipName } from './skin-files'
 
 export { comboVoice, endingSounds, sounds } from './skin-files'
 
@@ -39,33 +40,42 @@ export function spritesOf(meta: string, pictureHeight: number): Map<string, Rect
 }
 
 export class Skin {
+  /** Settled once every picture the lane draws is there: the first frame is drawn then. */
+  readonly ready: Promise<void>
+  private readonly base: string
   private readonly sheets = new Map<string, Sheet>()
   private readonly clips = new Map<string, Promise<Clip>>()
-  private ballAsked = false
+  private readonly textures = new Map<string, Promise<Texture>>()
+  private readonly wanted = new Map<string, Promise<void>>()
+  private destroyed = false
 
-  private constructor(private readonly base: string) {}
-
-  /** Fetches every picture the lane draws; the first frame is drawn when they are all there. */
-  static async load(assets: string): Promise<Skin> {
-    const skin = new Skin(`${assets}skin/`)
-    await Promise.all(pictures.map((name) => skin.fetch(name)))
-    return skin
+  /** Begins fetching what the lane draws. */
+  constructor(
+    assets: string,
+    private readonly download: Download,
+  ) {
+    this.base = `${assets}skin/`
+    this.ready = Promise.all(pictures.map((name) => this.fetch(name))).then(() => undefined)
+    // Whoever waits for it is told; it may be nobody yet.
+    this.ready.catch(() => undefined)
   }
 
   private async fetch(name: string): Promise<void> {
-    const url = `${this.base}Graphics/game/${name}`
     const [texture, meta] = await Promise.all([
-      Assets.load<Texture>(url),
-      sheets.has(name) ? fetch(`${url}.meta`).then((response) => (response.ok ? response.text() : '')) : Promise.resolve(''),
+      this.picture(name),
+      sheets.has(name) ? this.download(`${this.base}Graphics/game/${name}.meta`).then((bytes) => new TextDecoder().decode(bytes)) : '',
     ])
     this.sheets.set(name, new Sheet(texture, meta ? spritesOf(meta, texture.height) : undefined))
   }
 
-  /** Starts fetching the kusudama's ball; it is drawn once it is there. */
-  wantBall(): void {
-    if (this.ballAsked) return
-    this.ballAsked = true
-    for (const name of ball) void this.fetch(name).catch(() => undefined)
+  /** Begins to fetch pictures only some charts need (the kusudama's ball, GOGO's fireworks); each is drawn once it is there. */
+  want(names: readonly string[]): void {
+    for (const name of names) kept(this.wanted, name, () => this.fetch(name)).catch(() => undefined)
+  }
+
+  /** Settled once what is wanted has come, or cannot be had. */
+  async wantedCame(): Promise<void> {
+    await Promise.allSettled(this.wanted.values())
   }
 
   /** A picture of the list above. */
@@ -75,28 +85,51 @@ export class Skin {
     return sheet
   }
 
-  /** A picture that may not have arrived (the kusudama's ball). */
+  /** A picture that may not have arrived (want). */
   find(name: string): Sheet | null {
     return this.sheets.get(name) ?? null
   }
 
   /** One of the game's clips, as sync-skin baked it (fetched once). */
   clip(name: ClipName): Promise<Clip> {
-    let clip = this.clips.get(name)
-    if (!clip) {
-      clip = fetch(`${this.base}Clips/${name}.json`).then((response) => (response.ok ? (response.json() as Promise<Clip>) : Promise.reject(new Error(name))))
-      clip.catch(() => this.clips.delete(name))
-      this.clips.set(name, clip)
-    }
-    return clip
+    return kept(this.clips, name, () => jsonOf(this.download, `${this.base}Clips/${name}.json`) as Promise<Clip>)
   }
 
-  /** A picture under Graphics/game that is not on the list fetched at the start (a clip's, the rank's). */
+  /** A picture under Graphics/game, fetched once: one of the list, a clip's, the rank's. */
   picture(name: string): Promise<Texture> {
-    return Assets.load<Texture>(`${this.base}Graphics/game/${name}`)
+    return kept(this.textures, name, async () => {
+      const bitmap = await createImageBitmap(new Blob([await this.download(`${this.base}Graphics/game/${name}`)]))
+      const texture = new Texture({ source: new ImageSource({ resource: bitmap, alphaMode: 'premultiply-alpha-on-upload', label: name }) })
+      if (this.destroyed) this.release(texture)
+      return texture
+    })
   }
 
-  soundUrl(name: string): string {
-    return `${this.base}Sounds/${name}`
+  /** One of its sounds, as the file is. */
+  sound(name: string): Promise<Uint8Array<ArrayBuffer>> {
+    return this.download(`${this.base}Sounds/${name}`)
   }
+
+  private release(texture: Texture): void {
+    const bitmap = texture.source.resource as ImageBitmap
+    texture.destroy(true)
+    bitmap.close()
+  }
+
+  /** Lets go of every picture; nothing drawn with them may be drawn any more. */
+  destroy(): void {
+    this.destroyed = true
+    for (const texture of this.textures.values()) void texture.then((had) => had.destroyed || this.release(had), () => undefined)
+  }
+}
+
+/** What `make` gives, made once for a key; what fails is made again the next time. */
+function kept<K, V>(had: Map<K, Promise<V>>, key: K, make: () => Promise<V>): Promise<V> {
+  let value = had.get(key)
+  if (!value) {
+    value = make()
+    value.catch(() => had.delete(key))
+    had.set(key, value)
+  }
+  return value
 }

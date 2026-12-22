@@ -9,6 +9,8 @@
 // name. A page may give more than one root holding the same files (a mirror, then the root it
 // copies): each is tried in turn, and a file that is not the one the index names is passed over.
 
+import { type Download, jsonOf } from './downloads'
+
 /** A stage file's bytes by its name, "header/common_0"; rejects when it cannot be had. */
 export type StageSource = {
   (name: string): Promise<Uint8Array<ArrayBuffer>>
@@ -20,22 +22,28 @@ export type StageSource = {
 
 type Entry = { name: string; file: string; size: number; sha256: string }
 
-type Get = (url: string) => Promise<Response>
-
 const INDEX_VERSION = 1
 
-async function bytesOf(get: Get, url: string): Promise<Uint8Array<ArrayBuffer>> {
-  const response = await get(url)
-  if (!response.ok) throw new Error(`${url}: ${response.status} ${response.statusText}`)
-  return new Uint8Array(await response.arrayBuffer())
+/** The plain files of a folder; `folder` ends with a slash. */
+export function folderStage(folder: string, download: Download): StageSource {
+  const catalog = once(() => catalogOf([folder + 'catalog.json'], download))
+  return Object.assign((name: string) => download(`${folder}${name}.otanim`), {
+    choose: async (preset?: string) => choose(await catalog(), undefined, preset),
+    knows: async (preset: string) => knows(await catalog(), preset),
+  })
 }
 
-/** The plain files of a folder; `folder` ends with a slash. */
-export function folderStage(folder: string, get: Get = (url) => fetch(url)): StageSource {
-  return Object.assign((name: string) => bytesOf(get, `${folder}${name}.otanim`), {
-    choose: (preset?: string) => choose([folder + 'catalog.json'], get, undefined, preset),
-    knows: (preset: string) => knows([folder + 'catalog.json'], get, preset),
-  })
+/** What `read` gives, read once; what comes to nothing is read again the next time. */
+function once<T>(read: () => Promise<T>): () => Promise<T> {
+  let had: Promise<T> | null = null
+  return () => {
+    if (!had) {
+      had = read()
+      const forget = () => (had = null)
+      had.then((value) => value ?? forget(), forget)
+    }
+    return had
+  }
 }
 
 function readIndex(value: unknown): Map<string, Entry> {
@@ -54,55 +62,34 @@ function readIndex(value: unknown): Map<string, Entry> {
   return entries
 }
 
-async function sha256Of(bytes: Uint8Array<ArrayBuffer>): Promise<string | null> {
-  // Only pages served securely can hash; elsewhere the size alone is checked.
-  const subtle = globalThis.crypto?.subtle
-  if (!subtle) return null
-  const digest = new Uint8Array(await subtle.digest('SHA-256', bytes))
-  return Array.from(digest, (byte) => byte.toString(16).padStart(2, '0')).join('')
-}
-
 /** The published files; distribution roots are tried in the order given. */
-export function publishedStage(distributionRoots: readonly string[], get: Get = (url) => fetch(url)): StageSource {
+export function publishedStage(distributionRoots: readonly string[], download: Download): StageSource {
   const bases = distributionRoots.map(root => root.endsWith('/') ? root : root + '/')
   const roots = bases.map(base => base + 'stage/otanim/')
-  const catalogs = bases.map(base => base + 'stage/bundle/2/catalog.json')
-  let index: Promise<Map<string, Entry>> | null = null
-  const entries = async (): Promise<Map<string, Entry>> => {
+  const index = once(async () => {
     let failure: unknown = new Error('no root to read the stage from')
     for (const root of roots) {
       try {
-        const response = await get(`${root}index.json`)
-        if (!response.ok) throw new Error(`${root}index.json: ${response.status} ${response.statusText}`)
-        return readIndex(await response.json())
+        return readIndex(await jsonOf(download, `${root}index.json`))
       } catch (error) {
         failure = error
       }
     }
     throw failure
-  }
-  const manifest = () => index ??= entries()
-  const read = async (name: string) => {
-    const entry = (await manifest()).get(name)
-    if (!entry) throw new Error(`${name} is not among the published stage files`)
-    let failure: unknown = null
-    for (const root of roots) {
-      try {
-        const bytes = await bytesOf(get, root + entry.file)
-        if (bytes.length !== entry.size) throw new Error(`${root}${entry.file}: ${bytes.length} bytes, not ${entry.size}`)
-        const hash = await sha256Of(bytes)
-        if (hash !== null && hash !== entry.sha256) throw new Error(`${root}${entry.file}: not the file the index names`)
-        return bytes
-      } catch (error) {
-        failure = error
-      }
-    }
-    throw failure
-  }
+  })
   // StageLibrary.BundleVersion 2 shares its catalog with the raw otanim files.
+  const catalog = once(() => catalogOf(bases.map(base => base + 'stage/bundle/2/catalog.json'), download))
+  const read = async (name: string) => {
+    const entry = (await index()).get(name)
+    if (!entry) throw new Error(`${name} is not among the published stage files`)
+    return download({ urls: roots.map((root) => root + entry.file), size: entry.size, sha256: entry.sha256 })
+  }
   return Object.assign(read, {
-    choose: async (preset?: string) => choose(catalogs, get, await manifest(), preset),
-    knows: (preset: string) => knows(catalogs, get, preset),
+    choose: async (preset?: string) => {
+      const [sets, there] = await Promise.all([catalog(), index()])
+      return choose(sets, there, preset)
+    },
+    knows: async (preset: string) => knows(await catalog(), preset),
   })
 }
 
@@ -144,58 +131,45 @@ function packOf(catalog: Catalog, preset: string | undefined): Pack | undefined 
   return Object.entries(catalog.presets ?? {}).find(([name]) => name.trim().toLowerCase() === wanted)?.[1]
 }
 
-async function catalogAt(url: string, get: Get): Promise<Catalog | null> {
-  const response = await get(url)
-  if (!response.ok) return null
-  const catalog: Catalog = await response.json()
-  return catalog.version === 1 && catalog.sets ? catalog : null
-}
-
-async function knows(urls: string[], get: Get, preset: string): Promise<boolean> {
+/** The first catalog that can be read, or null: older folders and mirrors may have the files alone. */
+async function catalogOf(urls: string[], download: Download): Promise<Catalog | null> {
   for (const url of urls) {
-    const catalog = await catalogAt(url, get).catch(() => null)
-    if (catalog) return packOf(catalog, preset) !== undefined
+    const catalog = (await jsonOf(download, url).catch(() => null)) as Catalog | null
+    if (catalog?.version === 1 && catalog.sets) return catalog
   }
-  return false
+  return null
 }
 
-async function choose(urls: string[], get: Get, available?: Map<string, Entry>, preset?: string): Promise<StageChoice> {
-  for (const url of urls) {
-    try {
-      const catalog = await catalogAt(url, get)
-      if (!catalog) continue
-      const pack = packOf(catalog, preset)
-      const choice: StageChoice = {}
-      for (const part of parts) {
-        const asked = pack?.[part]?.trim()
-        if (asked === NOTHING) continue
-        const sets = catalog.sets[part] ?? {}
-        const there = ([name, info]: [string, SetInfo]) => {
-          if (!NAME.test(name)) return false
-          if (!available) return true
-          return part === 'dancers' ? troupeFiles(name, info).every((file) => available.has(file)) : available.has(`${part}/${name}`)
-        }
-        let found = Object.entries(sets).find((set) => set[0] === asked && there(set))
-        if (!found) {
-          const pool = Object.entries(sets).filter((set) => set[1].random !== false && there(set))
-          found = pool[Math.floor(Math.random() * pool.length)]
-        }
-        if (!found) continue
-        const [name, info] = found
-        choice[part] = name
-        if (part === 'renda') choice.scatter = info.spread?.[0]
-        if (part !== 'dancers') continue
-        choice.leave = info.leave
-        const { members, dance, leaveEach, leadFirst, movie } = info
-        if (members !== undefined || dance !== undefined || leaveEach || leadFirst || movie) choice.troupe = { members, dance, leaveEach, leadFirst, movie }
-      }
-      const chibi = pack?.chibi?.trim()
-      if (chibi && NAME.test(chibi) && (!available || available.has(`chibi/${chibi}`))) choice.chibi = chibi
-      return choice
-    } catch {
-      // Try the next mirror.
+const knows = (catalog: Catalog | null, preset: string): boolean => catalog !== null && packOf(catalog, preset) !== undefined
+
+function choose(catalog: Catalog | null, available?: Map<string, Entry>, preset?: string): StageChoice {
+  if (!catalog) return Object.fromEntries(parts.map(part => [part, 'common_0']))
+  const pack = packOf(catalog, preset)
+  const choice: StageChoice = {}
+  for (const part of parts) {
+    const asked = pack?.[part]?.trim()
+    if (asked === NOTHING) continue
+    const sets = catalog.sets[part] ?? {}
+    const there = ([name, info]: [string, SetInfo]) => {
+      if (!NAME.test(name)) return false
+      if (!available) return true
+      return part === 'dancers' ? troupeFiles(name, info).every((file) => available.has(file)) : available.has(`${part}/${name}`)
     }
+    let found = Object.entries(sets).find((set) => set[0] === asked && there(set))
+    if (!found) {
+      const pool = Object.entries(sets).filter((set) => set[1].random !== false && there(set))
+      found = pool[Math.floor(Math.random() * pool.length)]
+    }
+    if (!found) continue
+    const [name, info] = found
+    choice[part] = name
+    if (part === 'renda') choice.scatter = info.spread?.[0]
+    if (part !== 'dancers') continue
+    choice.leave = info.leave
+    const { members, dance, leaveEach, leadFirst, movie } = info
+    if (members !== undefined || dance !== undefined || leaveEach || leadFirst || movie) choice.troupe = { members, dance, leaveEach, leadFirst, movie }
   }
-  // Older folders and mirrors may have the files alone.
-  return Object.fromEntries(parts.map(part => [part, 'common_0']))
+  const chibi = pack?.chibi?.trim()
+  if (chibi && NAME.test(chibi) && (!available || available.has(`chibi/${chibi}`))) choice.chibi = chibi
+  return choice
 }

@@ -100,6 +100,12 @@
   只代替舞台的头部和场景，舞者、底栏、观众画在它上面；都没有就是舞台。视频由浏览器自己解码（一个静音的 `<video>`），
   播放时微调它的速度跟着音频时钟，偏得多才跳转；导出时逐帧取准确的那一帧。有背景视频时轨道的底色透出 60%。用不了的文件
   由 `setBackdrop` 返回。
+- **下载都由播放器做，一起下，一条进度。** 皮肤、音效、舞台、虚拟手元，和谱面自己的歌曲、视频、图片、歌词（`open` 的 `files`：
+  页面只给地址）都走 `src/engine/downloads.ts`：同时开始；一个文件可以给几个地址，前一个失败、30 秒没有动静或内容不对
+  （大小、SHA-256）就换下一个；换谱面或销毁播放器时，没下完的停掉。进度（`player.progress`，字节数）由控制条画成顶上一条线，
+  没开始播时还写出多少 MB。谱面画得出来就先显示，歌和视频到了再接上；视频优先级低，不和别的抢。谱面自己带视频就不下舞台，视频用不了再下。
+  首屏只等轨道必需的图（约 2.8 MB），GOGO 的烟花（3.7 MB）和彩球只给用得到的谱面下，也不挡首屏。拿不到的文件列在 `state.missing`。
+  本地文件（编辑器）不经过下载，照旧用 `setMusic`、`setBackdrop`、`setLyrics` 直接交。
 - 倍速会连音高一起变（Web Audio 的缓冲播放就是这样）。
 - 回放记录里的游玩选项（流速、镜像等）按记录应用；页面的倍速只是观看速度，不改判定。
 
@@ -186,7 +192,13 @@ const controls = new Controls(host, wordsFor('ja'), { keys: 'player' })
 // fonts：曲名和数字用页面的哪个字体（CSS 的 font-family 值，页面自己声明或系统里有的）；不给就是普通的无衬线字体
 const player = await Player.create(host, { assets, distributionRoot, fonts: { title: '"My Title Font"' }, don })
 controls.attach(player)
-await player.open({ text, course: 'Oni', side: 'p2', replay }) // side：双人谱面放哪一侧，不给就是 1P 那侧
+// side：双人谱面放哪一侧，不给就是 1P 那侧。files：谱面自己的文件在哪，播放器去下（没有就给 {}）；
+// movie 从谱面的 MOVIEOFFSET 开始放，有它就不用 picture；size、sha256 可以不给，给了才核对，进度也才一开始就准
+const files = {
+  music: { urls: [mirror + path, origin + path], size, sha256 },
+  movie, picture, lyrics: [{ name: 'song.lrc', urls: [lyricsUrl] }],
+}
+await player.open({ text, course: 'Oni', side: 'p2', replay, scene: 'miku', files })
 player.seek(42) // 评论里点时间跳转之类，直接调
 // 名牌：页面画好的一块画布（见 Nameplate）；播放器把它放到轨道上游戏放名牌的位置
 player.setNameplate(plate)
@@ -245,7 +257,7 @@ OurTaikoNet 的谱面预览和成绩回放就是这样用的（它的 `web/src/k
 [OurTaiko/OTView 的 release](https://github.com/OurTaiko/OTView/releases) 里，使用方按那个文件的地址引用，例如：
 
 ```
-"otview": "https://github.com/OurTaiko/OTView/releases/download/v0.12.0/otview-0.12.0.tgz"
+"otview": "https://github.com/OurTaiko/OTView/releases/download/v0.13.0/otview-0.13.0.tgz"
 ```
 
 发新版本：改 `package.json` 的版本号，提交并推送，`pnpm build:lib`，`pnpm pack`，打 tag `v<版本>`，把打出的文件放到这个 tag 的

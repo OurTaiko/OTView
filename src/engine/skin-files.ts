@@ -72,10 +72,12 @@ export const pictures = [
   ...range(8, (i) => `gauge/tamashii_fire/${i}.png`),
   'gogo_time/fire.png',
   'gogo_time/lane_effect.png',
-  ...range(30, (i) => `gogo_time/explosion/explosion_${i}.png`),
   'kusudama/renda.png',
   'kusudama/counter.png',
 ]
+
+/** The fireworks as GOGO starts, one picture a frame: more than half of what the lane draws, so only fetched for a chart with GOGO. */
+export const fireworks = range(30, (i) => `gogo_time/explosion/explosion_${i}.png`)
 
 /** The kusudama's ball, whole and opening: large, so only fetched for a chart with one. */
 export const ball = range(5, (i) => `kusudama/kusudama/${i}.png`)
@@ -138,7 +140,7 @@ export function comboVoice(combo: number): string | null {
 export function skinFiles(): string[] {
   const voices = [50, ...Array.from({ length: VOICES_UP_TO / 100 }, (_, i) => (i + 1) * 100)].map((combo) => comboVoice(combo) as string)
   return [
-    ...[...pictures, ...ball, ...rankIcons].map((name) => `Graphics/game/${name}`),
+    ...[...pictures, ...fireworks, ...ball, ...rankIcons].map((name) => `Graphics/game/${name}`),
     ...[...sheets].map((name) => `Graphics/game/${name}.meta`),
     ...[...Object.values(sounds), ...Object.values(endingSounds), ...voices].map((name) => `Sounds/${name}`),
     ...clips.map((name) => `Clips/${name}.json`),

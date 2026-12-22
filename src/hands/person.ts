@@ -180,8 +180,9 @@ export class Person {
     this.view.add(model, this.arms[0].stick, this.arms[1].stick)
   }
 
-  static async load(url: string): Promise<Person> {
-    const { scene } = await new GLTFLoader().loadAsync(url)
+  /** From the model's file (a .glb, with all it needs in it). */
+  static async load(file: Uint8Array<ArrayBuffer>): Promise<Person> {
+    const { scene } = await new GLTFLoader().parseAsync(file.buffer, '')
     return new Person(scene)
   }
 

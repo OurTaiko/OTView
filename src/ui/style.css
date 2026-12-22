@@ -216,6 +216,43 @@
   display: none;
 }
 
+/* What is being fetched: not shown for what comes at once. */
+.otp-download {
+  position: absolute;
+  inset: 0 0 auto;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.2s;
+}
+
+.otp-download.on {
+  opacity: 1;
+  transition-delay: 0.3s;
+}
+
+.otp-download-line {
+  height: 3px;
+  background: var(--accent);
+  transform: scaleX(0);
+  transform-origin: left;
+}
+
+.otp-download-text {
+  position: absolute;
+  top: calc(10px + var(--safe-top));
+  left: 12px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  background: var(--glass);
+  color: var(--dim);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.otp-playing .otp-download-text {
+  display: none;
+}
+
 .otp-toast {
   position: absolute;
   top: calc(18px + var(--safe-top));

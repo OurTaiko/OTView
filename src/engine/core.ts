@@ -55,7 +55,14 @@ export type ChartInfo = {
 }
 
 /** A file before a course is chosen: its names, the WAVE it names, the courses with notes (easiest first). */
-export type Song = { title: string; subtitle: string; wave: string; courses: { course: string; difficulty: number; level: number }[] }
+export type Song = {
+  title: string
+  subtitle: string
+  wave: string
+  /** Seconds after the song's start that its movie begins (MOVIEOFFSET). */
+  movieOffset: number
+  courses: { course: string; difficulty: number; level: number }[]
+}
 
 /** A note that got a result, or a hit on a long note. */
 export type Judged = {
@@ -244,7 +251,7 @@ export class Core {
       }
     }
     courses.sort((a, b) => a.difficulty - b.difficulty)
-    return { title: info.title, subtitle: plain(info.subtitle), wave: info.wave, courses }
+    return { title: info.title, subtitle: plain(info.subtitle), wave: info.wave, movieOffset: info.movieOffset, courses }
   }
 
   dispose(): void {}

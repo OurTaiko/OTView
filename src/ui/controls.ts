@@ -113,6 +113,8 @@ function capture(node: HTMLElement, event: PointerEvent): void {
   }
 }
 
+const megabytes = (bytes: number): string => (bytes / 1e6).toFixed(1)
+
 /** m:ss of a chart time; the lead-in before the song reads 0:00. */
 export function clockText(seconds: number): string {
   const whole = Math.max(Math.floor(seconds), 0)
@@ -142,6 +144,10 @@ export class Controls {
   private readonly center = el('div', 'otp-center')
   private readonly big = el('button', 'otp-big')
   private readonly note = el('div', 'otp-note')
+  /** How far the player's downloads have come: a line along the top, and in words until it plays. */
+  private readonly download = el('div', 'otp-download')
+  private readonly downloadLine = el('div', 'otp-download-line')
+  private readonly downloadText = el('div', 'otp-download-text')
   private readonly toast = el('div', 'otp-toast')
   private readonly stats = el('div', 'otp-stats')
   private readonly result = el('div', 'otp-result')
@@ -220,6 +226,9 @@ export class Controls {
     this.big.tabIndex = -1
     this.big.setAttribute('aria-hidden', 'true')
     this.big.addEventListener('click', () => this.player?.toggle())
+    this.download.setAttribute('role', 'progressbar')
+    this.download.setAttribute('aria-label', w.loading)
+    this.download.append(this.downloadLine, this.downloadText)
     this.center.append(this.big, el('div', 'otp-spinner'), this.note)
     this.stats.hidden = true
     this.result.hidden = true
@@ -301,7 +310,7 @@ export class Controls {
         if (!inside) popup.close()
       })
     }
-    this.root.append(this.shield, this.center, this.result, this.toast, this.stats, this.bar, this.menu, this.panel, this.guide, this.exporter)
+    this.root.append(this.shield, this.center, this.download, this.result, this.toast, this.stats, this.bar, this.menu, this.panel, this.guide, this.exporter)
   }
 
   private buildPanel(): void {
@@ -623,7 +632,7 @@ export class Controls {
     window.clearTimeout(this.resumeAfterWheel)
     this.player = null
     void this.keepAwake()
-    for (const part of [this.shield, this.center, this.result, this.toast, this.stats, this.bar, this.menu, this.panel, this.guide, this.exporter]) part.remove()
+    for (const part of [this.shield, this.center, this.download, this.result, this.toast, this.stats, this.bar, this.menu, this.panel, this.guide, this.exporter]) part.remove()
     this.root.classList.remove('otp', 'otp-loading', 'otp-playing', 'otp-idle', 'otp-ended', 'otp-touch', 'otp-moving')
   }
 
@@ -851,7 +860,8 @@ export class Controls {
       item.setAttribute('aria-checked', String(Number(item.dataset.speed) === state.rate))
     }
     if (state.blocked && !state.playing) this.setNote(w.blocked)
-    else if (this.note.textContent === w.blocked) this.setNote('')
+    else if (state.missing.includes('music')) this.setNote(w.noAudio)
+    else if (this.note.textContent === w.blocked || this.note.textContent === w.noAudio) this.setNote('')
     this.handsButton.hidden = !state.hands
     for (const row of this.handsFields) row.hidden = !state.hands
     const full = this.full
@@ -884,6 +894,7 @@ export class Controls {
     this.raf = requestAnimationFrame(this.frame)
     const player = this.player
     if (!player) return
+    this.showDownloads(player)
     const [begin, end] = [player.begin, player.end]
     const time = player.time
     if (!this.scrubbing) this.place(end > begin ? (time - begin) / (end - begin) : 0)
@@ -902,6 +913,18 @@ export class Controls {
         `t ${time.toFixed(3)}  ×${player.state.rate}\n` +
         (play ? `${play.good}/${play.ok}/${play.bad}  combo ${play.combo}  ${play.bpm.toFixed(0)} bpm` : '')
     }
+  }
+
+  private showDownloads(player: Player): void {
+    const { progress } = player
+    this.download.classList.toggle('on', progress !== null)
+    if (!progress) return
+    const done = progress.total > 0 ? progress.loaded / progress.total : 0
+    this.downloadLine.style.transform = `scaleX(${done})`
+    const text = `${this.words.loading} ${megabytes(progress.loaded)} / ${megabytes(progress.total)} MB`
+    if (text === this.downloadText.textContent) return
+    this.downloadText.textContent = text
+    this.download.setAttribute('aria-valuenow', String(Math.round(done * 100)))
   }
 
   private place(fraction: number): void {
