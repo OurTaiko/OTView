@@ -4,12 +4,12 @@
 // reference; `tests/play.test.ts` plays the same charts with the same presses through both and
 // compares every step.
 
-import type { BranchRoute, TaikoChart } from '../chart/chart'
-import * as canonical from '../chart/canonical'
-import * as lines from '../chart/lines'
-import * as parser from '../chart/parser'
-import { ShinuchiScoring } from '../chart/scoring'
-import * as songInfo from '../chart/songInfo'
+import type { BranchRoute, TaikoChart } from 'tjaparser/chart'
+import * as canonical from 'tjaparser/canonical'
+import * as lines from 'tjaparser/lines'
+import * as parser from 'tjaparser/parser'
+import { ShinuchiScoring } from 'tjaparser/scoring'
+import * as songInfo from 'tjaparser/songInfo'
 import { applyRecord, readRecord, type PlayRecord } from './record'
 import { PlaySession } from './session'
 

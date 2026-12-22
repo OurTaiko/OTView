@@ -3,6 +3,7 @@ import { cp, mkdir } from 'node:fs/promises'
 import { dirname, extname, join, normalize, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { defineConfig, type Plugin } from 'vite'
+import { tjaparser } from './tools/tjaparser'
 
 // The part of the skin the player draws is in this repository (skin/, which tools/sync-skin.mjs
 // fills). The rest is not: the stage, the fonts of the page here and the test songs are read from
@@ -99,6 +100,7 @@ function don3dDistribution(): Plugin {
 export default defineConfig(({ mode }) =>
   mode === 'lib'
     ? {
+        resolve: { alias: tjaparser },
         build: {
           target: 'es2022',
           outDir: 'lib',
@@ -116,7 +118,7 @@ export default defineConfig(({ mode }) =>
         base: './',
         plugins: [gameAssets(), don3dDistribution()],
         resolve: {
-          alias: { '@don3d': don3d },
+          alias: [...tjaparser, { find: '@don3d', replacement: don3d }],
           // The Don's sources live in OurTaikoNet's checkout: their `three` is this project's.
           dedupe: ['three'],
         },

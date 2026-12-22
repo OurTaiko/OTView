@@ -26,12 +26,12 @@ import {
   type ChartNote,
   type ChartTempo,
   type TaikoChart,
-} from '../chart/chart'
-import * as judgeShift from '../chart/judgeShift'
-import * as laneAlpha from '../chart/laneAlpha'
-import { compareTo, roundDigits, toI32 } from '../chart/number'
-import { TjaError } from '../chart/parser'
-import * as scoring from '../chart/scoring'
+} from 'tjaparser/chart'
+import * as judgeShift from 'tjaparser/judgeShift'
+import * as laneAlpha from 'tjaparser/laneAlpha'
+import { compareTo, roundDigits, toI32 } from 'tjaparser/number'
+import { TjaError } from 'tjaparser/parser'
+import * as scoring from 'tjaparser/scoring'
 import { SoulGauge } from './gauge'
 import type { PlayRecord } from './record'
 

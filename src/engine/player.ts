@@ -21,7 +21,7 @@
 // times rather than the screen's, and the same sounds mixed without being played.
 
 import { Application, Container } from 'pixi.js'
-import type { TaikoChart } from '../chart/chart'
+import type { TaikoChart } from 'tjaparser/chart'
 import type { Judged as PlayJudged } from '../play'
 import { Backdrop } from './backdrop'
 import { folderStage, publishedStage, type StageSource } from './stage-files'

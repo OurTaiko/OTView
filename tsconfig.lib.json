@@ -6,7 +6,10 @@
     "emitDeclarationOnly": true,
     "rootDir": "src",
     "outDir": "lib/types",
-    "paths": {}
+    "paths": {
+      "tjaparser": ["./lib/types/tjaparser/index.d.ts"],
+      "tjaparser/*": ["./lib/types/tjaparser/*.d.ts"]
+    }
   },
   "include": ["src/index.ts", "src/hands/index.ts", "src/vite-env.d.ts"]
 }

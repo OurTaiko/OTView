@@ -2,8 +2,8 @@
 // game's limits (`PlayRecord.FromJson`) and put back on a chart as `ChartModifiers.Apply(chart,
 // record)` does.
 
-import { NoteKind, type TaikoChart } from '../chart/chart'
-import * as moji from '../chart/moji'
+import { NoteKind, type TaikoChart } from 'tjaparser/chart'
+import * as moji from 'tjaparser/moji'
 
 const MAX_INPUTS = 100000
 const MAX_FLIPPED = 100000

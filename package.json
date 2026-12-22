@@ -32,10 +32,9 @@
     "sync:skin": "node tools/sync-skin.mjs",
     "build:person": "node tools/build-player-model.mjs",
     "check": "tsc --noEmit",
-    "reference": "sh tools/reference-chart.sh",
     "test": "vitest run",
     "build": "tsc --noEmit && vite build",
-    "build:lib": "vite build --mode lib && tsc -p tsconfig.lib.json",
+    "build:lib": "vite build --mode lib && node tools/build-types.mjs",
     "preview": "vite preview"
   },
   "dependencies": {

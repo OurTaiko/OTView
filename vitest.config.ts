@@ -1,7 +1,8 @@
 import { defineConfig } from 'vitest/config'
+import { tjaparser } from './tools/tjaparser'
 
-// The tests need none of the page's plugins or aliases (vite.config.ts): they read src/chart
-// and src/play alone.
+// The tests need none of the page's plugins (vite.config.ts), only the parser.
 export default defineConfig({
+  resolve: { alias: tjaparser },
   test: { include: ['tests/**/*.test.ts'] },
 })

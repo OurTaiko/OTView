@@ -3,9 +3,9 @@
 // precision as OpenTaiko does, the gauge a 0–100 value rounded to five decimals after each
 // judgment.
 
-import type { BranchRoute } from '../chart/chart'
-import { roundDigits } from '../chart/number'
-import { TjaError } from '../chart/parser'
+import type { BranchRoute } from 'tjaparser/chart'
+import { roundDigits } from 'tjaparser/number'
+import { TjaError } from 'tjaparser/parser'
 
 export const MAXIMUM_POINTS = 10000
 const POINTS_EPSILON = 1e-6

@@ -2,7 +2,7 @@
 // not there, and its sounds known ahead only when it is left to itself.
 
 import { describe, expect, it } from 'vitest'
-import { parse, type TaikoChart } from '../src/chart'
+import { parse, type TaikoChart } from 'tjaparser'
 import { Core, Judgment, type OutsidePlay } from '../src/engine/core'
 import { PlaySession } from '../src/play'
 

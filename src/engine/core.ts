@@ -1,4 +1,4 @@
-// A chart read (src/chart) and one play of it (src/play: the chart playing itself, or a recorded
+// A chart read (tjaparser) and one play of it (src/play: the chart playing itself, or a recorded
 // play) brought to any time. Nothing is drawn here. The player asks, once a frame, where the
 // notes are and how the play stands, and draws that; it asks once per chart for what will be
 // heard, and schedules it on the audio clock.
@@ -9,10 +9,10 @@
 //
 // A play can also be judged outside, by the page (`show`): the core then only asks it on.
 
-import { BranchRoute, NoteKind, type TaikoChart, isAdlib, isBalloon, isKa, isLong } from '../chart/chart'
-import * as lines from '../chart/lines'
-import * as scroll from '../chart/scroll'
-import * as songInfo from '../chart/songInfo'
+import { BranchRoute, NoteKind, type TaikoChart, isAdlib, isBalloon, isKa, isLong } from 'tjaparser/chart'
+import * as lines from 'tjaparser/lines'
+import * as scroll from 'tjaparser/scroll'
+import * as songInfo from 'tjaparser/songInfo'
 import { Face, type Judged as PlayJudged, Judgment, type Loaded, type PlaySession, type Side, load, loadRead, loadReplay, play } from '../play'
 
 export { Judgment }

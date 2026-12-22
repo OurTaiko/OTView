@@ -28,14 +28,14 @@
 
 | 部分 | 在哪里 | 做什么 |
 |---|---|---|
-| 读谱 | `src/chart/` | C# TJAParser（`Runtime/`）的 TypeScript 版：读行、解析、谱面模型、规范文本与内容哈希、真打配点、音符下的文字、轨道位置。播放用得到的部分；编辑器读谱时还能把问题和各处写在原文哪里告诉它（`recording.ts`），诊断、补全等在 OurTaikoEdit |
+| 读谱 | `external/TJAParser-TypeScript`（子模块） | [TJAParser-TypeScript](https://github.com/OurTaiko/TJAParser-TypeScript)：C# TJAParser 的 TypeScript 版，代码里叫 `tjaparser`。直接编译它的源码，发布的包里已经带上，使用方不用另装 |
 | 判定 | `src/play/` | 游戏 `PlaySession` 的 TypeScript 版：判定窗口、长音符、Kadon、Ad-Lib、地雷、分歧条件、真打计分、魂槽、练习起点、回放记录。回放要和游戏判得一样，所以整套都在 |
 | 引擎 | `src/engine/` | 不知道页面长什么样。`core.ts` 把一张谱和它的一次游玩带到任意时间；`player.ts` 把各样拼起来；`transport.ts` 是唯一的时钟（Web Audio）；`lane.ts`、`effects.ts` 画轨道和特效；`backdrop.ts`、`otanim.ts` 画背景与舞台（游戏的 `.otanim`）；`lyrics/` 读歌词文件并画歌词，`movie.ts` 放背景视频；`don.ts`、`don/` 决定咚做什么动作、站在哪，并把它的画布放进场景；咚本身不在这里，是页面传进来的（见下） |
 | 虚拟手元 | `src/hands/`、`src/engine/hands.ts` | 回放里每次击打由一个 3D 的人打出来（three.js）。`motion.ts` 由记录算出每只手的动作（单独的击打用手臂，连续交互时逐渐改用手腕；同一只手极快的两下认作滚奏、kd 或 dk，画成一次挥棒打两下，界线在 `ROLLS`），`drum.ts` 是鼓面和棒的位置，`person.ts` 是人（手臂、身体），`grip.ts` 是握棒，`cabinet.ts` 是机台，`art.ts` 是印在上面的图案，`shapes.ts` 是它用到的外形（看板沿着图案的边缘裁出来）；`engine/hands.ts` 把它的画布放进画面。包的另一个入口 `otview/hands` |
 | 控制条 | `src/ui/` | 控制条、设置、快捷键、手势、三种语言；全是盖在画布上的普通 HTML |
 | 包的入口 | `src/index.ts` | 包对外给的东西：`Player`、`Controls`、`wordsFor`、`Don` 等 |
 | 本仓库的页面 | `src/main.ts`、`src/page/`、`index.html` | 读地址参数、取谱面和音频、做一只咚传给播放器。不进包 |
-| 对照 | `tests/`、`reference/play/`、`tools/reference-chart.sh` | 和 C# 比（见下） |
+| 对照 | `tests/`、`reference/play/` | 判定和 C# 比（见下） |
 
 几条要点：
 
@@ -122,6 +122,10 @@
 本仓库的页面（`pnpm dev`、`pnpm build`、`pnpm check`）还要旁边 OurTaikoNet 的检出：页面的咚读的是
 `../OurTaikoNet/web/src/kit/don3d`（`OURTAIKO_DON3D` 可改），并且要是带 `externalClock` 的版本。包（`pnpm build:lib`）
 不需要它。
+
+```bash
+git submodule update --init
+```
 
 ```bash
 pnpm install
@@ -248,26 +252,19 @@ release 上。同一个版本号不要重发：使用方的锁文件记着文件
 
 ## 与 C# 对照
 
-读谱和判定都以 C# 为准。对照需要 .NET SDK 10，以及旁边的 `../TJAParser`（`TJAPARSER_CSHARP`／`TJAPARSER` 可改）和 `../OurTaikoPlay`
+读谱和判定都以 C# 为准。读谱的对照在 TJAParser-TypeScript 自己的仓库里（`compare.sh`），这里只对照判定。需要 .NET SDK 10，以及旁边的 `../TJAParser`（`TJAPARSER` 可改）和 `../OurTaikoPlay`
 （`OURTAIKOPLAY` 可改）检出；只读它们的源码，构建产物都落在本仓库的 `reference/`（不进仓库）。
-
-```bash
-pnpm reference
-```
 
 ```bash
 pnpm test
 ```
 
-- **读谱**（`tests/chart.test.ts`）：`pnpm reference` 让 C# TJAParser 自带的参考程序写出它的合成谱库（640 个文件）和每个谱块读出来的东西
-  （内容哈希——盖住整份规范文本——、配点、每个音符的文字、每个长音符的精确计分时长），再加上 `tests/chart-cases/` 里 JavaScript 和 .NET
-  容易分岔的角落、游戏的测试歌曲；TypeScript 读同样的文件，必须写出同样的行。没跑过 `pnpm reference` 时这一项跳过。
 - **判定**（`tests/play.test.ts`）：生成 400 张谱面（各种音符、分歧、`#SECTION`、`#LEVELHOLD`、GOGO、`#JPOSSCROLL`、`#LANE_ALPHA`）加几十张手写的，
   用自动演奏、生成的击打、练习起点、几种倍速和回放记录，同时喂给 `src/play` 和游戏的 C# `PlaySession`（`reference/play/` 是个小 C# 程序，
   直接编译游戏 `Runtime/Core` 和 TJAParser 的源码，一次跑完全部），每一步比较全部状态和判出来的东西；另外逐项比较读出来的谱面、
   回放记录的读取和魂槽。不一致时把那张谱留在 `reference/out/play/`。
 
-**游戏的 `Runtime/Core` 或 TJAParser 改了判定或读谱结果时，这里要跟着改，并重跑这两项。**
+**游戏的 `Runtime/Core` 改了判定时，这里要跟着改并重跑这一项；TJAParser 改了读谱结果时，先改 TJAParser-TypeScript，再把这里的子模块移过去，同样重跑。**
 
 ## 还没有的
 
