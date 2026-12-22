@@ -1,6 +1,7 @@
-// What an editor's read of a block keeps beyond the chart (src/editor): every problem where it
+// What an editor's read of a block keeps beyond the chart: every problem where it
 // is, and where each part of the chart is written. The parser (`parser.ts`) tells a `Recorder`
-// as it reads; a read for play has none.
+// as it reads; a read for play has none. What is made of it (diagnostics, completion …) is the
+// editor's (OurTaikoEdit's `src/tja/analysis`).
 
 import type { BranchRoute, ChartNote, NoteKind, ScrollMode } from './chart'
 import type { LineSource } from './lines'

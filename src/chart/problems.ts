@@ -2,7 +2,7 @@
 // `Runtime/TjaDiagnostic.cs`, a stable code and the English message for each, with {0}, {1} for
 // its variable parts. A read for play throws the errors and keeps the warnings' texts; an
 // editor's read (`recording.ts`) notes each with where it is. The editor's own checks (TJA3xxx)
-// are in src/editor/tjaDiagnostic.ts.
+// are its own (OurTaikoEdit's `src/tja/analysis`).
 
 /**
  * `error`: the block cannot be played as written (`parse` throws). `warning`: read with

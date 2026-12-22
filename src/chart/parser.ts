@@ -1,6 +1,6 @@
 // The parser: TJAParser's `Runtime/TjaParser.cs`, statement by statement, so that the chart and
 // its canonical text come out the same. One parser for both reads: for play (`parse`) an error
-// stops it, as in C#; for an editor (`record`, behind src/editor's `analyze`) it tells a
+// stops it, as in C#; for an editor (`record`) it tells a
 // `Recorder` every problem and where each part of the chart is written, and reads on past errors
 // as each one's recovery says. Problems are worded as the C# words them (`problems.ts`).
 
