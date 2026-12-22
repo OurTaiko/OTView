@@ -93,13 +93,13 @@
   `otview/play` 的 `PlaySession` 判，再交给 `player.showPlay()` 显示：时钟、画面、声音和结束动画与自动演奏、回放相同，
   判定从哪来播放器不知道。`player.timeAt(event.timeStamp)` 是「那一刻耳朵里听到哪了」，和这一帧什么时候画无关。
 - **所有时间都是同一个时间。** `player.time`、`seek`、`showPlay` 用的秒和读出来的音符的 `time` 一样，从歌曲开头算，没有另外的偏移。
-  `setLead` 是谱面比歌晚多少，`setLatency` 是声音实际传到耳朵还要多久（蓝牙耳机）：只让画面和判定等一等耳朵，不改这个时间的含义。
+  `setLead` 是谱面比歌晚多少，不改这个时间的含义。声音传到耳朵的延迟按浏览器报告的自动扣掉，画面和判定都等它。
 - **歌词和谱面自己的背景是画面的一部分**，所以导出的视频里也有。歌词读 LRC（含逐字）、SRT、VTT 和 ASS／SSA（位置、对齐、颜色、
   逐字、淡入淡出，不管字体、粗体、旋转、裁切、变形动画和矢量图），几个文件可以一起显示。谱面自己的背景在舞台下面的一层，
   和游戏一样只取一个：有视频（`BGMOVIE`）就是视频，代替整个舞台；没有或放不了就是图片（`BGIMAGE`，PNG、JPEG、WebP），等比铺满画面，
   只代替舞台的头部和场景，舞者、底栏、观众画在它上面；都没有就是舞台。视频由浏览器自己解码（一个静音的 `<video>`），
   播放时微调它的速度跟着音频时钟，偏得多才跳转；导出时逐帧取准确的那一帧。有背景视频时轨道的底色透出 60%。用不了的文件
-  `setBackdrop` 在 `refused` 里说。
+  由 `setBackdrop` 返回。
 - 倍速会连音高一起变（Web Audio 的缓冲播放就是这样）。
 - 回放记录里的游玩选项（流速、镜像等）按记录应用；页面的倍速只是观看速度，不改判定。
 
@@ -194,7 +194,7 @@ player.setNameplate(plate)
 const video = await player.exportVideo({ fps: 60, onProgress: (done) => {}, signal }) // { blob, type, extension, duration }
 ```
 
-`exportVideo` 还可以给 `from`（从谱面的哪个时间开始，不给就是整局）和 `sounds`（视频里要不要鼓声等音效）。
+`exportVideo` 还可以给 `sounds`（视频里要不要鼓声等音效）。
 
 ### 给编辑器用
 
@@ -209,11 +209,10 @@ await player.replace({ text, course: 'Oni', scene: 'miku', read })
 
 await player.setMusic(song) // 歌曲文件的字节，或页面已经解好的 AudioBuffer
 await player.setHitSounds({ don, ka }) // 换掉皮肤的咚和咔（文件的字节），null 换回来；读不了时返回 false
-player.setLatency(120) // 毫秒，浏览器不知道的那部分延迟
 
 const refused = player.setLyrics([{ name: 'song.lrc', text }]) // 返回用不了的文件名；null 是不要歌词
-// 谱面自己的背景：视频从谱面的 1.5 秒开始，没有视频时用图片；null 是只有舞台
-const { shown, refused } = await player.setBackdrop({ movie: { file, offset: 1.5, laneOpacity: 0.4 }, picture })
+// 谱面自己的背景：视频从谱面的 1.5 秒开始，没有视频时用图片；null 是只有舞台。返回用不了的（'movie'、'picture'）
+const unusable = await player.setBackdrop({ movie: { file, offset: 1.5, laneOpacity: 0.4 }, picture })
 
 player.showPlay(play, 42) // 显示页面自己判的一局（OutsidePlay），停在 42 秒；null 是换回谱面自己演奏
 player.showPress({ ka: false, right: false }, judged) // 那一局里打了一下、判出了什么

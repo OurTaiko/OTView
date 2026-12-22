@@ -65,7 +65,6 @@ export class Transport {
   private shownAt = 0
   private speed = 1
   private lead = 0
-  private latency = 0
   private volumes: Volumes = { master: 1, music: 1, effects: 1 }
   private effectsOn = true
 
@@ -187,14 +186,6 @@ export class Transport {
     if (this.running) this.move(this.time)
   }
 
-  /**
-   * Seconds the sound takes to be heard beyond what the browser says it does (a wireless
-   * headphone): the time told is that much earlier, so what is shown waits for the ear.
-   */
-  setLatency(seconds: number): void {
-    this.latency = seconds
-  }
-
   /** The chart time at a reading of the page's clock (an event's `timeStamp`, in ms), as the ear had it then. */
   timeAt(stamp: number): number {
     if (!this.running) return this.place
@@ -220,7 +211,7 @@ export class Transport {
   get time(): number {
     if (!this.running) return this.place
     const now = performance.now() / 1000
-    const wanted = Math.max(this.place + (this.heard() - this.latency - this.anchor) * this.speed, this.place)
+    const wanted = Math.max(this.place + (this.heard() - this.anchor) * this.speed, this.place)
     // Between two frames the page's clock carries it; the audio's reading, which comes in
     // steps, only pulls it a little. Far apart (the tab slept), it is set.
     let shown = this.shown + (now - this.shownAt) * this.speed

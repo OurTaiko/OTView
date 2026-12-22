@@ -125,9 +125,6 @@ export type ChartBackdrop = {
   picture?: Blob | null
 }
 
-/** What is shown of a chart's own background, and what of it could not be: a movie the browser does not play, a picture that is none. */
-export type BackdropShown = { shown: 'movie' | 'picture' | 'stage'; refused: ('movie' | 'picture')[] }
-
 /** The drum's two sounds, each an audio file's bytes (kept as they are: a copy is read). */
 export type HitSounds = { don: ArrayBuffer; ka: ArrayBuffer }
 
@@ -168,8 +165,6 @@ export type VideoOptions = {
   height?: number
   /** Frames a second; 60 if left out. */
   fps?: number
-  /** The chart time it begins at, the play standing there as after a seek; the play's beginning if left out. */
-  from?: number
   /** Whether the drum and the play's other sounds are in it; as they are heard now if left out. */
   sounds?: boolean
   /** How far it has come, 0–1, after each frame. */
@@ -433,7 +428,7 @@ export class Player {
     }
   }
 
-  /** Chart time now: seconds from the song's start, as a note's time, whatever the lead and the latency. */
+  /** Chart time now: seconds from the song's start, as a note's time, whatever the lead. */
   get time(): number {
     return this.transport.time
   }
@@ -770,14 +765,6 @@ export class Player {
     this.transport.setLead(ms / 1000)
   }
 
-  /**
-   * Milliseconds more than the browser knows of until a sound is heard (a wireless headphone):
-   * everything shown, and what a press is judged at, waits as much for the ear.
-   */
-  setLatency(ms: number): void {
-    this.transport.setLatency(ms / 1000)
-  }
-
   /** How much of the picture is shown (Framing). A video always has all of it. */
   setFraming(framing: Framing): void {
     this.framing = framing
@@ -822,23 +809,23 @@ export class Player {
 
   /**
    * The chart's own background (ChartBackdrop), or null for the stage alone. Resolves once it is
-   * there, with which it is. The picture is only read where there is no movie to show.
+   * there, with what of it could not be used: a movie the browser does not play, a picture that is
+   * none. The picture is only read where there is no movie to show.
    */
-  async setBackdrop(backdrop: ChartBackdrop | null): Promise<BackdropShown> {
+  async setBackdrop(backdrop: ChartBackdrop | null): Promise<(keyof ChartBackdrop)[]> {
     const asked = ++this.backdropAsked
-    const refused: BackdropShown['refused'] = []
-    const refuse = (kind: 'movie' | 'picture') => () => {
+    const refused: (keyof ChartBackdrop)[] = []
+    const refuse = (kind: keyof ChartBackdrop) => () => {
       refused.push(kind)
       return null
     }
     const { movie: film, picture: image } = backdrop ?? {}
     const movie = film ? await MovieFigure.open(film, () => this.redraw()).catch(refuse('movie')) : null
     const picture = image && !movie ? await PictureFigure.open(image).catch(refuse('picture')) : null
-    const shown = movie ? 'movie' : picture ? 'picture' : 'stage'
     if (this.destroyed || asked !== this.backdropAsked) {
       movie?.destroy()
       picture?.destroy()
-      return { shown, refused }
+      return refused
     }
     this.movie?.destroy()
     this.picture?.destroy()
@@ -847,7 +834,7 @@ export class Player {
     const figure = movie ?? picture
     if (figure) this.chartLayer.addChild(figure.view)
     this.showStage()
-    return { shown, refused }
+    return refused
   }
 
   /** The stage or the Don shown or not. A stage that is not seen when the chart is opened is only fetched once it is. */
@@ -1003,7 +990,7 @@ export class Player {
   }
 
   /**
-   * A video of the whole play, from its beginning (or `from`) to its end at the rate it is set to,
+   * A video of the whole play, from its beginning to its end at the rate it is set to,
    * as the picture shows it (the stage or the chart's own background, the Don, the nameplate and the lyrics as they
    * are set now, whatever the framing) and with what would be heard (the volumes and the offset as
    * set now, the drum in it or not as `sounds` says; nothing muted). It is drawn frame by frame,
@@ -1022,8 +1009,7 @@ export class Player {
     const fps = options.fps ?? 60
     const { signal, onProgress } = options
     const rate = this.transport.rate
-    const to = this.end
-    const from = Math.min(Math.max(options.from ?? core.info.begin, core.info.begin), to)
+    const { begin: from, end: to } = this
     const stood = this.transport.time
     this.pause()
     this.exporting = true
