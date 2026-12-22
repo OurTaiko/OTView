@@ -127,7 +127,7 @@ export class RankBadge {
 
   constructor(
     private readonly skin: Skin,
-    private readonly kiwami: number,
+    private kiwami: number,
   ) {}
 
   /** Fetches the clip and the icons, once. */
@@ -151,6 +151,13 @@ export class RankBadge {
   reset(score: number): void {
     this.rank = scoreRank(score, this.kiwami)
     this.since = Number.NEGATIVE_INFINITY
+  }
+
+  /** The chart was replaced under the play: its score's rank against another line, a badge that is up left as it is. */
+  rebase(kiwami: number, score: number): void {
+    this.kiwami = kiwami
+    const rank = scoreRank(score, kiwami)
+    if (rank !== this.rank) this.reset(score)
   }
 
   /** The score as the play goes on: another rank is shown from `now`. */

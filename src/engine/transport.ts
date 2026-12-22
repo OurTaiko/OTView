@@ -11,6 +11,9 @@
 // The cut is sudden, as the game's: BASSmix would ramp a rewound sample in, but skips that when the
 // sound begins below -42 dB, which every sound of the skin does, and it never ramps the old one out.
 //
+// A live play's presses are not known ahead: they are heard at once (strike), and the time of one is
+// the event's own reading of the page's clock, laid on the audio's (timeAt).
+//
 // Muted (a test run, or no audio at all), nothing is heard and the clock is the page's own.
 
 import type { Sound } from './core'
@@ -45,7 +48,7 @@ export class Transport {
   private fade: [number, number] | null = null
   private sounds: Sound[] = []
   private readonly buffers = new Map<number, AudioBuffer>()
-  private scheduled: AudioBufferSourceNode[] = []
+  private scheduled: { node: AudioBufferSourceNode; sound: number; at: number }[] = []
   /** The last voice of each sound, which the next of that sound cuts off. */
   private readonly voices = new Map<number, AudioBufferSourceNode>()
   private next = 0
@@ -61,6 +64,7 @@ export class Transport {
   private shownAt = 0
   private speed = 1
   private lead = 0
+  private latency = 0
   private volumes: Volumes = { master: 1, music: 1, effects: 1 }
   private effectsOn = true
 
@@ -116,11 +120,28 @@ export class Transport {
   /** What the play makes heard, in order of time, and each sound's buffer by its number. */
   setSounds(sounds: Sound[]): void {
     this.sounds = sounds
-    if (this.running) this.move(this.time)
+    if (!this.running || !this.context) return
+    // The song plays on: only what was handed over and has not begun yet is taken back.
+    const now = this.context.currentTime
+    for (const planned of this.scheduled.filter(({ at }) => at > now)) {
+      planned.node.onended = null
+      planned.node.stop()
+      planned.node.disconnect()
+      if (this.voices.get(planned.sound) === planned.node) this.voices.delete(planned.sound)
+    }
+    this.scheduled = this.scheduled.filter(({ at }) => at <= now)
+    this.next = this.firstFrom(this.place + (now - this.anchor) * this.speed)
+    this.schedule()
   }
 
   setBuffer(sound: number, buffer: AudioBuffer): void {
     this.buffers.set(sound, buffer)
+  }
+
+  /** A sound now, as soon as the audio can have it: a press of a live play. */
+  strike(sound: number): void {
+    const buffer = this.buffers.get(sound)
+    if (this.context && buffer) this.sing(this.context, sound, buffer, this.context.currentTime)
   }
 
   setVolumes(volumes: Partial<Volumes>, effectsOn = this.effectsOn): void {
@@ -135,7 +156,12 @@ export class Transport {
   /** The song fades out from chart time `from` to `to` (the ending's), and is silent after. */
   setFade(from: number, to: number): void {
     this.fade = to > from ? [from, to] : null
-    if (this.running) this.move(this.time)
+    if (!this.running || !this.context || !this.musicFade) return
+    const { gain } = this.musicFade
+    const at = Math.max(this.context.currentTime, this.anchor)
+    gain.cancelScheduledValues(0)
+    if (this.fade) this.shapeFade(gain, at, this.place + (at - this.anchor) * this.speed, this.speed)
+    else gain.setValueAtTime(1, at)
   }
 
   /**
@@ -160,6 +186,20 @@ export class Transport {
     if (this.running) this.move(this.time)
   }
 
+  /**
+   * Seconds the sound takes to be heard beyond what the browser says it does (a wireless
+   * headphone): the time told is that much earlier, so what is shown waits for the ear.
+   */
+  setLatency(seconds: number): void {
+    this.latency = seconds
+  }
+
+  /** The chart time at a reading of the page's clock (an event's `timeStamp`, in ms), as the ear had it then. */
+  timeAt(stamp: number): number {
+    if (!this.running) return this.place
+    return Math.max(this.time + ((Math.min(stamp, performance.now()) - performance.now()) / 1000) * this.speed, this.place)
+  }
+
   /** The reading of the clock sounds are scheduled on. */
   private clock(): number {
     return this.context ? this.context.currentTime : performance.now() / 1000
@@ -179,7 +219,7 @@ export class Transport {
   get time(): number {
     if (!this.running) return this.place
     const now = performance.now() / 1000
-    const wanted = Math.max(this.place + (this.heard() - this.anchor) * this.speed, this.place)
+    const wanted = Math.max(this.place + (this.heard() - this.latency - this.anchor) * this.speed, this.place)
     // Between two frames the page's clock carries it; the audio's reading, which comes in
     // steps, only pulls it a little. Far apart (the tab slept), it is set.
     let shown = this.shown + (now - this.shownAt) * this.speed
@@ -279,28 +319,35 @@ export class Transport {
       const buffer = this.buffers.get(sound)
       const when = this.anchor + (time - this.place) / this.speed
       if (!buffer || when < now) continue
-      const node = context.createBufferSource()
-      node.buffer = buffer
-      node.connect(this.effectsGain)
-      const before = this.voices.get(sound)
-      if (before) cut(before, when)
-      node.start(when)
-      this.voices.set(sound, node)
-      this.scheduled.push(node)
-      node.onended = () => {
-        const at = this.scheduled.indexOf(node)
-        if (at >= 0) this.scheduled.splice(at, 1)
-        if (this.voices.get(sound) === node) this.voices.delete(sound)
-      }
+      this.sing(context, sound, buffer, when)
+    }
+  }
+
+  /** A sound at audio time `at`, cutting off the last of its kind. */
+  private sing(context: AudioContext, sound: number, buffer: AudioBuffer, at: number): void {
+    if (!this.effectsGain) return
+    const node = context.createBufferSource()
+    node.buffer = buffer
+    node.connect(this.effectsGain)
+    const before = this.voices.get(sound)
+    if (before) cut(before, at)
+    node.start(at)
+    this.voices.set(sound, node)
+    const planned = { node, sound, at }
+    this.scheduled.push(planned)
+    node.onended = () => {
+      const index = this.scheduled.indexOf(planned)
+      if (index >= 0) this.scheduled.splice(index, 1)
+      if (this.voices.get(sound) === node) this.voices.delete(sound)
     }
   }
 
   /**
    * Everything heard from chart time `from` to `to` at `rate`, mixed as the speakers would have
-   * it (the volumes and the lead as they are now), without playing it: a video's sound. Null
-   * with no audio at all.
+   * it (the volumes and the lead as they are now, the drum on or off as said), without playing it:
+   * a video's sound. Null with no audio at all.
    */
-  async render(from: number, to: number, rate = 1, sampleRate = 48000): Promise<AudioBuffer | null> {
+  async render(from: number, to: number, rate = 1, effectsOn = this.effectsOn, sampleRate = 48000): Promise<AudioBuffer | null> {
     if (!this.context || !(to > from) || !(rate > 0)) return null
     const length = Math.ceil(((to - from) / rate) * sampleRate)
     const offline = new OfflineAudioContext({ numberOfChannels: 2, length, sampleRate })
@@ -309,7 +356,7 @@ export class Transport {
     const effects = offline.createGain()
     master.gain.value = this.volumes.master
     music.gain.value = this.volumes.music
-    effects.gain.value = this.effectsOn ? this.volumes.effects : 0
+    effects.gain.value = effectsOn ? this.volumes.effects : 0
     music.connect(master)
     effects.connect(master)
     master.connect(offline.destination)
@@ -348,7 +395,7 @@ export class Transport {
   private silence(): void {
     if (this.timer !== null) window.clearInterval(this.timer)
     this.timer = null
-    for (const node of [this.musicNode, ...this.scheduled]) {
+    for (const node of [this.musicNode, ...this.scheduled.map(({ node }) => node)]) {
       if (!node) continue
       node.onended = null
       try {

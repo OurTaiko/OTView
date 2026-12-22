@@ -1,7 +1,8 @@
 # OTView
 
 太鼓谱面的**网页播放器**：像视频播放器那样，给它谱面和音频的地址就播，有回放记录就播那次游玩；自带进度条、倍速和设置，
-背景、舞台、3D 咚和小伙伴都有，回放还能看虚拟手元（一个 3D 的人在机台前按记录打鼓），也能把整局导出成视频文件。不接入游玩（不能敲），也不走 Unity 播放器（`OurTaikoView_Web`）那套 `ourtaiko-view` 协议。
+背景、舞台、3D 咚和小伙伴都有，回放还能看虚拟手元（一个 3D 的人在机台前按记录打鼓），也能把整局导出成视频文件。播放器自己的控制条只播放、不能敲；把它放进谱面编辑器的页面还可以改着谱面播、接按键试玩、
+放歌词和背景视频（见「给编辑器用」）。不走 Unity 播放器（`OurTaikoView_Web`）那套 `ourtaiko-view` 协议。
 
 两种用法：
 
@@ -27,9 +28,10 @@
 
 | 部分 | 在哪里 | 做什么 |
 |---|---|---|
-| 读谱 | `src/chart/` | C# TJAParser（`Runtime/`）的 TypeScript 版：读行、解析、谱面模型、规范文本与内容哈希、真打配点、音符下的文字、轨道位置。只有播放用得到的部分，没有编辑器那一侧 |
+| 读谱 | `src/chart/` | C# TJAParser（`Runtime/`）的 TypeScript 版：读行、解析、谱面模型、规范文本与内容哈希、真打配点、音符下的文字、轨道位置。播放用得到的部分 |
+| 读谱的编辑器一侧 | `src/editor/` | TJAParser 给编辑器用的部分的 TypeScript 版：语法、诊断、补全、格式化等。播放器不用它 |
 | 判定 | `src/play/` | 游戏 `PlaySession` 的 TypeScript 版：判定窗口、长音符、Kadon、Ad-Lib、地雷、分歧条件、真打计分、魂槽、练习起点、回放记录。回放要和游戏判得一样，所以整套都在 |
-| 引擎 | `src/engine/` | 不知道页面长什么样。`core.ts` 把一张谱和它的一次游玩带到任意时间；`player.ts` 把各样拼起来；`transport.ts` 是唯一的时钟（Web Audio）；`lane.ts`、`effects.ts` 画轨道和特效；`backdrop.ts`、`otanim.ts` 画背景与舞台（游戏的 `.otanim`）；`don.ts`、`don/` 决定咚做什么动作、站在哪，并把它的画布放进场景；咚本身不在这里，是页面传进来的（见下） |
+| 引擎 | `src/engine/` | 不知道页面长什么样。`core.ts` 把一张谱和它的一次游玩带到任意时间；`player.ts` 把各样拼起来；`transport.ts` 是唯一的时钟（Web Audio）；`lane.ts`、`effects.ts` 画轨道和特效；`backdrop.ts`、`otanim.ts` 画背景与舞台（游戏的 `.otanim`）；`lyrics/` 读歌词文件并画歌词，`movie.ts` 放背景视频；`don.ts`、`don/` 决定咚做什么动作、站在哪，并把它的画布放进场景；咚本身不在这里，是页面传进来的（见下） |
 | 虚拟手元 | `src/hands/`、`src/engine/hands.ts` | 回放里每次击打由一个 3D 的人打出来（three.js）。`motion.ts` 由记录算出每只手的动作（单独的击打用手臂，连续交互时逐渐改用手腕；同一只手极快的两下认作滚奏、kd 或 dk，画成一次挥棒打两下，界线在 `ROLLS`），`drum.ts` 是鼓面和棒的位置，`person.ts` 是人（手臂、身体），`grip.ts` 是握棒，`cabinet.ts` 是机台，`art.ts` 是印在上面的图案，`shapes.ts` 是它用到的外形（看板沿着图案的边缘裁出来）；`engine/hands.ts` 把它的画布放进画面。包的另一个入口 `otview/hands` |
 | 控制条 | `src/ui/` | 控制条、设置、快捷键、手势、三种语言；全是盖在画布上的普通 HTML |
 | 包的入口 | `src/index.ts` | 包对外给的东西：`Player`、`Controls`、`wordsFor`、`Don` 等 |
@@ -85,6 +87,18 @@
 - **全屏**：浏览器给就用真的全屏，手机上再请它转成横屏；不给（iPhone 的 Safari）就铺满窗口，竖着拿的手机上画面转 90 度。
 - **Ogg 解不了的浏览器有备用解码器。** Safari 的 `decodeAudioData` 不一定读得了 Ogg Vorbis，皮肤的声音和多数歌都是这个格式；失败时才去取
   WebAssembly 的 libvorbis（`src/engine/decode.ts`，约 70 KB），解出来和别的浏览器自带的逐采样一致，歌曲在 Worker 里解。
+- **换谱面不等于重新打开。** `player.replace()` 用改过的文字（或同一首的另一难度）接替正在放的谱面：时间、播放与否、歌曲、舞台、
+  咚、倍速、固定的分歧都不动，新的一局静默判到现在这个时间再画下一帧，音频时钟不停，所以边放边改不跳也不闪。
+  读不了的谱面抛出读谱器的话，画面留着原来的。1200 个音符的谱面在本机 Chromium 里约 15 毫秒。
+- **试玩按按键的时间判，不按画面。** `player.hit(press, event.timeStamp)` 把事件的时间换算到音频时钟上，问的是「按下那一刻耳朵里
+  听到哪了」，和这一帧什么时候画无关。判定、分歧、分数、魂槽和回放是同一个 `PlaySession`，结束时放同样的结束动画。
+  打开「自动」时由谱面自己接着打，随时可以换回手打。
+- **所有时间都是同一个时间。** `player.time`、`seek`、`startPlay({ from })` 用的秒和读出来的音符的 `time` 一样，从歌曲开头算，没有另外的偏移。
+  `setLead` 是谱面比歌晚多少，`setLatency` 是声音实际传到耳朵还要多久（蓝牙耳机）：只让画面和判定等一等耳朵，不改这个时间的含义。
+- **歌词和背景视频是画面的一部分**，所以导出的视频里也有。歌词读 LRC（含逐字）、SRT、VTT 和 ASS／SSA（位置、对齐、颜色、
+  逐字、淡入淡出，不管字体、粗体、旋转、裁切、变形动画和矢量图），几个文件可以一起显示。背景视频占舞台的位置，由浏览器自己解码（一个静音的 `<video>`），
+  播放时微调它的速度跟着音频时钟，偏得多才跳转；导出时逐帧取准确的那一帧。有背景视频时轨道的底色透出 60%。浏览器放不了的格式
+  `setMovie` 返回 `false`，显示舞台。
 - 倍速会连音高一起变（Web Audio 的缓冲播放就是这样）。
 - 回放记录里的游玩选项（流速、镜像等）按记录应用；页面的倍速只是观看速度，不改判定。
 
@@ -104,6 +118,8 @@
 每次 `player.open()` 按游戏单人模式分别随机抽取七个舞台部件，舞者按组抽取。暂停、跳转和重播沿用当前组合。
 发布布局从 `stage/bundle/2/catalog.json` 读随机池，以 `stage/otanim/index.json` 核对可用文件。
 散装布局读 `stage/catalog.json`，游戏自带的目录只有一套普通舞台。缺少目录时沿用 `common_0`。
+谱面指定了背景（`Chart.scene`，谱面里的 `SCENEPRESET`）而目录里有这个名字时用它的那一套，没有就照旧随机。
+打开谱面时舞台是隐藏的，就等到要显示时才下载。
 本仓库的页面（`pnpm dev`、`pnpm build`、`pnpm check`）还要旁边 OurTaikoNet 的检出：页面的咚读的是
 `../OurTaikoNet/web/src/kit/don3d`（`OURTAIKO_DON3D` 可改），并且要是带 `externalClock` 的版本。包（`pnpm build:lib`）
 不需要它。
@@ -173,6 +189,41 @@ player.setNameplate(plate)
 const video = await player.exportVideo({ fps: 60, onProgress: (done) => {}, signal }) // { blob, type, extension, duration }
 ```
 
+`exportVideo` 还可以给 `from`（从谱面的哪个时间开始，不给就是整局）和 `sounds`（视频里要不要鼓声等音效）。
+
+### 给编辑器用
+
+都是可选的，不调就和原来一样；控制条不会用到它们。OurTaikoEdit 的轨道预览、试玩和导出是这样用的：
+
+```ts
+player.setFraming('lane') // 只显示轨道那一条；'whole' 是整个画面。导出的视频总是整个画面
+player.setBackground(0x151110) // 没有舞台的地方的颜色，null 是游戏的红色
+
+// 改了文字就换；抛错时画面不变。页面已经读过这个谱块的话把它放在 read 里，就不再读一遍文字
+await player.replace({ text, course: 'Oni', scene: 'miku', read })
+player.noteAt(event.clientX, event.clientY) // 点到的音符是谱面里的第几个，没有就是 null
+
+await player.setMusic(song) // 歌曲文件的字节，或页面已经解好的 AudioBuffer
+await player.setHitSounds({ don, ka }) // 换掉皮肤的咚和咔（文件的字节），null 换回来；读不了时返回 false
+player.setLatency(120) // 毫秒，浏览器不知道的那部分延迟
+
+const refused = player.setLyrics([{ name: 'song.lrc', text }]) // 返回用不了的文件名；null 是不要歌词
+const shown = await player.setMovie({ file, offset: 1.5, laneOpacity: 0.4 }) // 视频从谱面的 1.5 秒开始；null 是换回舞台
+
+player.startPlay({ from: 42 }) // 试玩：从 42 秒的音符起算，提前两秒开始；不给 from 就是整局
+addEventListener('keydown', (event) => {
+  if (!event.repeat && event.code === 'KeyF') player.hit({ ka: false, right: false }, event.timeStamp)
+})
+player.setAuto(true) // 让谱面自己接着打
+player.restartPlay()
+player.endPlay() // 回到试玩之前的地方
+```
+
+试玩时 `player.state.live` 不是 `null`，暂停和继续还是 `pause()`、`start()`；`player.play` 是当前的分数、连击和判定，
+最后一个音符结束后 `player.state.result` 是整局的结果。能读的歌词格式在 `lyricExtensions`。
+页面自己要解 Ogg（比如画波形）时可以用播放器的备用解码器：`isOgg(bytes)`、`decodeOgg(bytes)`。
+页面设了 CSP 的话，背景视频要 `media-src blob:`。
+
 回放的虚拟手元是另一个入口 `otview/hands`，要 three.js（可选的 peer 依赖，0.186 起），第一次要显示时才去取：
 
 ```ts
@@ -226,7 +277,8 @@ pnpm test
 ## 还没有的
 
 - 咚的动作只有网站动作文件里的 52 个；游戏后来加的（彩球等）和动作自带的表情，要等网站那边换上新的动作文件并读表情轨。
-- 歌词、背景视频（`BGMOVIE`）、双人谱面的 2P 一侧（虚拟手元也总是站在 1P 的鼓前）。
+- 谱面里写的 `BGMOVIE`、`LYRICS` 播放器不会自己去取文件，由页面取来交给它；网站还没有接。
+- 双人谱面的 2P 一侧（虚拟手元也总是站在 1P 的鼓前）。
 
 ## 许可
 

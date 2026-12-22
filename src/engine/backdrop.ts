@@ -6,7 +6,7 @@
 
 import { Container, ImageSource, Mesh, MeshGeometry, Rectangle, Sprite, Texture } from 'pixi.js'
 import { type Clip, type Otanim, type Playhead, frameAt, framesOf, readOtanim } from './otanim'
-import type { StageChoice, StageSource } from './stage-files'
+import { type StageChoice, type StageSource, type TroupeKind, troupeFiles } from './stage-files'
 import type { Rect } from './painter'
 
 /** What the stage follows of the play. */
@@ -30,10 +30,12 @@ const DANCERS = 3
 const CLEAR = 8
 const CROWD = 9
 const THROWN = 10
-const FILES = 11
+/** The characters a chart's own backdrop brings out at each judgment, in the band over the lane. */
+const CHIBI = 11
+const FILES = 12
 
 /** Back to front. */
-const ORDER = [HEADER, SCENE, CLEAR, THROWN, DANCERS, DANCERS + 1, DANCERS + 2, DANCERS + 3, DANCERS + 4, FOOTER, CROWD]
+const ORDER = [HEADER, CHIBI, SCENE, CLEAR, THROWN, DANCERS, DANCERS + 1, DANCERS + 2, DANCERS + 3, DANCERS + 4, FOOTER, CROWD]
 
 const UPPER: Rect = { x: 0, y: 0, w: 1920, h: 276 }
 const LOWER: Rect = { x: 0, y: 540, w: 1920, h: 540 }
@@ -46,11 +48,11 @@ const DARK = 0.55
 function filesOf(choice: StageChoice): [number, string][] {
   const files: [number, string][] = []
   for (const [slot, part] of [[HEADER, 'header'], [SCENE, 'scene'], [FOOTER, 'footer'],
-    [CLEAR, 'clear'], [CROWD, 'crowd'], [THROWN, 'renda']] as const) {
+    [CLEAR, 'clear'], [CROWD, 'crowd'], [THROWN, 'renda'], [CHIBI, 'chibi']] as const) {
     if (choice[part]) files.push([slot, `${part}/${choice[part]}`])
   }
   if (choice.dancers) {
-    for (let i = 0; i < 5; i++) files.push([DANCERS + i, `dancers/${choice.dancers}_${i}`])
+    troupeFiles(choice.dancers, choice.troupe).forEach((file, i) => files.push([DANCERS + i, file]))
   }
   return files
 }
@@ -229,6 +231,8 @@ class Layer {
 
 /** Something a drumroll's hit threw: its clip, its start on the bands' clock, how far from its place. */
 type Thrown = { clip: Clip; at: number; x: number; y: number }
+/** A character out for a judgment, its clip going at `rate` times its speed. */
+type Out = { clip: Clip; at: number; rate: number }
 
 const clamp = (value: number, low: number, high: number): number => Math.min(Math.max(value, low), high)
 
@@ -238,7 +242,7 @@ export class Backdrop {
   private readonly files: (Layer | null)[] = Array.from({ length: FILES }, () => null)
   /** A dot of each file's picture, see `warm`. */
   private readonly dots: Sprite[] = []
-  private troupe = new Troupe()
+  private troupe: Troupe
   /** The bands' own clock, and when it last moved. */
   private seconds = 0
   private shown: number | null = null
@@ -247,21 +251,24 @@ export class Backdrop {
   private shade = 1
   private readonly crowd = { full: false, beats: 0, out: false }
   private readonly thrown: Thrown[] = []
+  private readonly out: Out[] = []
   private picks = 0
   /** Where a thrown thing's file is laid: the screen, moved by its scatter. */
   private readonly spot: Rect = { ...SCREEN }
 
-  private constructor(private readonly choice: StageChoice) {}
+  private constructor(private readonly choice: StageChoice) {
+    this.troupe = new Troupe(choice.troupe)
+  }
 
   /**
    * Fetches a set of the game's catalog from where the stage's files are: `practice`, `dojo`,
-   * `tutorial`, `none` for no backdrop, anything else the common one. A file that cannot be read
-   * is left out.
+   * `tutorial`, `none` for no backdrop, anything else the common one, or the one the chart asks
+   * for (`preset`). A file that cannot be read is left out.
    */
-  static async load(source: StageSource, set = 'common'): Promise<Backdrop> {
+  static async load(source: StageSource, set = 'common', preset?: string): Promise<Backdrop> {
     const choice = set === 'none' ? {}
       : set === 'practice' || set === 'dojo' || set === 'tutorial' ? { header: set, scene: set }
-      : await source.choose()
+      : await source.choose(preset)
     const backdrop = new Backdrop(choice)
     await Promise.all(
       filesOf(choice).map(async ([slot, name]) => {
@@ -298,8 +305,18 @@ export class Backdrop {
 
   /** A play starts over: the dancers hop in again and the bands are as they were. */
   restart(): void {
-    this.troupe = new Troupe()
+    this.troupe = new Troupe(this.choice.troupe)
     this.thrown.length = 0
+    this.out.length = 0
+  }
+
+  /** A note was judged: one of the characters of the chart's own backdrop comes out for it. */
+  judged(missed: boolean, bpm: number): void {
+    const layer = this.files[CHIBI]
+    if (!layer) return
+    const clips = layer.named(missed ? 'bad' : 'good')
+    if (clips.length === 0) return
+    this.out.push({ clip: clips[this.pick() % clips.length], at: this.seconds, rate: Math.abs(bpm) > 0 ? Math.abs(bpm) / 120 : 1 })
   }
 
   /** A drumroll's hit throws one of the file's clips. */
@@ -350,6 +367,14 @@ export class Backdrop {
       // A header's clear clip runs in step with its normal one, which it covers when it is all there.
       if (header.named('clear').length === 0 || clearAlpha < 1) header.drawNamed('normal', seconds, UPPER, 1)
       header.drawNamed('clear', seconds, UPPER, clearAlpha)
+      header.drawNamed('top', seconds, UPPER, 1)
+    }
+    const characters = files[CHIBI]
+    if (characters) {
+      let kept = 0
+      for (const one of this.out) if ((seconds - one.at) * one.rate <= framesOf(one.clip) / one.clip.fps) this.out[kept++] = one
+      this.out.length = kept
+      for (const one of this.out) characters.draw(one.clip, (seconds - one.at) * one.rate, UPPER, 1)
     }
     const clear = files[CLEAR]
     if (!clear || clearAlpha < 1) files[SCENE]?.drawNamed('normal', seconds, LOWER, 1)
@@ -371,7 +396,8 @@ export class Backdrop {
     // The rig's frames are pictures of their own: none is eased into the next.
     for (let slot = 0; slot < 5; slot++) {
       const dancer = files[DANCERS + slot]
-      const frame = this.troupe.frameOf(slot, this.choice.leave, dancer?.rig ? framesOf(dancer.rig) : undefined)
+      const leave = this.choice.troupe?.leaveEach?.[slot] ?? this.choice.leave
+      const frame = this.troupe.frameOf(slot, leave, dancer?.rig ? framesOf(dancer.rig) : undefined)
       if (dancer?.rig && frame >= 0) {
         const shown = Math.min(frame, framesOf(dancer.rig) - 1)
         dancer.drawFrames(dancer.rig, shown, shown, 0, SCREEN, 1)
@@ -406,6 +432,7 @@ export class Backdrop {
     for (const layer of this.files) layer?.destroy()
     this.files.fill(null)
     this.thrown.length = 0
+    this.out.length = 0
     this.view.destroy()
   }
 }
@@ -424,7 +451,8 @@ type Dancer = {
 /**
  * The dancers (DancerTroupe.cs): one playhead of 40 frames a beat for all of them; they hop in to
  * land on a phrase and leave on one. Three open the play, a fourth comes at half the clear line
- * and the fifth with the clear.
+ * and the fifth with the clear. A chart's own troupe may be fewer, may open with its lead alone
+ * and grow by the quarter of the clear line, or be one file that is all its dance.
  */
 export class Troupe {
   static readonly BEAT = 40
@@ -440,15 +468,28 @@ export class Troupe {
   private clock = 0
   private frame = 0
   private rate = 0
+  private readonly dance: number
+
+  constructor(private readonly kind: TroupeKind = {}) {
+    this.dance = kind.dance ?? Troupe.DANCE
+  }
+
+  /** How many are to be on stage. */
+  private wanted(follow: Follow): number {
+    const { movie, leadFirst, members = 5 } = this.kind
+    if (movie) return 1
+    const earned = leadFirst ? Math.trunc(4 * follow.gauge + 1) : Math.trunc(2 * follow.gauge + 3)
+    return Math.min(follow.clear ? 5 : clamp(earned, leadFirst ? 1 : 3, 5), members)
+  }
 
   follow(follow: Follow): void {
-    const { DANCE, MOVE } = Troupe
+    const { MOVE } = Troupe
     const bpm = Math.abs(follow.bpm) > 0 ? Math.abs(follow.bpm) : 120
     this.rate = (bpm / 60) * Troupe.BEAT
     const opening = this.now === null
     const elapsed = Math.max(follow.time - (this.now ?? follow.time), 0)
     this.now = follow.time
-    if (opening) this.frame = DANCE - MOVE * this.rate
+    if (opening) this.frame = this.dance - MOVE * this.rate
     this.clock += elapsed
     this.frame += elapsed * this.rate
     for (const dancer of this.dancers) {
@@ -459,12 +500,11 @@ export class Troupe {
         if (this.clock - dancer.start >= MOVE) dancer.state = 'away'
       }
     }
-    const earned = Math.trunc(2 * follow.gauge + 3)
-    const count = follow.clear || earned >= 5 ? 5 : earned >= 4 ? 4 : 3
+    const count = this.wanted(follow)
     while (this.active < count) {
       const dancer = this.dancers[this.active]
       dancer.state = 'coming'
-      dancer.on = Troupe.phrase(this.frame + MOVE * this.rate - 1e-6)
+      dancer.on = this.phrase(this.frame + MOVE * this.rate - 1e-6)
       dancer.start = this.clock + (dancer.on - this.frame) / this.rate - MOVE
       this.active += 1
     }
@@ -477,33 +517,36 @@ export class Troupe {
       } else if (dancer.state === 'dancing') {
         dancer.state = 'going'
         dancer.start = Number.NaN
-        dancer.on = Troupe.phrase(this.frame)
+        dancer.on = this.phrase(this.frame)
       }
     }
   }
 
   /** The first frame at or after `frame` on which a phrase of the dance starts. */
-  private static phrase(frame: number): number {
-    const { DANCE, PHRASE } = Troupe
-    return DANCE + Math.ceil((frame - DANCE) / PHRASE) * PHRASE
+  private phrase(frame: number): number {
+    const { PHRASE } = Troupe
+    return this.dance + Math.ceil((frame - this.dance) / PHRASE) * PHRASE
   }
 
   /** The frame of its file a dancer shows; -1 off the stage. */
   frameOf(slot: number, leave = Troupe.LEAVE, frames = Troupe.FRAMES): number {
-    const { DANCE, MOVE } = Troupe
+    const { MOVE } = Troupe
+    const { dance } = this
     const dancer = this.dancers[slot]
+    // One file is no hop in and out: the whole of it goes round.
+    if (this.kind.movie) return slot === 0 && this.active > 0 ? Math.floor(((this.frame % frames) + frames) % frames) : -1
     // How far through its hop it is, of 1.
     const hop = (this.clock - dancer.start) / MOVE
     let frame: number
     if (dancer.state === 'away') return -1
     if (dancer.state === 'coming') {
-      if (this.clock < dancer.start) return -1
-      frame = Math.min(Math.floor(DANCE * hop), DANCE - 1)
+      if (this.clock < dancer.start || dance === 0) return -1
+      frame = Math.min(Math.floor(dance * hop), dance - 1)
     } else if (dancer.state === 'going' && !Number.isNaN(dancer.start)) {
       frame = leave + Math.floor((frames - leave) * hop)
     } else {
-      const span = leave - DANCE
-      frame = DANCE + Math.floor((((this.frame - DANCE) % span) + span) % span)
+      const span = leave - dance
+      frame = dance + Math.floor((((this.frame - dance) % span) + span) % span)
     }
     return frame < frames ? Math.max(frame, 0) : -1
   }

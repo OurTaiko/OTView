@@ -254,15 +254,15 @@ export class PlaySession {
 
   /**
    * A fresh practice attempt from a chart time, without judgments, sounds or penalties for what
-   * lies before it. Branches before the cursor are on the fixed route, or Normal without one.
+   * lies before it. Branches before the cursor are on the fixed route, or on `before` without one.
    */
-  static practiceAt(chart: TaikoChart, time: number, forced: BranchRoute | undefined, rate: number): PlaySession {
+  static practiceAt(chart: TaikoChart, time: number, forced: BranchRoute | undefined, rate: number, before: BranchRoute = BranchRoute.Normal): PlaySession {
     const session = new PlaySession(chart, forced, rate)
     session.practiceStart = time
     while (session.nextEvent < session.timeline.length && session.timeline[session.nextEvent].time <= time) {
       const checkpoint = session.timeline[session.nextEvent++]
       if (checkpoint.kind !== BRANCH) continue
-      const route = forced === undefined ? BranchRoute.Normal : resolveRoute(chart.branches[checkpoint.branch], forced)
+      const route = resolveRoute(chart.branches[checkpoint.branch], forced ?? before)
       session.selected[checkpoint.branch] = route
       session.currentBranch = route
     }

@@ -23,7 +23,7 @@ const GAUGE_LEFT = 738
 const DRUM_FLASH = 0.12
 const NOTES = 'notes/notes_atlas.png'
 
-const FALLBACK = '"Hiragino Sans", "Noto Sans CJK JP", "Microsoft YaHei", sans-serif'
+export const FALLBACK = '"Hiragino Sans", "Noto Sans CJK JP", "Microsoft YaHei", sans-serif'
 
 /**
  * The fonts of what is written over the lane, which the page has and the player does not: each a
@@ -35,6 +35,8 @@ export type Fonts = {
   title?: string
   /** A replay's timing beside the judgement. */
   numbers?: string
+  /** The lyrics (setLyrics), at weight 500. */
+  lyrics?: string
 }
 
 /** A font that has been asked for and is used once the page has it. */
@@ -51,10 +53,12 @@ export class Lane {
   private readonly subtitle: Text
   private readonly timing: Text
   private awaited: Awaited[] = []
+  /** How much of the lane's background (its route's and GOGO's colours too) there is: less over a background movie. */
+  background = 1
 
   constructor(
     private readonly skin: Skin,
-    private readonly info: ChartInfo,
+    private info: ChartInfo,
     fonts: Fonts = {},
   ) {
     const outlined = (size: number) => ({
@@ -87,6 +91,17 @@ export class Lane {
       }
     }
     if (info.notes.some((note) => note.kind === Kind.Kusudama)) skin.wantBall()
+  }
+
+  /** Another chart in its place: only what is written over the lane is made again, and only if it changed. */
+  take(info: ChartInfo): void {
+    const renamed = info.title !== this.info.title || info.subtitle !== this.info.subtitle
+    this.info = info
+    if (info.notes.some((note) => note.kind === Kind.Kusudama)) this.skin.wantBall()
+    if (!renamed) return
+    this.title.text = info.title
+    this.subtitle.text = info.subtitle
+    this.fitTitles()
   }
 
   /** The names at the top right: right edge at 1878, squeezed into 1113. */
@@ -181,7 +196,7 @@ export class Lane {
     // The strip behind the cover is dark however much of the lane #LANE_ALPHA takes away.
     out.fill(0, LANE_TOP, LANE_LEFT, LANE_HEIGHT, 0x171717)
     // #LANE_ALPHA thins the lane's background; the stage shows through.
-    this.stretched('lane/lane_background.png', LANE_LEFT, LANE_TOP, DESIGN_W - LANE_LEFT, LANE_HEIGHT, Math.min(Math.max(frame.laneAlpha, 0), 1))
+    this.stretched('lane/lane_background.png', LANE_LEFT, LANE_TOP, DESIGN_W - LANE_LEFT, LANE_HEIGHT, Math.min(Math.max(frame.laneAlpha, 0), 1) * this.background)
     if (this.info.branches) this.branch(frame, effects, time)
 
     // #JPOSSCROLL moves the judge, and with it everything placed from it.
@@ -198,7 +213,7 @@ export class Lane {
           ],
           sinceGogo,
         )
-      out.put(this.picture('gogo_time/lane_effect.png').texture, 496, LANE_TOP + 109.5 - height / 2, 1424, height, 0.5)
+      out.put(this.picture('gogo_time/lane_effect.png').texture, 496, LANE_TOP + 109.5 - height / 2, 1424, height, 0.5 * this.background)
     }
     const circle = this.picture('lane/lane_hit_circle.png')
     out.at(circle.texture, jx - circle.width / 2, jy - circle.height / 2)
@@ -307,7 +322,7 @@ export class Lane {
         ],
         t,
       )
-      this.stretched(colour, LANE_LEFT, LANE_TOP + 7, DESIGN_W - LANE_LEFT, 200, alpha)
+      this.stretched(colour, LANE_LEFT, LANE_TOP + 7, DESIGN_W - LANE_LEFT, 200, alpha * this.background)
     }
     const arriving = curve(
       [

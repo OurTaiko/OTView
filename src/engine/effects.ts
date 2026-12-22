@@ -173,7 +173,7 @@ export class Effects {
     return this.missed >= DARK_AFTER
   }
 
-  /** A recorded play's press: the drum shows it. */
+  /** A press of a recorded or a live play: the drum shows it. */
   press(press: Press, now: number): void {
     this.lastKa = press.ka
     this.struck[(press.ka ? 2 : 0) + (press.right ? 1 : 0)] = now
@@ -233,6 +233,26 @@ export class Effects {
     this.flying.push({ sprite, ...from })
     // Big ones (a popped balloon flies as one) leave sparks behind.
     if (sprite === 'Note3' || sprite === 'Note4' || sprite === 'Note16') this.trails.push(from)
+  }
+
+  /**
+   * The chart was replaced under a play that goes on: the numbers are the new play's without
+   * anything starting, what is in the air flies on, and a long note being hit is `find`'s in the new
+   * chart (null: it is gone).
+   */
+  rebase(frame: Frame, find: (note: number) => number | null): void {
+    this.score = frame.score
+    this.combo = frame.combo
+    this.branch = frame.route
+    this.cells = cells(frame.gauge)
+    if (this.cell && this.cell.cell !== this.cells) this.cell = null
+    this.fullSince = frame.full ? (this.fullSince ?? Number.NEGATIVE_INFINITY) : null
+    for (const slot of ['balloon', 'roll', 'ball'] as const) {
+      const long = this[slot]
+      if (!long) continue
+      const note = find(long.note)
+      this[slot] = note === null ? null : { ...long, note }
+    }
   }
 
   /** After a step of the play: what changed starts moving, what is over goes. */

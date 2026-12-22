@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { Troupe } from '../src/engine/backdrop'
 import { folderStage, publishedStage } from '../src/engine/stage-files'
 
 const text = (value: string) => new TextEncoder().encode(value)
@@ -113,5 +114,52 @@ describe('solo stage selection', () => {
 
   it('keeps older folders without a catalog usable', async () => {
     expect((await folderStage('/stage/', served({}).get).choose()).scene).toBe('common_0')
+  })
+})
+
+describe('a chart asking for its own backdrop', () => {
+  const catalog = JSON.stringify({
+    version: 1,
+    presets: { MIKU: { header: 'miku', scene: 'miku', clear: '-', dancers: 'pair', footer: 'gone', chibi: 'small' } },
+    sets: {
+      header: { a: {}, miku: { random: false } },
+      scene: { a: {}, miku: { random: false } },
+      clear: { a: {} },
+      dancers: { many: { leave: 400 }, pair: { random: false, members: 2, leadFirst: true, leaveEach: [240, 400] } },
+      footer: { a: {} },
+    },
+  })
+  const stage = () => folderStage('/stage/', served({ '/stage/catalog.json': catalog }).get)
+
+  it('has the sets its pack names, none where it says so, and any where the catalog has no such set', async () => {
+    expect(await stage().choose(' miku ')).toEqual({
+      header: 'miku',
+      scene: 'miku',
+      dancers: 'pair',
+      leave: undefined,
+      troupe: { members: 2, dance: undefined, leaveEach: [240, 400], leadFirst: true, movie: undefined },
+      footer: 'a',
+      chibi: 'small',
+    })
+  })
+
+  it('is drawn at random for a name no pack has', async () => {
+    expect(await stage().choose('MIKU2')).toEqual({ header: 'a', scene: 'a', clear: 'a', dancers: 'many', leave: 400, footer: 'a' })
+    expect([await stage().knows('Miku'), await stage().knows('MIKU2')]).toEqual([true, false])
+  })
+})
+
+describe('the troupe', () => {
+  const at = (time: number, gauge: number, clear = false) => ({ time, bpm: 120, clear, full: false, dark: false, gauge })
+
+  it('opens with its lead alone where the catalog says so, and never has more than it is', () => {
+    const troupe = new Troupe({ members: 3, leadFirst: true })
+    const out = () => [0, 1, 2, 3, 4].filter((slot) => troupe.frameOf(slot) >= 0)
+    for (let time = 0; time < 3; time += 0.05) troupe.follow(at(time, 0))
+    expect(out()).toEqual([0])
+    for (let time = 3; time < 8; time += 0.05) troupe.follow(at(time, 0.3))
+    expect(out()).toEqual([0, 1])
+    for (let time = 8; time < 12; time += 0.05) troupe.follow(at(time, 1, true))
+    expect(out()).toEqual([0, 1, 2])
   })
 })

@@ -71,7 +71,11 @@ export function load(text: string, course: string, asked?: Side): Loaded {
   const blocks = songInfo.read(read).blocks
   const has = (side: string) => wanted !== undefined && blocks.some((block) => block.difficulty === wanted && block.side === side)
   const side = asked !== undefined && has(asked) ? asked : !has('single') && has('p1') ? 'p1' : 'single'
-  const chart = parser.parseLines(text, read, course, side)
+  return loadRead(parser.parseLines(text, read, course, side))
+}
+
+/** A chart that is read already (`otview/chart`), as `load` has it. */
+export function loadRead(chart: TaikoChart): Loaded {
   return { chart, scoring: scoringOf(chart), hash: canonical.hash(chart), record: undefined }
 }
 
