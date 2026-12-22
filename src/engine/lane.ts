@@ -5,6 +5,7 @@
 import { Container, Text } from 'pixi.js'
 import { Judgment, Kind, type ChartInfo, type Frame } from './core'
 import { ARC_FRAME, ARC_SECONDS, JUDGE_X, JUDGE_Y, arc, ball, cells, stretch, trail, type Effects } from './effects'
+import { judgmentScale } from './judgment'
 import { Painter, curve, smooth, type Sheet } from './painter'
 import type { Skin } from './skin'
 
@@ -472,13 +473,11 @@ export class Lane {
     if (judged && now - judged.at >= 0 && now - judged.at < 0.25) {
       const name = judged.judgment === Judgment.Good ? 'good' : judged.judgment === Judgment.Ok ? 'ok' : 'bad'
       const picture = this.picture(`hit_effect/judge_${name}.png`)
-      // Standing on the judge's frame, it stretches upwards as the numbers do (a 40th of the
-      // stretch on an 80 px picture); it is whole for a sixth of a second and gone a twelfth
-      // later (JudgmentFade.anim).
+      // NoteLane.prefab anchors the 144×80 judgment by its bottom edge.
       const t = now - judged.at
-      const height = picture.height * (1 + stretch(t) / 80)
+      const height = 80 * judgmentScale(t)
       const alpha = Math.min(1, (0.25 - t) * 12)
-      out.put(picture.texture, jx - picture.width / 2, jy - 90 - height, picture.width, height, alpha)
+      out.put(picture.texture, jx - 72, jy - 90 - height, 144, height, alpha)
     }
 
     // Over the drum, whether a branch went to a better route or a worse one.
