@@ -5,8 +5,8 @@
 // Back to front, as the game sorts them: the stage, the Don, the lane with the notes and the
 // numbers, the ending over the lane, the nameplate, the Don again while it holds a balloon, the
 // kusudama, what the game's HUD has over all of these (the balloon and its counter, the notes
-// flying to the gauge, the points added), the score rank's badge, and the lyrics. A background
-// movie takes the stage's place.
+// flying to the gauge, the points added), the score rank's badge, and the lyrics. A chart's
+// own background, its movie or its picture, is under the stage and takes the place of all of it or of some.
 //
 // Over all of it, in a corner or instead of it, a recorded play's virtual hands (hands.ts).
 //
@@ -35,6 +35,7 @@ import { LyricsFigure } from './lyrics/figure'
 import { readLyrics } from './lyrics/read'
 import { mergeTracks, type LyricTrack } from './lyrics/track'
 import { MovieFigure, type Movie } from './movie'
+import { PictureFigure } from './picture'
 import { Painter } from './painter'
 import { PlateFigure, type Nameplate } from './plate'
 import { Skin, comboVoice, sounds } from './skin'
@@ -113,6 +114,20 @@ export type Chart = {
 /** A lyric file: its name, whose extension says how it is read (`lyricExtensions`), and its text. */
 export type LyricsFile = { name: string; text: string }
 
+/**
+ * A chart's own background, of which one is shown, as in the game: the movie (BGMOVIE), in the
+ * place of the whole stage; else the picture (BGIMAGE), in the place of the stage's header and
+ * scene, the dancers, the footer and the crowd over it; else the stage.
+ */
+export type ChartBackdrop = {
+  movie?: Movie | null
+  /** A PNG, a JPEG or a WebP. */
+  picture?: Blob | null
+}
+
+/** What is shown of a chart's own background, and what of it could not be: a movie the browser does not play, a picture that is none. */
+export type BackdropShown = { shown: 'movie' | 'picture' | 'stage'; refused: ('movie' | 'picture')[] }
+
 /** The drum's two sounds, each an audio file's bytes (kept as they are: a copy is read). */
 export type HitSounds = { don: ArrayBuffer; ka: ArrayBuffer }
 
@@ -190,8 +205,8 @@ export class Player {
   private readonly endingLayer = new Container()
   private readonly rankLayer = new Container()
   private readonly lyricsLayer = new Container()
-  /** In the stage's place, under the Don. */
-  private readonly movieLayer = new Container()
+  /** The chart's own background, its movie or its picture: under the stage. */
+  private readonly chartLayer = new Container()
   /** Beside the scene, not in it: the scene is what the cabinet's screen shows. */
   private readonly handsLayer = new Container()
   private rank: RankBadge | null = null
@@ -229,14 +244,15 @@ export class Player {
   /** What the stage is fetched for: an older fetch that ends later is not shown. */
   private stageAsked = 0
   private stageFrom: StageSource | null = null
-  /** The stage is hidden: what the chart is to have is fetched when it is shown. */
+  /** The stage is not seen: what the chart is to have is fetched when it is. */
   private stageDue = false
   /** The backdrop the chart asks for, and whether the one shown is it. */
   private asksFor = ''
   private sceneFound = false
   private lyrics: LyricsFigure | null = null
   private movie: MovieFigure | null = null
-  private movieAsked = 0
+  private picture: PictureFigure | null = null
+  private backdropAsked = 0
   /** The skin's sounds by their files, decoded once. */
   private readonly heard = new Map<string, Promise<AudioBuffer | null>>()
   /** The page's own drum. */
@@ -257,7 +273,7 @@ export class Player {
     private readonly options: PlayerOptions,
   ) {
     this.transport = new Transport(options.mute ?? false)
-    this.behind.addChild(this.movieLayer)
+    this.behind.addChild(this.chartLayer)
     this.scene.addChild(this.base.view, this.behind, this.shade.view, this.middle, this.endingLayer, this.plateLayer, this.front, this.rankLayer, this.lyricsLayer)
     app.stage.addChild(this.scene, this.handsLayer)
   }
@@ -310,7 +326,7 @@ export class Player {
     const { assets, stage = true, distributionRoot } = this.options
     this.asksFor = scene
     this.sceneFound = false
-    this.stageDue = !this.stageVisible
+    this.stageDue = !this.stageSeen
     if (!stage || this.stageDue) return
     const roots = distributionRoot === undefined ? [] : typeof distributionRoot === 'string' ? [distributionRoot] : distributionRoot
     const source = (this.stageFrom ??= roots.length ? publishedStage(roots) : folderStage(`${assets}stage/`))
@@ -325,7 +341,7 @@ export class Player {
         if (this.destroyed || asked !== this.stageAsked) return backdrop.destroy()
         this.backdrop?.destroy()
         this.backdrop = backdrop
-        this.behind.addChildAt(backdrop.view, 0)
+        this.behind.addChildAt(backdrop.view, 1)
         this.showStage()
       },
       (error: unknown) => console.warn('The stage could not be loaded.', error),
@@ -341,8 +357,17 @@ export class Player {
     if (!this.destroyed && this.asksFor === scene && !this.stageDue && (found || had)) this.drawStage(scene)
   }
 
+  /** Whether any of the stage is seen: a movie has the place of all of it. */
+  private get stageSeen(): boolean {
+    return this.stageVisible && !this.movie
+  }
+
   private showStage(): void {
-    if (this.backdrop) this.backdrop.view.visible = this.stageVisible && !this.movie
+    if (this.stageSeen && this.stageDue) this.drawStage(this.asksFor)
+    if (this.backdrop) {
+      this.backdrop.view.visible = this.stageSeen
+      this.backdrop.covered = this.picture !== null
+    }
     this.dirty = true
   }
 
@@ -796,28 +821,39 @@ export class Player {
   }
 
   /**
-   * A movie in the stage's place, or null for the stage. False if the browser cannot play the file:
-   * the stage is shown then.
+   * The chart's own background (ChartBackdrop), or null for the stage alone. Resolves once it is
+   * there, with which it is. The picture is only read where there is no movie to show.
    */
-  async setMovie(movie: Movie | null): Promise<boolean> {
-    const asked = ++this.movieAsked
-    const figure = movie ? await MovieFigure.open(movie, () => this.redraw()).catch(() => null) : null
-    if (this.destroyed || asked !== this.movieAsked) {
-      figure?.destroy()
-      return !movie || figure !== null
+  async setBackdrop(backdrop: ChartBackdrop | null): Promise<BackdropShown> {
+    const asked = ++this.backdropAsked
+    const refused: BackdropShown['refused'] = []
+    const refuse = (kind: 'movie' | 'picture') => () => {
+      refused.push(kind)
+      return null
+    }
+    const { movie: film, picture: image } = backdrop ?? {}
+    const movie = film ? await MovieFigure.open(film, () => this.redraw()).catch(refuse('movie')) : null
+    const picture = image && !movie ? await PictureFigure.open(image).catch(refuse('picture')) : null
+    const shown = movie ? 'movie' : picture ? 'picture' : 'stage'
+    if (this.destroyed || asked !== this.backdropAsked) {
+      movie?.destroy()
+      picture?.destroy()
+      return { shown, refused }
     }
     this.movie?.destroy()
-    this.movie = figure
-    if (figure) this.movieLayer.addChild(figure.view)
+    this.picture?.destroy()
+    this.movie = movie
+    this.picture = picture
+    const figure = movie ?? picture
+    if (figure) this.chartLayer.addChild(figure.view)
     this.showStage()
-    return !movie || figure !== null
+    return { shown, refused }
   }
 
-  /** The stage or the Don shown or not. A stage that is hidden when the chart is opened is only fetched once it is shown. */
+  /** The stage or the Don shown or not. A stage that is not seen when the chart is opened is only fetched once it is. */
   setVisible(part: 'stage' | 'don', shown: boolean): void {
     if (part === 'stage') {
       this.stageVisible = shown
-      if (shown && this.stageDue) this.drawStage(this.asksFor)
       this.showStage()
     }
     if (part === 'don') {
@@ -968,7 +1004,7 @@ export class Player {
 
   /**
    * A video of the whole play, from its beginning (or `from`) to its end at the rate it is set to,
-   * as the picture shows it (the stage or the movie, the Don, the nameplate and the lyrics as they
+   * as the picture shows it (the stage or the chart's own background, the Don, the nameplate and the lyrics as they
    * are set now, whatever the framing) and with what would be heard (the volumes and the offset as
    * set now, the drum in it or not as `sounds` says; nothing muted). It is drawn frame by frame,
    * not recorded: it takes as long as the machine takes, and every frame is there. Meanwhile the
@@ -1233,6 +1269,7 @@ export class Player {
     this.core?.dispose()
     this.backdrop?.destroy()
     this.movie?.destroy()
+    this.picture?.destroy()
     this.lyrics?.destroy()
     this.don?.destroy()
     this.plate?.destroy()

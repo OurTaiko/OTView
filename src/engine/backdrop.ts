@@ -256,6 +256,9 @@ export class Backdrop {
   /** Where a thrown thing's file is laid: the screen, moved by its scatter. */
   private readonly spot: Rect = { ...SCREEN }
 
+  /** A chart's picture is in the place of the header, its characters and the scene: the rest is drawn over it. */
+  covered = false
+
   private constructor(private readonly choice: StageChoice) {
     this.troupe = new Troupe(choice.troupe)
   }
@@ -348,7 +351,7 @@ export class Backdrop {
   /**
    * Moves everything on to `now`, seconds of a clock that only runs while the play does, and
    * shows what stands behind the lane. Returns how light the band over the lane is: 1, or less
-   * under a player missing notes (the caller lays the dark over it).
+   * under a player missing notes (the caller lays the dark over it; the header is what goes dark, so not a picture).
    */
   draw(now: number, follow: Follow): number {
     const step = clamp(now - (this.shown ?? now), 0, 1)
@@ -359,11 +362,11 @@ export class Backdrop {
     this.shade += clamp(wanted - this.shade, -change * (1 - DARK), change * (1 - DARK))
     if (follow.clear && this.clearAlpha <= 0) this.clearFrom = this.seconds
     this.clearAlpha = clamp(this.clearAlpha + (follow.clear ? change : -change), 0, 1)
-    const { seconds, clearAlpha, files } = this
+    const { seconds, clearAlpha, covered, files } = this
     for (const layer of files) layer?.begin()
 
     const header = files[HEADER]
-    if (header) {
+    if (header && !covered) {
       // A header's clear clip runs in step with its normal one, which it covers when it is all there.
       if (header.named('clear').length === 0 || clearAlpha < 1) header.drawNamed('normal', seconds, UPPER, 1)
       header.drawNamed('clear', seconds, UPPER, clearAlpha)
@@ -374,11 +377,13 @@ export class Backdrop {
       let kept = 0
       for (const one of this.out) if ((seconds - one.at) * one.rate <= framesOf(one.clip) / one.clip.fps) this.out[kept++] = one
       this.out.length = kept
-      for (const one of this.out) characters.draw(one.clip, (seconds - one.at) * one.rate, UPPER, 1)
+      if (!covered) for (const one of this.out) characters.draw(one.clip, (seconds - one.at) * one.rate, UPPER, 1)
     }
     const clear = files[CLEAR]
-    if (!clear || clearAlpha < 1) files[SCENE]?.drawNamed('normal', seconds, LOWER, 1)
-    clear?.drawNamed('clear', seconds - this.clearFrom, LOWER, clearAlpha)
+    if (!covered) {
+      if (!clear || clearAlpha < 1) files[SCENE]?.drawNamed('normal', seconds, LOWER, 1)
+      clear?.drawNamed('clear', seconds - this.clearFrom, LOWER, clearAlpha)
+    }
     const thrower = files[THROWN]
     if (thrower) {
       let kept = 0
@@ -423,7 +428,7 @@ export class Backdrop {
     }
 
     for (const layer of files) layer?.end()
-    return this.shade
+    return covered ? 1 : this.shade
   }
 
   destroy(): void {

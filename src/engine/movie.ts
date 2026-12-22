@@ -1,4 +1,4 @@
-// A chart's background movie (BGMOVIE) in the stage's place: black until it begins, then its
+// A chart's background movie (BGMOVIE), in the place of the whole stage: black until it begins, then its
 // frames filling the picture's height, the last one staying after its end (the game's
 // BackgroundMovieView). It has no clock of its own: a video element, muted, is kept at the play's
 // time, a little faster or slower when it is off by a little and set when it is off by more.

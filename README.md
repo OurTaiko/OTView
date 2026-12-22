@@ -30,7 +30,7 @@
 |---|---|---|
 | 读谱 | `external/TJAParser-TypeScript`（子模块） | [TJAParser-TypeScript](https://github.com/OurTaiko/TJAParser-TypeScript)：C# TJAParser 的 TypeScript 版，代码里叫 `tjaparser`。直接编译它的源码，发布的包里已经带上，使用方不用另装 |
 | 判定 | `src/play/` | 游戏 `PlaySession` 的 TypeScript 版：判定窗口、长音符、Kadon、Ad-Lib、地雷、分歧条件、真打计分、魂槽、练习起点、回放记录。回放要和游戏判得一样，所以整套都在 |
-| 引擎 | `src/engine/` | 不知道页面长什么样。`core.ts` 把一张谱和它的一次游玩带到任意时间；`player.ts` 把各样拼起来；`transport.ts` 是唯一的时钟（Web Audio）；`lane.ts`、`effects.ts` 画轨道和特效；`backdrop.ts`、`otanim.ts` 画背景与舞台（游戏的 `.otanim`）；`lyrics/` 读歌词文件并画歌词，`movie.ts` 放背景视频；`don.ts`、`don/` 决定咚做什么动作、站在哪，并把它的画布放进场景；咚本身不在这里，是页面传进来的（见下） |
+| 引擎 | `src/engine/` | 不知道页面长什么样。`core.ts` 把一张谱和它的一次游玩带到任意时间；`player.ts` 把各样拼起来；`transport.ts` 是唯一的时钟（Web Audio）；`lane.ts`、`effects.ts` 画轨道和特效；`backdrop.ts`、`otanim.ts` 画背景与舞台（游戏的 `.otanim`）；`lyrics/` 读歌词文件并画歌词，`movie.ts` 和 `picture.ts` 是谱面自己的背景视频和图片；`don.ts`、`don/` 决定咚做什么动作、站在哪，并把它的画布放进场景；咚本身不在这里，是页面传进来的（见下） |
 | 虚拟手元 | `src/hands/`、`src/engine/hands.ts` | 回放里每次击打由一个 3D 的人打出来（three.js）。`motion.ts` 由记录算出每只手的动作（单独的击打用手臂，连续交互时逐渐改用手腕；同一只手极快的两下认作滚奏、kd 或 dk，画成一次挥棒打两下，界线在 `ROLLS`），`drum.ts` 是鼓面和棒的位置，`person.ts` 是人（手臂、身体），`grip.ts` 是握棒，`cabinet.ts` 是机台，`art.ts` 是印在上面的图案，`shapes.ts` 是它用到的外形（看板沿着图案的边缘裁出来）；`engine/hands.ts` 把它的画布放进画面。包的另一个入口 `otview/hands` |
 | 控制条 | `src/ui/` | 控制条、设置、快捷键、手势、三种语言；全是盖在画布上的普通 HTML |
 | 包的入口 | `src/index.ts` | 包对外给的东西：`Player`、`Controls`、`wordsFor`、`Don` 等 |
@@ -94,10 +94,12 @@
   判定从哪来播放器不知道。`player.timeAt(event.timeStamp)` 是「那一刻耳朵里听到哪了」，和这一帧什么时候画无关。
 - **所有时间都是同一个时间。** `player.time`、`seek`、`showPlay` 用的秒和读出来的音符的 `time` 一样，从歌曲开头算，没有另外的偏移。
   `setLead` 是谱面比歌晚多少，`setLatency` 是声音实际传到耳朵还要多久（蓝牙耳机）：只让画面和判定等一等耳朵，不改这个时间的含义。
-- **歌词和背景视频是画面的一部分**，所以导出的视频里也有。歌词读 LRC（含逐字）、SRT、VTT 和 ASS／SSA（位置、对齐、颜色、
-  逐字、淡入淡出，不管字体、粗体、旋转、裁切、变形动画和矢量图），几个文件可以一起显示。背景视频占舞台的位置，由浏览器自己解码（一个静音的 `<video>`），
-  播放时微调它的速度跟着音频时钟，偏得多才跳转；导出时逐帧取准确的那一帧。有背景视频时轨道的底色透出 60%。浏览器放不了的格式
-  `setMovie` 返回 `false`，显示舞台。
+- **歌词和谱面自己的背景是画面的一部分**，所以导出的视频里也有。歌词读 LRC（含逐字）、SRT、VTT 和 ASS／SSA（位置、对齐、颜色、
+  逐字、淡入淡出，不管字体、粗体、旋转、裁切、变形动画和矢量图），几个文件可以一起显示。谱面自己的背景在舞台下面的一层，
+  和游戏一样只取一个：有视频（`BGMOVIE`）就是视频，代替整个舞台；没有或放不了就是图片（`BGIMAGE`，PNG、JPEG、WebP），等比铺满画面，
+  只代替舞台的头部和场景，舞者、底栏、观众画在它上面；都没有就是舞台。视频由浏览器自己解码（一个静音的 `<video>`），
+  播放时微调它的速度跟着音频时钟，偏得多才跳转；导出时逐帧取准确的那一帧。有背景视频时轨道的底色透出 60%。用不了的文件
+  `setBackdrop` 在 `refused` 里说。
 - 倍速会连音高一起变（Web Audio 的缓冲播放就是这样）。
 - 回放记录里的游玩选项（流速、镜像等）按记录应用；页面的倍速只是观看速度，不改判定。
 
@@ -210,7 +212,8 @@ await player.setHitSounds({ don, ka }) // 换掉皮肤的咚和咔（文件的�
 player.setLatency(120) // 毫秒，浏览器不知道的那部分延迟
 
 const refused = player.setLyrics([{ name: 'song.lrc', text }]) // 返回用不了的文件名；null 是不要歌词
-const shown = await player.setMovie({ file, offset: 1.5, laneOpacity: 0.4 }) // 视频从谱面的 1.5 秒开始；null 是换回舞台
+// 谱面自己的背景：视频从谱面的 1.5 秒开始，没有视频时用图片；null 是只有舞台
+const { shown, refused } = await player.setBackdrop({ movie: { file, offset: 1.5, laneOpacity: 0.4 }, picture })
 
 player.showPlay(play, 42) // 显示页面自己判的一局（OutsidePlay），停在 42 秒；null 是换回谱面自己演奏
 player.showPress({ ka: false, right: false }, judged) // 那一局里打了一下、判出了什么
@@ -268,7 +271,7 @@ pnpm test
 ## 还没有的
 
 - 咚的动作只有网站动作文件里的 52 个；游戏后来加的（彩球等）和动作自带的表情，要等网站那边换上新的动作文件并读表情轨。
-- 谱面里写的 `BGMOVIE`、`LYRICS` 播放器不会自己去取文件，由页面取来交给它；网站还没有接。
+- 谱面里写的 `BGMOVIE`、`BGIMAGE`、`LYRICS` 播放器不会自己去取文件，由页面取来交给它；网站还没有接。
 - 双人谱面的 2P 一侧（虚拟手元也总是站在 1P 的鼓前）。
 
 ## 许可
