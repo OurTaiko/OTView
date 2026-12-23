@@ -57,13 +57,19 @@ function arms({ missedMs }: Shown, time: number, up: boolean): { cel: number; at
 }
 
 export class Lane {
-  /** The lane and what is on it as far as the notes. */
+  /** The lane and what is on it under the notes. */
   readonly low: Container
-  /** Over the notes of every lane: the hits' light, the cover with its drum and numbers, the gauge. */
+  /** The notes: 2P's arms reach up over 1P's lane (手つなぎ), and 1P's down over 2P's. */
+  readonly notes: Container
+  /** The notes' texts, over the arms of either lane. */
+  readonly words: Container
+  /** Over the notes and texts of every lane: the hits' light, the cover with its drum and numbers, the gauge. */
   readonly high: Container
   /** What the Don with its balloon is under too: `overlays`. */
   readonly over = new Container()
   private readonly lane = new Painter()
+  private readonly heads = new Painter()
+  private readonly texts = new Painter()
   private readonly front = new Painter()
   private readonly top = new Painter()
   private readonly timing: Text
@@ -78,6 +84,8 @@ export class Lane {
     fonts: Fonts = {},
   ) {
     this.low = this.lane.view
+    this.notes = this.heads.view
+    this.words = this.texts.view
     this.high = this.front.view
     this.timing = new Text({
       text: '',
@@ -85,7 +93,7 @@ export class Lane {
     })
     this.timing.visible = false
     this.over.addChild(this.top.view, this.timing)
-    for (const layer of [this.low, this.high, this.over]) layer.y = layout.down
+    for (const layer of [this.low, this.notes, this.words, this.high, this.over]) layer.y = layout.down
     this.letters = new Lettering([this.timing], 38, () => '+-0123456789')
     this.setFonts(fonts)
   }
@@ -110,7 +118,7 @@ export class Lane {
   }
 
   /** A named sprite of a sheet at its own size. */
-  private sprite(sheet: Sheet, name: string, x: number, y: number, alpha = 1, out = this.lane): void {
+  private sprite(sheet: Sheet, name: string, x: number, y: number, alpha = 1, out = this.heads): void {
     const texture = sheet.sprite(name)
     if (texture) out.at(texture, x, y, alpha)
   }
@@ -205,8 +213,13 @@ export class Lane {
       else out.fill(bar.x - 1.5, jy - 96, 3, 200, 0xffffff, 0.35)
     }
 
-    this.notes(frame, effects, time)
     out.end()
+
+    this.heads.begin()
+    this.texts.begin()
+    this.drawNotes(frame, effects, time)
+    this.heads.end()
+    this.texts.end()
 
     this.front.begin()
     this.hitLight(effects, time, jx, jy)
@@ -310,9 +323,9 @@ export class Lane {
     out.put(label(frame.route), x, y + offset, w, h, arriving)
   }
 
-  /** The notes the core listed, the earliest on top, and their texts over all of them. */
-  private notes(frame: Frame, effects: Effects, time: number): void {
-    const out = this.lane
+  /** The notes the core listed, the earliest on top, and their texts. */
+  private drawNotes(frame: Frame, effects: Effects, time: number): void {
+    const out = this.heads
     const atlas = this.picture(NOTES)
     const texts = this.picture('notes/moji.png')
     const half = NOTE_SIZE / 2
@@ -385,7 +398,7 @@ export class Lane {
     }
     for (const [frameOf, x, y] of moji) {
       const texture = texts.sprite(`Moji${frameOf}`)
-      if (texture) out.at(texture, x - texture.width / 2, y + MOJI_DROP - texture.height / 2)
+      if (texture) this.texts.at(texture, x - texture.width / 2, y + MOJI_DROP - texture.height / 2)
     }
   }
 
@@ -395,10 +408,10 @@ export class Lane {
     const [left, top] = [shown.x - NOTE_SIZE / 2, shown.y - NOTE_SIZE / 2]
     const { cel, at } = arms(shown, time, this.layout.armsUp)
     const arm = atlas.sprite(`PartnerArm${cel}`)
-    for (const [x, y] of at) if (arm) this.lane.put(arm, left + x * k, top + y * k, ARMS.w * k, ARMS.h * k * (this.layout.armsUp ? -1 : 1))
+    for (const [x, y] of at) if (arm) this.heads.put(arm, left + x * k, top + y * k, ARMS.w * k, ARMS.h * k * (this.layout.armsUp ? -1 : 1))
     const looks = shown.missedMs >= 0 ? 2 : face === 3 ? 1 : 0
     const head = atlas.sprite(`${ka ? 'PartnerKa' : 'PartnerDon'}${looks}`)
-    if (head) this.lane.put(head, left, top, NOTE_SIZE, NOTE_SIZE)
+    if (head) this.heads.put(head, left, top, NOTE_SIZE, NOTE_SIZE)
   }
 
   /**
@@ -727,6 +740,6 @@ export class Lane {
   }
 
   destroy(): void {
-    for (const layer of [this.low, this.high, this.over]) layer.destroy({ children: true })
+    for (const layer of [this.low, this.notes, this.words, this.high, this.over]) layer.destroy({ children: true })
   }
 }

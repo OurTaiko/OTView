@@ -353,7 +353,10 @@ export class Player {
     const dons = ([1, 2] as const).filter((seat) => seat === 1 || two).map((seat) => this.dons.get(seat))
     const plates = ([1, 2] as const).filter((seat) => seat === 1 || two).map((seat) => this.plates.get(seat))
     place(behind, [this.chartLayer, this.backdrop?.view, two ? this.shade.view : null, ...dons.map((don) => don?.back)])
-    place(middle, [...views.map(({ lane }) => lane.low), ...views.map(({ lane }) => lane.high), this.titles?.view])
+    const lanes = views.map(({ lane }) => lane)
+    // 1P's hands are over 2P's where they meet.
+    const notes = lanes.map((lane) => lane.notes).reverse()
+    place(middle, [...lanes.map((lane) => lane.low), ...notes, ...lanes.map((lane) => lane.words), ...lanes.map((lane) => lane.high), this.titles?.view])
     place(this.endingLayer, views.map((view) => view.endingPlace))
     place(this.plateLayer, plates.map((plate) => plate?.view))
     place(front, [...dons.map((don) => don?.front), two ? null : this.kusudama.view, ...views.map(({ lane }) => lane.over)])
@@ -634,6 +637,7 @@ export class Player {
     for (const seat of seats.slice(this.views.length)) this.views.push(new SeatView(seat, this.skin, core.infoOf(seat), this.fonts, core.frame(core.at, seat)))
     if (seats.some((seat) => core.infoOf(seat).notes.some((note) => note.kind === Kind.Kusudama))) this.kusudama.want()
     this.arrange()
+    this.shapeBox()
   }
 
   /**
@@ -1006,7 +1010,9 @@ export class Player {
 
   /** The picture's box has the shape of what is in it: a video being made is always the whole. */
   private shapeBox(): void {
-    this.app.canvas.parentElement?.classList.toggle('otp-lane', this.framing === 'lane' && !this.exporting)
+    const box = this.app.canvas.parentElement?.classList
+    box?.toggle('otp-lane', this.framing === 'lane' && !this.exporting)
+    box?.toggle('otp-two', this.views.length > 1)
   }
 
   /** The colour (0xRRGGBB) where no stage is, or null for the game's red. */
