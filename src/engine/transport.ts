@@ -6,8 +6,9 @@
 // Pausing remembers where; going on, seeking and changing the rate are all the same thing: stop
 // what sounds, set the place, start again from there.
 //
-// Each sound of a seat has one voice, as the game's (AudioBus.OneShot rewinds the sample rather
+// Each sound has one voice, as the game's (AudioBus.OneShot rewinds the sample rather
 // than start another): a don cuts off the don before it, so a fast run of them never piles up past full scale.
+// Two who play share it (voiceOf): struck at once by both, a don is as loud as one.
 // The cut is sudden, as the game's: BASSmix would ramp a rewound sample in, but skips that when the
 // sound begins below -42 dB, which every sound of the skin does, and it never ramps the old one out.
 //
@@ -36,9 +37,15 @@ function cut(voice: AudioBufferSourceNode, at: number): void {
   }
 }
 
-/** A seat's own voice for a sound: two who strike at once are both heard, neither cutting the other off. */
-type Voice = `${Seat}:${number}`
-const voiceOf = ({ sound, seat = 1 }: Pick<Sound, 'sound' | 'seat'>): Voice => `${seat}:${sound}`
+/** The sounds from this number on are a seat's own: its ending's, and its combo called out. */
+const OWN = 4
+/**
+ * What sings a sound, one at a time. The drum and the pops are the same sounds from the same
+ * place for every seat (the game's PlayScene.hitAudio), so whoever is later cuts the other off;
+ * each lane's ending has a source of its own, and each seat is called out by another voice.
+ */
+type Voice = `${Seat | 'all'}:${number}`
+const voiceOf = ({ sound, seat = 1 }: Pick<Sound, 'sound' | 'seat'>): Voice => `${sound < OWN ? 'all' : seat}:${sound}`
 
 export type Volumes = { master: number; music: number; effects: number }
 
@@ -139,7 +146,7 @@ export class Transport {
     this.schedule()
   }
 
-  /** What a seat's sound of a number is. */
+  /** What the sound of a number is; `seat` matters to those that are a seat's own. */
   setBuffer(sound: number, buffer: AudioBuffer, seat: Seat = 1): void {
     this.buffers.set(voiceOf({ sound, seat }), buffer)
   }

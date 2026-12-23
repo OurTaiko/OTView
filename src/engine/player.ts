@@ -776,7 +776,8 @@ export class Player {
     const core = this.core
     if (!core) return
     const heard = core.timeline()
-    const files: [sound: number, seat: Seat, file: string][] = []
+    const files: [sound: number, seat: Seat, file: string][] = [[2, 1, sounds.balloon], [3, 1, sounds.kusudama]]
+    if (!this.drum) files.push([0, 1, sounds.don], [1, 1, sounds.ka])
     for (const view of this.views) {
       const { seat } = view
       view.result = core.result(seat)
@@ -786,8 +787,7 @@ export class Player {
       view.setEnding(crown)
       const ending = endingHeard(crown)
       heard.push({ time: core.info.end, sound: ENDING_SOUND, seat })
-      files.push([2, seat, sounds.balloon], [3, seat, sounds.kusudama], [ENDING_SOUND, seat, ending.sound])
-      if (!this.drum) files.push([0, seat, sounds.don], [1, seat, sounds.ka])
+      files.push([ENDING_SOUND, seat, ending.sound])
       if (ending.voice) {
         heard.push({ time: core.info.end, sound: ENDING_VOICE, seat })
         files.push([ENDING_VOICE, seat, ending.voice])
@@ -825,10 +825,10 @@ export class Player {
     if (buffer && !(this.drum && sound < 2)) this.transport.setBuffer(sound, buffer, seat)
   }
 
-  /** The page's own drum, every seat's. */
+  /** The page's own drum, for every seat. */
   private setDrum(drum: [AudioBuffer, AudioBuffer]): void {
     this.drum = drum
-    for (const seat of this.core?.seats ?? [1]) drum.forEach((buffer, sound) => this.transport.setBuffer(sound, buffer, seat))
+    drum.forEach((buffer, sound) => this.transport.setBuffer(sound, buffer))
   }
 
   /**
@@ -838,7 +838,7 @@ export class Player {
   async setHitSounds(hits: HitSounds | null): Promise<boolean> {
     if (!hits) {
       this.drum = null
-      await Promise.all((this.core?.seats ?? [1]).flatMap((seat) => [this.loadSound(0, seat, sounds.don), this.loadSound(1, seat, sounds.ka)]))
+      await Promise.all([this.loadSound(0, 1, sounds.don), this.loadSound(1, 1, sounds.ka)])
       return true
     }
     const [don, ka] = await Promise.all([this.transport.decode(hits.don.slice(0)), this.transport.decode(hits.ka.slice(0))])
