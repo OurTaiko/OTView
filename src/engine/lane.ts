@@ -78,20 +78,23 @@ export class Lane {
     this.view.addChild(this.lane.view, this.title, this.subtitle)
     this.over = new Container()
     this.over.addChild(this.top.view, this.timing)
-    this.fitTitles()
-    if (fonts.title) {
-      this.awaited.push({ family: fonts.title, size: 57, sample: info.title + info.subtitle, texts: [this.title, this.subtitle], fit: true })
-    }
-    if (fonts.numbers) this.awaited.push({ family: fonts.numbers, size: 38, sample: '+-0123456789', texts: [this.timing], fit: false })
-    for (const font of this.awaited) {
-      // A font the page only declared is not fetched until something is written in it.
-      try {
-        document.fonts.load(`${font.size}px ${font.family}`, font.sample).catch(() => undefined)
-      } catch {
-        // not a font-family value: arrived() drops it
-      }
-    }
+    this.setFonts(fonts)
     if (info.notes.some((note) => note.kind === Kind.Kusudama)) skin.want(ballPictures)
+  }
+
+  /** Writes in other fonts: in the plain one what they leave out, and the rest until its font is there. */
+  setFonts(fonts: Fonts): void {
+    const { title, subtitle, timing, info } = this
+    for (const text of [title, subtitle, timing]) text.style.fontFamily = FALLBACK
+    this.fitTitles()
+    this.awaited = []
+    if (fonts.title) {
+      this.awaited.push({ family: fonts.title, size: 57, sample: info.title + info.subtitle, texts: [title, subtitle], fit: true })
+    }
+    if (fonts.numbers) this.awaited.push({ family: fonts.numbers, size: 38, sample: '+-0123456789', texts: [timing], fit: false })
+    // A font the page only declared is not fetched until something is written in it.
+    void this.fontsLoaded()
+    this.awaited = this.awaited.filter((font) => !this.arrived(font))
   }
 
   /** Another chart in its place: only what is written over the lane is made again, and only if it changed. */

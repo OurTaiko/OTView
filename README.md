@@ -106,6 +106,10 @@
   没开始播时还写出多少 MB。谱面画得出来就先显示，歌和视频到了再接上；视频优先级低，不和别的抢。谱面自己带视频就不下舞台，视频用不了再下。
   首屏只等轨道必需的图（约 2.8 MB），GOGO 的烟花（3.7 MB）和彩球只给用得到的谱面下，也不挡首屏。拿不到的文件列在 `state.missing`。
   本地文件（编辑器）不经过下载，照旧用 `setMusic`、`setBackdrop`、`setLyrics` 直接交。
+- **字体可以由看的人选。** 播放设置里的「字体」管曲名、副标题、歌词和回放的毫秒数（分数、连击、判定是皮肤的图，名牌是页面画的，都不受影响）：
+  默认是页面给的字体；也可以用系统里装的（浏览器能列出时才有这一项，目前是桌面版 Chromium，点了会先问许可），或选一个字体文件
+  （`.ttf`、`.otf`、`.woff`、`.woff2`，不含 `.ttc`）。文件只在本机读，最后选的那个存在浏览器的 IndexedDB 里，选择本身和其他设置一起存在 `localStorage`。
+  字体里没有的字用普通的无衬线字体补。
 - 倍速会连音高一起变（Web Audio 的缓冲播放就是这样）。
 - 回放记录里的游玩选项（流速、镜像等）按记录应用；页面的倍速只是观看速度，不改判定。
 
@@ -200,6 +204,8 @@ const files = {
 }
 await player.open({ text, course: 'Oni', side: 'p2', replay, scene: 'miku', files })
 player.seek(42) // 评论里点时间跳转之类，直接调
+// 换字体，立刻生效；null 换回 create 时给的。用了 Controls 的页面不用调：看的人在设置里选，选了就由控制条换
+player.setFonts({ title: '"Another Font"', numbers: '"Another Font"', lyrics: '"Another Font"' })
 // 名牌：页面画好的一块画布（见 Nameplate）；播放器把它放到轨道上游戏放名牌的位置
 player.setNameplate(plate)
 // 导出视频（控制条里也有）：逐帧画出来，返回文件
@@ -257,7 +263,7 @@ OurTaikoNet 的谱面预览和成绩回放就是这样用的（它的 `web/src/k
 [OurTaiko/OTView 的 release](https://github.com/OurTaiko/OTView/releases) 里，使用方按那个文件的地址引用，例如：
 
 ```
-"otview": "https://github.com/OurTaiko/OTView/releases/download/v0.13.0/otview-0.13.0.tgz"
+"otview": "https://github.com/OurTaiko/OTView/releases/download/v0.14.0/otview-0.14.0.tgz"
 ```
 
 发新版本：改 `package.json` 的版本号，提交并推送，`pnpm build:lib`，`pnpm pack`，打 tag `v<版本>`，把打出的文件放到这个 tag 的

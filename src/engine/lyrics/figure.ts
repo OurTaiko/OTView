@@ -250,11 +250,20 @@ export class LyricsFigure {
   /** `font`: a CSS font-family value; `ratio`: the renderer's pixels to a logical pixel of the stage. */
   constructor(
     readonly track: LyricTrack,
-    private readonly font: string | undefined,
+    private font: string | undefined,
     private readonly fallback: string,
     private readonly ratio: () => number,
   ) {
+    this.setFont(font)
+  }
+
+  /** Writes them in another font (a CSS font-family value), in the plain one until it is there. */
+  setFont(font: string | undefined): void {
+    this.font = font
+    this.fontHere = false
+    this.clear()
     void this.fontsLoaded().then(() => {
+      if (this.font !== font) return
       this.fontHere = true
       this.clear()
     })

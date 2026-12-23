@@ -274,6 +274,8 @@ export class Player {
   private asksFor = ''
   private sceneFound = false
   private lyrics: LyricsFigure | null = null
+  /** What is written over the lane is written in these: the page's (options.fonts), or setFonts's. */
+  private fonts: Fonts
   private movie: MovieFigure | null = null
   private picture: PictureFigure | null = null
   private backdropAsked = 0
@@ -304,6 +306,7 @@ export class Player {
     private readonly options: PlayerOptions,
   ) {
     this.ready = skin.ready
+    this.fonts = options.fonts ?? {}
     this.transport = new Transport(options.mute ?? false)
     this.behind.addChild(this.chartLayer)
     this.scene.addChild(this.base.view, this.behind, this.shade.view, this.middle, this.endingLayer, this.plateLayer, this.front, this.rankLayer, this.lyricsLayer)
@@ -419,6 +422,21 @@ export class Player {
     this.dirty = true
   }
 
+  /**
+   * Writes what is over the lane in other fonts than the page gave at first (options.fonts), or in
+   * those again with null. It shows at once, or as soon as the font is there.
+   */
+  setFonts(fonts: Fonts | null): void {
+    if (this.destroyed) return
+    this.fonts = fonts ?? this.options.fonts ?? {}
+    this.lane?.setFonts(this.fonts)
+    if (this.lyrics) {
+      this.lyrics.setFont(this.fonts.lyrics)
+      void this.lyrics.fontsLoaded().then(() => this.redraw())
+    }
+    this.dirty = true
+  }
+
   /** The renderer's pixels to a logical pixel of the stage. */
   private readonly ratio = (): number => this.app.renderer.resolution
 
@@ -520,7 +538,7 @@ export class Player {
     this.core?.dispose()
     this.lane?.destroy()
     this.core = core
-    this.lane = new Lane(this.skin, core.info, this.options.fonts)
+    this.lane = new Lane(this.skin, core.info, this.fonts)
     this.middle.addChild(this.lane.view)
     this.front.addChild(this.lane.over)
     this.rank?.destroy()
@@ -925,7 +943,7 @@ export class Player {
       else refused.push(name)
     }
     if (tracks.length > 0) {
-      this.lyrics = new LyricsFigure(mergeTracks(tracks), this.options.fonts?.lyrics, FALLBACK, this.ratio)
+      this.lyrics = new LyricsFigure(mergeTracks(tracks), this.fonts.lyrics, FALLBACK, this.ratio)
       this.lyricsLayer.addChild(this.lyrics.view)
       void this.lyrics.fontsLoaded().then(() => this.redraw())
     }

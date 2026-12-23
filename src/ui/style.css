@@ -663,6 +663,19 @@
   text-decoration: underline;
 }
 
+/* A font's name can be long. */
+.otp-field select {
+  max-width: 200px;
+}
+
+.otp-field .otp-font {
+  grid-column: 1 / -1;
+}
+
+.otp-font button[hidden] {
+  display: none;
+}
+
 /* A switch. */
 .otp-switch {
   appearance: none;

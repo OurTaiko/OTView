@@ -2,7 +2,9 @@
 // the time, the speed, the settings, fullscreen; the keys and the gestures on the picture; making
 // a video of the play. All of it is ordinary HTML over the canvas; the player draws nothing of it.
 
+import type { Fonts } from '../engine/lane'
 import type { HandsMode, HandsView, Player } from '../engine/player'
+import { canListFonts, fontsOf, keepFont, keptFont, readFont, systemFonts, type OwnFont } from './font'
 import type { Words } from './strings'
 
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2]
@@ -36,6 +38,10 @@ export type Settings = {
   guideSeen: boolean
   /** Frames a second of an exported video. */
   videoFps: number
+  /** What the player writes in: '' the page's fonts, 'file' the kept font file's, 'system:<family>' one the system has. */
+  font: string
+  /** The name of the font file that is kept, '' if none is. */
+  fontFile: string
 }
 
 /** The order the hands' button goes through. */
@@ -60,7 +66,11 @@ const defaults: Settings = {
   autoplay: false,
   guideSeen: false,
   videoFps: 60,
+  font: '',
+  fontFile: '',
 }
+
+const SYSTEM = 'system:'
 
 export function readSettings(): Settings {
   try {
@@ -204,6 +214,16 @@ export class Controls {
   /** What is about the hands: shown for a recorded play. */
   private handsFields: HTMLElement[] = []
   private readonly handsSelect = el('select')
+  private readonly fontSelect = el('select')
+  private readonly fontNote = el('small')
+  /** The system's families, once the browser has said them. */
+  private families: string[] = []
+  /** The font file's font, once it is read. */
+  private ownFont: OwnFont | null = null
+  /** The chosen font, null for the page's. */
+  private fonts: Fonts | null = null
+  /** Counts the choices: only the latest is shown. */
+  private fontAsked = 0
 
   constructor(
     private readonly root: HTMLElement,
@@ -216,6 +236,7 @@ export class Controls {
     root.tabIndex = 0
     this.build()
     this.listen()
+    void this.useFont()
   }
 
   private build(): void {
@@ -409,6 +430,7 @@ export class Controls {
 
     toggle('stage', w.stage)
     toggle('don', w.don)
+    field(w.font, this.fontSelect).append(this.buildFont(), this.fontNote)
     const choice = (select: HTMLSelectElement, label: string, values: readonly (readonly [string, string])[], chosen: string, choose: (value: string) => void) => {
       for (const [value, name] of values) {
         const option = el('option', '', name)
@@ -457,6 +479,128 @@ export class Controls {
       last.append(video)
     }
     this.panel.append(last)
+  }
+
+  /** The font's list of choices, and the buttons that add to it. */
+  private buildFont(): HTMLElement {
+    const w = this.words
+    const s = this.settings
+    this.fontNote.setAttribute('aria-live', 'polite')
+    this.fontNote.textContent = w.fontHint
+    this.fontSelect.setAttribute('aria-label', w.font)
+    this.fontSelect.addEventListener('change', () => {
+      s.font = this.fontSelect.value
+      writeSettings(s)
+      this.fontNote.textContent = w.fontHint
+      void this.useFont()
+    })
+    this.listFonts()
+
+    const links = el('div', 'otp-links otp-font')
+    if (canListFonts()) {
+      const list = el('button', 'otp-link', w.fontList)
+      list.addEventListener('click', async () => {
+        this.families = await systemFonts()
+        this.listFonts()
+        const any = this.families.length > 0
+        list.hidden = any
+        this.fontNote.textContent = any ? w.fontListed : w.fontRefused
+        if (any) this.fontSelect.focus()
+      })
+      links.append(list)
+    }
+    const input = el('input')
+    input.type = 'file'
+    input.accept = '.ttf,.otf,.woff,.woff2'
+    input.addEventListener('change', () => {
+      const file = input.files?.[0]
+      // The same file can be chosen again.
+      input.value = ''
+      if (file) void this.takeFont(file)
+    })
+    const choose = el('button', 'otp-link', w.fontChoose)
+    choose.addEventListener('click', () => input.click())
+    links.append(choose)
+    return links
+  }
+
+  /** The page's font, the font file that is kept, the system's: what can be chosen now. */
+  private listFonts(): void {
+    const { font, fontFile } = this.settings
+    const option = (value: string, name: string) => {
+      const node = el('option')
+      node.value = value
+      node.textContent = name
+      return node
+    }
+    this.fontSelect.replaceChildren(option('', this.words.fontDefault))
+    if (fontFile) this.fontSelect.append(option('file', fontFile))
+    // The chosen one is there without asking the browser for all of them.
+    const chosen = font.startsWith(SYSTEM) ? font.slice(SYSTEM.length) : ''
+    const families = chosen && !this.families.includes(chosen) ? [chosen, ...this.families] : this.families
+    if (families.length > 0) {
+      const group = el('optgroup')
+      group.label = this.words.fontSystem
+      group.append(...families.map((family) => option(SYSTEM + family, family)))
+      this.fontSelect.append(group)
+    }
+    this.fontSelect.value = font
+  }
+
+  /** Has the player write in the chosen font, read first if it is the kept file's. */
+  private async useFont(): Promise<void> {
+    const asked = ++this.fontAsked
+    const s = this.settings
+    if (s.font === 'file' && !this.ownFont) {
+      const own = await keptFont()
+        .then((data) => (data ? readFont(data) : null))
+        .catch(() => null)
+      if (asked !== this.fontAsked) {
+        if (own) document.fonts.delete(own.face)
+        return
+      }
+      this.ownFont = own
+      if (!own) {
+        // The browser has let go of it.
+        s.font = s.fontFile = ''
+        writeSettings(s)
+        this.listFonts()
+        this.fontNote.textContent = this.words.fontLost
+      }
+    }
+    if (s.font === 'file' && this.ownFont) this.fonts = fontsOf(this.ownFont.family)
+    else this.fonts = s.font.startsWith(SYSTEM) ? fontsOf(s.font.slice(SYSTEM.length)) : null
+    this.player?.setFonts(this.fonts)
+  }
+
+  /** A font file was chosen: it is written in at once, and kept for the next visit. */
+  private async takeFont(file: File): Promise<void> {
+    const asked = ++this.fontAsked
+    const w = this.words
+    const s = this.settings
+    const data = await file.arrayBuffer().catch(() => null)
+    const own = data && (await readFont(data).catch(() => null))
+    if (asked !== this.fontAsked) {
+      if (own) document.fonts.delete(own.face)
+      return
+    }
+    if (!data || !own) {
+      this.fontNote.textContent = w.fontUnreadable
+      return this.useFont()
+    }
+    const before = this.ownFont
+    this.ownFont = own
+    s.font = 'file'
+    s.fontFile = file.name
+    writeSettings(s)
+    this.listFonts()
+    await this.useFont()
+    if (before) document.fonts.delete(before.face)
+    const kept = await keepFont(data).then(
+      () => true,
+      () => false,
+    )
+    this.fontNote.textContent = kept ? w.fontHint : w.fontNotKept
   }
 
   private handsWord(mode: HandsMode): string {
@@ -631,6 +775,8 @@ export class Controls {
     window.clearTimeout(this.idleTimer)
     window.clearTimeout(this.resumeAfterWheel)
     this.player = null
+    this.fontAsked++
+    if (this.ownFont) document.fonts.delete(this.ownFont.face)
     void this.keepAwake()
     for (const part of [this.shield, this.center, this.download, this.result, this.toast, this.stats, this.bar, this.menu, this.panel, this.guide, this.exporter]) part.remove()
     this.root.classList.remove('otp', 'otp-loading', 'otp-playing', 'otp-idle', 'otp-ended', 'otp-touch', 'otp-moving')
@@ -645,6 +791,7 @@ export class Controls {
   /** The player is there: the controls act on it from now on. */
   attach(player: Player): void {
     this.player = player
+    if (this.fonts) player.setFonts(this.fonts)
     player.onChange(() => this.sync())
     this.apply()
     this.sync()
