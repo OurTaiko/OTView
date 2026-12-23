@@ -83,11 +83,12 @@ export type PlayerOptions = {
    */
   don?: Don | null
   /**
-   * Makes the virtual hands (`createHands` of `otview/hands`): asked once, when a recorded play is
-   * first to be shown with them (setHands). They are the player's from then on, and go with it.
-   * Without it there are none. What it is given fetches a file along with the player's own.
+   * Makes the virtual hands (`createHands` of `otview/hands`): asked when a recorded play is
+   * first to be shown with them (setHands), and again for one with another `person`. They are the
+   * player's from then on, and go with it. Without it there are none. What it is given fetches a
+   * file along with the player's own, and is the person who strikes (the chart's `person`).
    */
-  hands?: (download: Download) => Promise<Hands>
+  hands?: (download: Download, person: RemoteFile | null) => Promise<Hands>
 }
 
 export type Chart = {
@@ -107,6 +108,8 @@ export type Chart = {
   read?: TaikoChart
   /** A recorded play of it, as the game writes them (JSON). */
   replay?: string | null
+  /** Who strikes the recorded play in the virtual hands: a model (the package's hands/README.md); none is the package's own. */
+  person?: RemoteFile | null
   /**
    * The backdrop it asks for by name (its SCENEPRESET), of those the stage's catalog has. Left out,
    * or a name the catalog does not have, the stage's parts are drawn at random.
@@ -296,6 +299,9 @@ export class Player {
   private hands: HandsFigure | null = null
   /** The hands while they are made (and after); null until they are first wanted, or if that failed. */
   private handsMade: Promise<void> | null = null
+  /** Who is to strike, and a stop for the hands of whoever was before. */
+  private person: RemoteFile | null = null
+  private handsOf = new AbortController()
   private handsMode: HandsMode = 'off'
   private handsView: HandsView = 'player'
   private freeCamera = false
@@ -553,6 +559,7 @@ export class Player {
     this.listen()
     this.settle(core.info.begin)
     this.backdrop?.restart()
+    this.setPerson(chart.person ?? null)
     this.hands?.hands.play(core.presses())
     this.placeHands()
     this.changed()
@@ -669,6 +676,7 @@ export class Player {
     this.cheered &&= at >= core.info.end
     this.ended &&= at >= this.end
     if ((chart.scene ?? '') !== this.asksFor) void this.changeStage(chart.scene ?? '')
+    this.setPerson(chart.person ?? null)
     this.hands?.hands.play(core.presses())
     this.placeHands()
     this.changed()
@@ -1141,17 +1149,31 @@ export class Player {
     this.dirty = true
   }
 
+  /** Hands of another person are other hands: made again when they are next shown. */
+  private setPerson(person: RemoteFile | null): void {
+    const who = (file: RemoteFile | null) => file && (file.sha256 ?? file.urls.join('\n'))
+    if (who(person) === who(this.person)) return
+    this.person = person
+    this.handsOf.abort()
+    this.handsOf = new AbortController()
+    this.handsMade = null
+    this.hands?.destroy()
+    this.hands = null
+  }
+
   private async makeHands(): Promise<void> {
     if (!this.options.hands) return
+    const { signal } = this.handsOf
+    const download: Download = (file, options) => this.downloads.get(file, { ...options, signal })
     try {
-      const hands = await this.options.hands(this.downloads.get)
-      if (this.destroyed) return hands.dispose()
+      const hands = await this.options.hands(download, this.person)
+      if (this.destroyed || signal.aborted) return hands.dispose()
       this.hands = new HandsFigure(hands)
       this.handsLayer.addChild(this.hands.view)
       if (this.core) hands.play(this.core.presses())
       this.placeHands()
     } catch (error) {
-      if (!this.destroyed) console.warn('The virtual hands could not be loaded; the play goes on without them.', error)
+      if (!this.destroyed && !signal.aborted) console.warn('The virtual hands could not be loaded; the play goes on without them.', error)
     }
   }
 

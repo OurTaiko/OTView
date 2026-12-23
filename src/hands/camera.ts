@@ -34,6 +34,8 @@ const shots: Record<HandsView, { whole: Shot; close: Shot }> = {
 }
 
 const NEAR = 0.05
+/** From a person's own eyes, whose head can be left out: a little over them and behind, to see the hands and the drum. */
+const OVER_EYES = { up: 0.26, away: 0.1 }
 /** This far from a view's place the camera is out of the head it may have begun in. */
 const OUT_OF_HEAD = 0.3
 /** Short of straight up and down, where left and right would change places. */
@@ -45,9 +47,11 @@ const ROOM = { min: new Vector3(-4, 0.05, -4), max: new Vector3(4, 4, 4) }
 export class HandsCamera {
   readonly camera = new PerspectiveCamera(50, 16 / 9, NEAR, 20)
   private readonly frustum = new Frustum()
+  private view: HandsView = 'player'
   private shot = shots.player.whole
 
-  constructor() {
+  /** `own`: where the person's eyes are, if they can be looked from without the head in the way. */
+  constructor(private readonly own: { up: number; away: number } | null = null) {
     // Turned about the upright first, so that it never leans to a side.
     this.camera.rotation.order = 'YXZ'
     this.setView('player', false)
@@ -55,9 +59,16 @@ export class HandsCamera {
 
   /** To a view's own place. */
   setView(view: HandsView, close: boolean): void {
+    this.view = view
     this.shot = shots[view][close ? 'close' : 'whole']
+    if (this.own && view === 'player') this.shot = { ...this.shot, from: eyes(this.own.up + OVER_EYES.up, this.own.away + OVER_EYES.away), near: NEAR }
     this.camera.position.set(...this.shot.from)
     this.aim()
+  }
+
+  /** Whether it is where the person's head is, which is then not to be seen. */
+  get inHead(): boolean {
+    return this.view === 'player' && this.camera.position.distanceTo(new Vector3(...this.shot.from)) < OUT_OF_HEAD
   }
 
   /** Looks the way the view does again, as wide as it does, from where the camera stands. */
@@ -97,8 +108,7 @@ export class HandsCamera {
 
   private update(): void {
     const { camera, shot } = this
-    const inHead = camera.position.distanceTo(new Vector3(...shot.from)) < OUT_OF_HEAD
-    camera.near = inHead ? (shot.near ?? NEAR) : NEAR
+    camera.near = this.inHead ? (shot.near ?? NEAR) : NEAR
     camera.updateProjectionMatrix()
     camera.updateMatrixWorld(true)
   }

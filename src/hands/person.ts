@@ -1,17 +1,21 @@
-// The person who plays: hands/player.glb (made by tools/build-player-model.mjs), whose bones have
-// no rotation at rest, so a bone's turn is the world's. The hands are where the sticks are; the
-// arms are solved back from them to the shoulders. How a hand holds its stick is in grip.ts.
+// The person who plays: hands/player.glb (made by tools/build-player-model.mjs), or a model the page
+// gives in its place, built as hands/README.md says. Its bones have no rotation at rest, so a bone's
+// turn is the world's. The hands are where the sticks are; the arms are solved back from them to
+// the shoulders. How a hand holds its stick is in grip.ts.
 
 import {
   type Bone,
   CylinderGeometry,
   Group,
+  type Material,
   Matrix4,
   Mesh,
   MeshStandardMaterial,
   type Object3D,
   Quaternion,
+  SkinnedMesh,
   SphereGeometry,
+  Texture,
   Vector3,
 } from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
@@ -19,9 +23,16 @@ import { Grip, skinOf } from './grip'
 import { GRIP, STICK_LENGTH, STICK_RADIUS, before, holdStick, stickPose, turnOf, type StickPose } from './drum'
 import { reachAt, type Reach, type Strokes } from './motion'
 
-/** Where the person stands, and turned how: square to the left drum. */
-const STAND = before(0, 0, 0.565)
+/** Turned how the person stands: square to the left drum. */
 const TURN = turnOf(-1)
+/** How far from the drum, where the model does not say. */
+const AWAY = 0.565
+const SPINE = ['spine04', 'spine03', 'spine02', 'spine01']
+const NECK = ['neck01', 'neck02', 'head']
+const ARM = ['upperarm01', 'upperarm02', 'lowerarm01', 'lowerarm02', 'wrist', 'metacarpal1', 'metacarpal2', 'metacarpal3', 'metacarpal4']
+const FINGERS = [1, 2, 3, 4, 5].flatMap((finger) => [1, 2, 3].map((joint) => `finger${finger}-${joint}`))
+/** Every bone the person is moved by; a model may have more. */
+export const personBones: readonly string[] = [...SPINE, ...NECK, ...['L', 'R'].flatMap((side) => [...ARM, ...FINGERS].map((name) => `${name}_${side}`))]
 const UP = new Vector3(0, 1, 0)
 const DOWN = new Vector3(0, -1, 0)
 
@@ -61,11 +72,7 @@ class Arm {
   constructor(bones: Map<string, Bone>, skin: ReadonlyMap<string, Vector3[]>, hand: number) {
     this.side = hand ? 1 : -1
     const letter = hand ? 'R' : 'L'
-    const bone = (name: string) => {
-      const found = bones.get(`${name}_${letter}`)
-      if (!found) throw new Error(`The person has no ${name}_${letter}.`)
-      return found
-    }
+    const bone = (name: string) => bones.get(`${name}_${letter}`) as Bone
     const at = (b: Object3D) => b.getWorldPosition(new Vector3())
     this.upper = [bone('upperarm01'), bone('upperarm02')]
     this.fore = [bone('lowerarm01'), bone('lowerarm02')]
@@ -154,28 +161,54 @@ class Arm {
   }
 }
 
+/** A model's bones by name; throws what is wrong with a model that cannot be the person. */
+function bonesOf(model: Object3D): Map<string, Bone> {
+  const bones = new Map<string, Bone>()
+  model.traverse((part) => {
+    if ((part as Bone).isBone) bones.set(part.name, part as Bone)
+  })
+  const missing = personBones.filter((name) => !bones.has(name))
+  if (missing.length) throw new Error(`The person's model lacks the bones ${missing.join(', ')}.`)
+  const turned = personBones.filter((name) => Math.abs((bones.get(name) as Bone).getWorldQuaternion(new Quaternion()).w) < 0.9999)
+  if (turned.length) throw new Error(`The person's bones ${turned.join(', ')} are turned at rest.`)
+  return bones
+}
+
 export class Person {
   readonly view = new Group()
+  /**
+   * Where the eyes are, up from the floor and away from the drum: of a model that says so (`eyes`,
+   * its scene's extras) and has its head as meshes of its own, which can be left out to look from there.
+   */
+  readonly eyes: { up: number; away: number } | null
+  /** The meshes of what is above the neck, as they are worn and as only their shadow is seen. */
+  private readonly head: { mesh: Mesh; worn: Material; bare: Material }[] = []
   private readonly arms: [Arm, Arm]
   private readonly spine: Bone[]
   private readonly neck: Bone[]
 
   constructor(model: Object3D) {
-    const bones = new Map<string, Bone>()
+    model.updateMatrixWorld(true)
+    const bones = bonesOf(model)
     model.traverse((part) => {
-      if ((part as Bone).isBone) bones.set(part.name, part as Bone)
-      if (part instanceof Mesh) {
-        part.castShadow = part.receiveShadow = true
-        // The bones move it out of the box it was measured in.
-        part.frustumCulled = false
+      if (!(part instanceof Mesh)) return
+      part.castShadow = part.receiveShadow = true
+      // The bones move it out of the box it was measured in.
+      part.frustumCulled = false
+      // (A mesh of several materials comes as a group of meshes, of the mesh's name.)
+      if (part instanceof SkinnedMesh && [part.name, part.parent?.name].some((name) => name === 'head_mesh')) {
+        const worn = part.material as Material
+        this.head.push({ mesh: part, worn, bare: Object.assign(worn.clone(), { colorWrite: false, depthWrite: false }) })
       }
     })
-    model.updateMatrixWorld(true)
+    const { away = AWAY, eyes } = model.userData as { away?: number; eyes?: number }
+    this.eyes = eyes !== undefined && this.head.length ? { up: eyes, away } : null
     const skin = skinOf(model)
     this.arms = [new Arm(bones, skin, 0), new Arm(bones, skin, 1)]
-    this.spine = ['spine04', 'spine03', 'spine02', 'spine01'].map((name) => bones.get(name) as Bone)
-    this.neck = ['neck01', 'neck02', 'head'].map((name) => bones.get(name) as Bone)
-    model.position.copy(STAND)
+    this.spine = SPINE.map((name) => bones.get(name) as Bone)
+    this.neck = NECK.map((name) => bones.get(name) as Bone)
+    // Someone shorter stands nearer.
+    model.position.copy(before(0, 0, away))
     model.rotation.y = TURN
     this.view.add(model, this.arms[0].stick, this.arms[1].stick)
   }
@@ -184,6 +217,11 @@ export class Person {
   static async load(file: Uint8Array<ArrayBuffer>): Promise<Person> {
     const { scene } = await new GLTFLoader().parseAsync(file.buffer, '')
     return new Person(scene)
+  }
+
+  /** Leaves out the head for whoever looks from inside it; its shadow stays. */
+  set headless(on: boolean) {
+    for (const { mesh, worn, bare } of this.head) mesh.material = on ? bare : worn
   }
 
   /** The person at a time. */
@@ -204,12 +242,13 @@ export class Person {
 
   dispose(): void {
     for (const arm of this.arms) arm.dispose()
+    this.headless = false
+    for (const { bare } of this.head) bare.dispose()
     this.view.traverse((part) => {
       if (!(part instanceof Mesh)) return
       part.geometry.dispose()
-      const material = part.material as MeshStandardMaterial
-      material.map?.dispose()
-      material.normalMap?.dispose()
+      const material = part.material as Material
+      for (const value of Object.values(material)) if (value instanceof Texture) value.dispose()
       material.dispose()
     })
   }
