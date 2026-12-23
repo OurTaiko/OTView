@@ -23,7 +23,7 @@ pnpm build:person
 
 ## 换成别的人物
 
-`createHands({ assets, person })` 的 `person`（网站给播放器的是 `open` 的 `person`）是另一个人物模型的地址。取不到或用不了时，
+`createHands({ assets, person })` 的 `person`（用播放器时是 `player.setPerson`）是另一个人物模型的地址。取不到或用不了时，
 控制台有一条警告，仍由 `player.glb` 来打。模型要这样做：
 
 - 一个 glTF 2.0 的 `.glb`，贴图都在文件里（PNG、JPEG、WebP），不用 Draco、Meshopt、KTX2 压缩。

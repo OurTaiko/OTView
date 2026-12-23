@@ -84,9 +84,9 @@ export type PlayerOptions = {
   don?: Don | null
   /**
    * Makes the virtual hands (`createHands` of `otview/hands`): asked when a recorded play is
-   * first to be shown with them (setHands), and again for one with another `person`. They are the
+   * first to be shown with them (setHands), and again for another person (setPerson). They are the
    * player's from then on, and go with it. Without it there are none. What it is given fetches a
-   * file along with the player's own, and is the person who strikes (the chart's `person`).
+   * file along with the player's own, and is the person who strikes; null is the package's own.
    */
   hands?: (download: Download, person: RemoteFile | null) => Promise<Hands>
 }
@@ -108,8 +108,6 @@ export type Chart = {
   read?: TaikoChart
   /** A recorded play of it, as the game writes them (JSON). */
   replay?: string | null
-  /** Who strikes the recorded play in the virtual hands: a model (the package's hands/README.md); none is the package's own. */
-  person?: RemoteFile | null
   /**
    * The backdrop it asks for by name (its SCENEPRESET), of those the stage's catalog has. Left out,
    * or a name the catalog does not have, the stage's parts are drawn at random.
@@ -559,7 +557,6 @@ export class Player {
     this.listen()
     this.settle(core.info.begin)
     this.backdrop?.restart()
-    this.setPerson(chart.person ?? null)
     this.hands?.hands.play(core.presses())
     this.placeHands()
     this.changed()
@@ -676,7 +673,6 @@ export class Player {
     this.cheered &&= at >= core.info.end
     this.ended &&= at >= this.end
     if ((chart.scene ?? '') !== this.asksFor) void this.changeStage(chart.scene ?? '')
-    this.setPerson(chart.person ?? null)
     this.hands?.hands.play(core.presses())
     this.placeHands()
     this.changed()
@@ -1111,6 +1107,24 @@ export class Player {
     this.placeHands()
   }
 
+  /**
+   * Who strikes in the virtual hands: the address of a model (the package's hands/README.md), or
+   * null for the package's own person. Whoever it is stays from chart to chart, as the Don does.
+   * Hands of another person are other hands: made again, at once where they are shown.
+   */
+  setPerson(person: RemoteFile | null): void {
+    if (this.destroyed) return
+    const who = (file: RemoteFile | null) => file && (file.sha256 ?? file.urls.join('\n'))
+    if (who(person) === who(this.person)) return
+    this.person = person
+    this.handsOf.abort()
+    this.handsOf = new AbortController()
+    this.handsMade = null
+    this.hands?.destroy()
+    this.hands = null
+    this.placeHands()
+  }
+
   /** Whether the hands' camera can be moved from its view's place (`moveCamera`). No longer: it goes back there. */
   setFreeCamera(on: boolean): void {
     if (on === this.freeCamera) return
@@ -1147,18 +1161,6 @@ export class Player {
     this.hands?.setMode(mode, this.handsView)
     if (mode !== 'off') this.handsMade ??= this.makeHands()
     this.dirty = true
-  }
-
-  /** Hands of another person are other hands: made again when they are next shown. */
-  private setPerson(person: RemoteFile | null): void {
-    const who = (file: RemoteFile | null) => file && (file.sha256 ?? file.urls.join('\n'))
-    if (who(person) === who(this.person)) return
-    this.person = person
-    this.handsOf.abort()
-    this.handsOf = new AbortController()
-    this.handsMade = null
-    this.hands?.destroy()
-    this.hands = null
   }
 
   private async makeHands(): Promise<void> {

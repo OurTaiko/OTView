@@ -255,8 +255,8 @@ const player = await Player.create(host, {
 player.setHands('corner', 'player') // 'off' | 'corner' | 'full'；视角 'player' | 'shoulder' | 'side' | 'cabinet'
 ```
 
-打鼓的人可以换：`open` 的 `person` 是另一个人物模型的地址（`{ urls, size, sha256 }`），模型的要求见 [hands/README.md](hands/README.md)。
-不给就是包里自带的人；换了人，手元会重新做一次。
+打鼓的人可以换：`player.setPerson({ urls, size, sha256 })` 给另一个人物模型的地址，`null` 换回包里自带的人；模型的要求见 [hands/README.md](hands/README.md)。
+和咚、名牌一样由页面单独设，换谱、换回放都不变；换了人，手元会重新做一次。
 
 给了 `hands`，打开回放时控制条上就有它的按钮，设置里有显示方式和视角（默认小窗、第一人称），`Controls` 会自己调 `setHands`。
 不给就没有，其余不变。做出来的手元归播放器，`player.destroy()` 会一起销毁。
