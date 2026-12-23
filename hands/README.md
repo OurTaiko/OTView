@@ -45,3 +45,21 @@ pnpm build:person
 （`src/hands/arms.ts`），模型不用另外拆分。镜头离开头的位置（自由视角）就画出整个人。
 手和前臂上的东西（袖口、手镯）的权重要主要跟着 `lowerarm01` 或它下级的骨骼，另加的骨骼也挂在它们下面；
 挂在别处的，玩家视角里看不到，其他视角照常显示。
+
+### 从 MMD 模型（PMX）转
+
+`tools/pmx-to-glb.mjs` 把 PMX 2.0 的人物转成上面要求的 glb，需要 ImageMagick：
+
+```bash
+pnpm convert:pmx 模型.pmx 人物.glb --copyright "模型名 (c) 作者"
+```
+
+骨骼要用 MMD 的常用名（`上半身2`、`腕捩`、`手捩`、`親指０` 这些也要有），缺了会报出名字。头发、裙子不会飘，表情、物理、
+高光贴图和卡通着色都不带。其余选项写在脚本开头。以「Miy式 古明地こいしVer1.0」为例：
+
+```bash
+pnpm convert:pmx 古明地こいしVer1.0.pmx koishi.glb --copyright "Miy式 古明地こいし (c) MiyRain" \
+  --scale 0.09 --away 0.45 --drop モーフ,ハート,涙 --blend アイライン,まゆ --forearm 袖_
+```
+
+转之前看清模型的条款：很多模型不许再分发，而放在网页上，看的人都会下载到文件。模型本身和转出来的文件不要提交到这个仓库。
