@@ -59,6 +59,8 @@ function arms({ missedMs }: Shown, time: number, up: boolean): { cel: number; at
 export class Lane {
   /** The lane and what is on it under the notes. */
   readonly low: Container
+  /** The sign that a branch went up or down a level, of the lane and not of what is over it. */
+  readonly level: Container
   /** The notes: 2P's arms reach up over 1P's lane (手つなぎ), and 1P's down over 2P's. */
   readonly notes: Container
   /** The notes' texts, over the arms of either lane. */
@@ -68,6 +70,7 @@ export class Lane {
   /** What the Don with its balloon is under too: `overlays`. */
   readonly over = new Container()
   private readonly lane = new Painter()
+  private readonly sign = new Painter()
   private readonly heads = new Painter()
   private readonly texts = new Painter()
   private readonly front = new Painter()
@@ -84,6 +87,7 @@ export class Lane {
     fonts: Fonts = {},
   ) {
     this.low = this.lane.view
+    this.level = this.sign.view
     this.notes = this.heads.view
     this.words = this.texts.view
     this.high = this.front.view
@@ -93,7 +97,7 @@ export class Lane {
     })
     this.timing.visible = false
     this.over.addChild(this.top.view, this.timing)
-    for (const layer of [this.low, this.notes, this.words, this.high, this.over]) layer.y = layout.down
+    for (const layer of [this.low, this.level, this.notes, this.words, this.high, this.over]) layer.y = layout.down
     this.letters = new Lettering([this.timing], 38, () => '+-0123456789')
     this.setFonts(fonts)
   }
@@ -215,6 +219,10 @@ export class Lane {
 
     out.end()
 
+    this.sign.begin()
+    if (this.info.branches) this.levelChange(frame, effects, time)
+    this.sign.end()
+
     this.heads.begin()
     this.texts.begin()
     this.drawNotes(frame, effects, time)
@@ -321,6 +329,32 @@ export class Lane {
         t,
       ) * towards
     out.put(label(frame.route), x, y + offset, w, h, arriving)
+  }
+
+  /** Over the drum, whether a branch went to a better route or a worse one. */
+  private levelChange(frame: Frame, effects: Effects, time: number): void {
+    const changed = effects.branchChanged
+    if (!changed || time < changed.at || time - changed.at >= 1.392) return
+    const t = time - changed.at
+    const badge = this.picture(frame.route > changed.before ? 'branch/level_up.png' : 'branch/level_down.png').texture
+    const scale = curve(
+      [
+        [0, 1],
+        [0.116, 1.2],
+        [0.232, 1],
+      ],
+      t,
+    )
+    const alpha = curve(
+      [
+        [0, 0],
+        [0.116, 1],
+        [1.276, 1],
+        [1.392, 0],
+      ],
+      t,
+    )
+    this.sign.put(badge, 376.5 - (264 * scale) / 2, LANE_TOP - 42 - (84 * scale) / 2, 264 * scale, 84 * scale, alpha)
   }
 
   /** The notes the core listed, the earliest on top, and their texts. */
@@ -473,31 +507,6 @@ export class Lane {
       const height = 80 * judgmentScale(t)
       const alpha = Math.min(1, (0.25 - t) * 12)
       out.put(picture.texture, jx - 72, jy - 90 - height, 144, height, alpha)
-    }
-
-    // Over the drum, whether a branch went to a better route or a worse one.
-    const changed = effects.branchChanged
-    if (changed && time - changed.at >= 0 && time - changed.at < 1.392) {
-      const t = time - changed.at
-      const badge = this.picture(frame.route > changed.before ? 'branch/level_up.png' : 'branch/level_down.png').texture
-      const scale = curve(
-        [
-          [0, 1],
-          [0.116, 1.2],
-          [0.232, 1],
-        ],
-        t,
-      )
-      const alpha = curve(
-        [
-          [0, 0],
-          [0.116, 1],
-          [1.276, 1],
-          [1.392, 0],
-        ],
-        t,
-      )
-      out.put(badge, 376.5 - (264 * scale) / 2, LANE_TOP - 42 - (84 * scale) / 2, 264 * scale, 84 * scale, alpha)
     }
   }
 
@@ -740,6 +749,6 @@ export class Lane {
   }
 
   destroy(): void {
-    for (const layer of [this.low, this.notes, this.words, this.high, this.over]) layer.destroy({ children: true })
+    for (const layer of [this.low, this.level, this.notes, this.words, this.high, this.over]) layer.destroy({ children: true })
   }
 }

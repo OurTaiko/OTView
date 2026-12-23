@@ -340,8 +340,9 @@ export class Player {
   /**
    * Lays the picture's layers over each other, back to front. Two lanes are laid as the game has
    * them: the dark over a header under the Dons, and the kusudama over everything of the play.
-   * With one lane the dark is over its Don and the ball under what the HUD has over it, as this
-   * player has always drawn it; the game does not.
+   * 2P's sign of another level is hidden under 1P's cover there.
+   * With one lane the dark is over its Don, the ball under what the HUD has over it and that sign
+   * over the cover's edge, as this player has always drawn them; the game does not.
    */
   private arrange(): void {
     const { views, behind, middle, front } = this
@@ -356,7 +357,7 @@ export class Player {
     const lanes = views.map(({ lane }) => lane)
     // 1P's hands are over 2P's where they meet.
     const notes = lanes.map((lane) => lane.notes).reverse()
-    place(middle, [...lanes.map((lane) => lane.low), ...notes, ...lanes.map((lane) => lane.words), ...lanes.map((lane) => lane.high), this.titles?.view])
+    place(middle, [...lanes.flatMap((lane) => (two ? [lane.low, lane.level] : [lane.low])), ...notes, ...lanes.map((lane) => lane.words), ...lanes.map((lane) => lane.high), ...(two ? [] : lanes.map((lane) => lane.level)), this.titles?.view])
     place(this.endingLayer, views.map((view) => view.endingPlace))
     place(this.plateLayer, plates.map((plate) => plate?.view))
     place(front, [...dons.map((don) => don?.front), two ? null : this.kusudama.view, ...views.map(({ lane }) => lane.over)])
