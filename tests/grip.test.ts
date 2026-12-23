@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs'
 import { type Bone, Group, SkinnedMesh, Vector3 } from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { beforeAll, describe, expect, it } from 'vitest'
-import { GRIP, STICK_LENGTH, STICK_RADIUS, faceMatrix, turnOf } from '../src/hands/drum'
+import { GRIP, STICK_LENGTH, STICK_RADIUS, drums } from '../src/hands/drum'
 import { type Strokes, strokesOf } from '../src/hands/motion'
 import { Person } from '../src/hands/person'
 
@@ -71,14 +71,15 @@ function ball(person: Person, hand: number, finger: number): Vector3 {
   return person.view.children[1 + hand].worldToLocal(last.localToWorld(end.multiplyScalar(0.5)))
 }
 
-describe('the grip', () => {
+describe.each([1, 2] as const)('the grip at seat %i', (seat) => {
+  const drum = drums[seat]
   let person: Person
   // Don and ka of both hands: struck, on the way, raised.
   const strokes = strokesOf([1, 0, 1, 2, 3, 2].map((key, i) => ({ time: 1 + i * 0.5, key })))
   const times = [1, 1.2, 1.4, 1.5, 1.7, 1.9, 2, 2.4, 2.5, 2.7, 2.9, 3, 3.3, 3.5]
 
   beforeAll(async () => {
-    person = new Person(await model())
+    person = new Person(await model(), drum)
   })
 
   it('has every finger on the stick and none of them in it', () => {
@@ -130,7 +131,7 @@ describe('the grip', () => {
   it('keeps the upper arm still in a stream, and the stick off the drum between its hits', () => {
     const stream = strokesOf(Array.from({ length: 32 }, (_, i) => ({ time: 1 + i * 0.1, key: i % 2 ? 1 : 2 })))
     const slow = strokesOf(Array.from({ length: 8 }, (_, i) => ({ time: 1 + i * 0.4, key: i % 2 ? 1 : 2 })))
-    const inFace = faceMatrix.clone().invert()
+    const inFace = drum.face.clone().invert()
     /** How far the upper arm swings (degrees) and the tip rises (metres). */
     const swing = (hands: Strokes) => {
       const [arm, tips]: [Vector3[], number[]] = [[], []]
@@ -152,14 +153,14 @@ describe('the grip', () => {
   })
 
   it('brings the forearms from below, not from the sides', () => {
-    const inFace = faceMatrix.clone().invert()
+    const inFace = drum.face.clone().invert()
     for (let time = 1; time < 3.5; time += 0.05) {
       person.pose(strokes, time)
       person.view.updateMatrixWorld(true)
       for (const [side, letter] of [[-1, 'L'], [1, 'R']] as const) {
         const at = (name: string) => (person.view.getObjectByName(`${name}_${letter}`) as Bone).getWorldPosition(new Vector3())
         // From where the person faces, which is the drum.
-        const { x, z } = at('wrist').sub(at('lowerarm01')).applyAxisAngle(new Vector3(0, 1, 0), -turnOf(-1))
+        const { x, z } = at('wrist').sub(at('lowerarm01')).applyAxisAngle(new Vector3(0, 1, 0), -drum.turn)
         const { x: across } = at('wrist').applyMatrix4(inFace)
         expect(Math.abs((Math.atan2(-side * x, -z) * 180) / Math.PI), `at ${time}`).toBeLessThan(30)
         // Both in front of the drum's own width.

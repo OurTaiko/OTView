@@ -21,11 +21,9 @@ import {
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { armsOf } from './arms'
 import { Grip, skinOf } from './grip'
-import { GRIP, STICK_LENGTH, STICK_RADIUS, before, holdStick, stickPose, turnOf, type StickPose } from './drum'
+import { GRIP, STICK_LENGTH, STICK_RADIUS, holdStick, stickPose, type Drum, type StickPose } from './drum'
 import { reachAt, type Reach, type Strokes } from './motion'
 
-/** Turned how the person stands: square to the left drum. */
-const TURN = turnOf(-1)
 /** How far from the drum, where the model does not say. */
 const AWAY = 0.565
 const SPINE = ['spine04', 'spine03', 'spine02', 'spine01']
@@ -70,7 +68,7 @@ class Arm {
   readonly stick = new Group()
   private readonly pose: StickPose = stickPose()
 
-  constructor(bones: Map<string, Bone>, skin: ReadonlyMap<string, Vector3[]>, hand: number) {
+  constructor(bones: Map<string, Bone>, skin: ReadonlyMap<string, Vector3[]>, hand: number, private readonly drum: Drum) {
     this.side = hand ? 1 : -1
     const letter = hand ? 'R' : 'L'
     const bone = (name: string) => bones.get(`${name}_${letter}`) as Bone
@@ -98,11 +96,11 @@ class Arm {
 
   /** Closes the fingers around the stick where the reach has it (`pose`); the hand's turn and its wrist. */
   private hold(reach: Reach, hand: number): { wrist: Vector3; held: Quaternion } {
-    const { grip, direction } = holdStick(reach, hand, this.pose)
+    const { grip, direction } = holdStick(reach, hand, this.drum, this.pose)
     // The fingers give as the stick goes up. The palm looks in and down: from above
     // the stick comes out between thumb and forefinger.
     const { through, direction: lying } = this.grip.hold(reach.lift, this.held)
-    const palm = new Vector3(-this.side * 0.82, -0.55, 0.05).applyAxisAngle(UP, TURN)
+    const palm = new Vector3(-this.side * 0.82, -0.55, 0.05).applyAxisAngle(UP, this.drum.turn)
     const held = turn(lying, this.grip.palm, direction, palm, new Quaternion())
     return { wrist: this.rest.wrist.clone().sub(through).applyQuaternion(held).add(grip), held }
   }
@@ -127,7 +125,7 @@ class Arm {
     line.normalize()
     const bent = (a * a + reachTo * reachTo - b * b) / (2 * reachTo)
     // The elbow hangs beside the body, a little back, so that the forearm comes from below.
-    const hang = new Vector3(side * 0.1, 0, 0.25).applyAxisAngle(UP, TURN).add(DOWN)
+    const hang = new Vector3(side * 0.1, 0, 0.25).applyAxisAngle(UP, this.drum.turn).add(DOWN)
     hang.addScaledVector(line, -hang.dot(line)).normalize()
     const elbow = shoulder.clone().addScaledVector(line, bent).addScaledVector(hang, Math.sqrt(Math.max(a * a - bent * bent, 0)))
     const upper = elbow.clone().sub(shoulder)
@@ -175,6 +173,11 @@ function bonesOf(model: Object3D): Map<string, Bone> {
   return bones
 }
 
+/** The model in a file (a .glb, with all it needs in it). */
+export async function modelOf(file: Uint8Array<ArrayBuffer>): Promise<Object3D> {
+  return (await new GLTFLoader().parseAsync(file.buffer, '')).scene
+}
+
 export class Person {
   readonly view = new Group()
   /**
@@ -190,7 +193,11 @@ export class Person {
   private readonly spine: Bone[]
   private readonly neck: Bone[]
 
-  constructor(model: Object3D) {
+  /**
+   * Before the drum they are to play. The bones are the person's own from then on; what they move,
+   * and its pictures, a copy of the model may share.
+   */
+  constructor(model: Object3D, drum: Drum) {
     model.updateMatrixWorld(true)
     const bones = bonesOf(model)
     const skin = skinOf(model)
@@ -212,20 +219,15 @@ export class Person {
     }
     const { away = AWAY, eyes } = model.userData as { away?: number; eyes?: number }
     this.eyes = eyes === undefined ? null : { up: eyes, away }
-    this.arms = [new Arm(bones, skin, 0), new Arm(bones, skin, 1)]
+    this.arms = [new Arm(bones, skin, 0, drum), new Arm(bones, skin, 1, drum)]
     this.spine = SPINE.map((name) => bones.get(name) as Bone)
     this.neck = NECK.map((name) => bones.get(name) as Bone)
     // Someone shorter stands nearer.
-    model.position.copy(before(0, 0, away))
-    model.rotation.y = TURN
+    model.position.copy(drum.before(0, 0, away))
+    model.rotation.y = drum.turn
     this.view.add(model, this.arms[0].stick, this.arms[1].stick)
   }
 
-  /** From the model's file (a .glb, with all it needs in it). */
-  static async load(file: Uint8Array<ArrayBuffer>): Promise<Person> {
-    const { scene } = await new GLTFLoader().parseAsync(file.buffer, '')
-    return new Person(scene)
-  }
 
   /** As the person sees themselves: their arms, and the shadow of all of them. */
   set seenByThemselves(on: boolean) {
