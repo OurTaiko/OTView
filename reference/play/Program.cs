@@ -12,9 +12,15 @@
 //        "The play" is: which of PlayWire's header numbers changed since the step before, as
 //        bits (the first time all of them), those numbers, the step's events (the header's
 //        number 17 counts them), then 1 if the notes and bars shown (PlaySession.IsShown)
-//        changed + 2 if the notes resolved did + 4 if the notes and bars played (IsActive) did,
-//        and each changed set in that order as 32 notes a number, the lowest bit first; bars
-//        come after the notes.
+//        changed + 2 if the notes resolved did + 4 if the notes and bars played (IsActive) did
+//        + 8 if the notes holding hands did, and each changed set in that order as 32 notes a
+//        number, the lowest bit first; bars come after the notes.
+//   {"kind":"pair","text":…,"seats":[{"course":…,"side":…,"replay":""},{…}],"route":…,"rate":…,
+//    "steps":[seat,kind,time,flag, …]}    a step of seat 0 (1P) or 1 as above, or seat 2: both to a time
+//     -> 0, for each seat the notes' count, the bars' count and each note's kind, text and ball (-1
+//        for none), the balls' count, the two plays as they opened, then after each step both
+//        plays, and of every ball 0 when it is as it was, else 1 and PairWire.Ball's numbers; or why
+//        a seat did not open and the message.
 //   {"kind":"chart","text":…,"course":…,"side":…,"replay":""}
 //     -> 0 and the chart (see Chart below), as the recorded play had it when there is one; or
 //        why not and the message.
@@ -46,6 +52,7 @@ for (string line; (line = reader.ReadLine()) != null;)
     switch (o.GetProperty("kind").GetString())
     {
         case "play": Play(o); break;
+        case "pair": Pair(o); break;
         case "chart": Chart(o); break;
         case "record": Record(o.GetProperty("json").GetString()); break;
         case "gauge": Gauge(o); break;
@@ -78,45 +85,8 @@ void Play(JsonElement o)
     var session = PlayWire.Of(handle).Session;
     var chart = session.Chart;
     Num(chart.Notes.Count); Num(chart.Bars.Count);
-    var last = new long[PlayWire.Header];
-    bool first = true;
-    uint[] shown = null, resolved = null, active = null;
-
-    void Answer(double[] answer)
-    {
-        double mask = 0;
-        for (int i = 0; i < PlayWire.Header; i++)
-            if (first || BitConverter.DoubleToInt64Bits(answer[i]) != last[i]) mask += Math.Pow(2, i);
-        Num(mask);
-        for (int i = 0; i < PlayWire.Header; i++)
-        {
-            long bits = BitConverter.DoubleToInt64Bits(answer[i]);
-            if (first || bits != last[i]) Num(answer[i]);
-            last[i] = bits;
-        }
-        for (int i = PlayWire.Header; i < answer.Length; i++) Num(answer[i]);
-
-        // Notes, then bars.
-        int all = chart.Notes.Count + chart.Bars.Count;
-        var nowShown = new uint[(all + 31) / 32];
-        var nowActive = new uint[(all + 31) / 32];
-        var nowResolved = new uint[(chart.Notes.Count + 31) / 32];
-        for (int i = 0; i < all; i++)
-        {
-            var note = i < chart.Notes.Count ? chart.Notes[i] : chart.Bars[i - chart.Notes.Count];
-            if (session.IsShown(note)) nowShown[i / 32] |= 1u << (i % 32);
-            if (session.IsActive(note)) nowActive[i / 32] |= 1u << (i % 32);
-            if (i < chart.Notes.Count && session.Resolved[i]) nowResolved[i / 32] |= 1u << (i % 32);
-        }
-        bool shownChanged = first || !nowShown.AsSpan().SequenceEqual(shown), resolvedChanged = first || !nowResolved.AsSpan().SequenceEqual(resolved),
-            activeChanged = first || !nowActive.AsSpan().SequenceEqual(active);
-        Num((shownChanged ? 1 : 0) + (resolvedChanged ? 2 : 0) + (activeChanged ? 4 : 0));
-        if (shownChanged) foreach (uint word in nowShown) Num(word);
-        if (resolvedChanged) foreach (uint word in nowResolved) Num(word);
-        if (activeChanged) foreach (uint word in nowActive) Num(word);
-        shown = nowShown; resolved = nowResolved; active = nowActive;
-        first = false;
-    }
+    var writer = new SeatWriter(w, session);
+    void Answer(double[] answer) => writer.Write(answer);
 
     Answer(PlayWire.Opened(handle));
     var steps = o.GetProperty("steps");
@@ -128,6 +98,59 @@ void Play(JsonElement o)
         Answer(numbers[i] == 0 ? PlayWire.Advance(handle, numbers[i + 1], numbers[i + 2] != 0) : PlayWire.Hit(handle, numbers[i + 2] != 0, numbers[i + 1]));
     foreach (double number in PlayWire.Summary(handle)) Num(number);
     PlayWire.Close(handle);
+}
+
+void Pair(JsonElement o)
+{
+    var handles = new int[2];
+    for (int seat = 0; seat < 2; seat++)
+    {
+        var s = o.GetProperty("seats")[seat];
+        handles[seat] = PlayWire.Open(o.GetProperty("text").GetString(), s.GetProperty("course").GetString(), s.GetProperty("side").GetString(),
+            o.GetProperty("route").GetInt32(), o.GetProperty("rate").GetDouble(), double.NaN, s.GetProperty("replay").GetString(), out int status, out string message);
+        if (handles[seat] != 0) continue;
+        Num(status); Text(message);
+        return;
+    }
+    Num(0);
+    var pair = new PairWire(PlayWire.Of(handles[0]), PlayWire.Of(handles[1]));
+    var writers = new SeatWriter[2];
+    for (int seat = 0; seat < 2; seat++)
+    {
+        var session = pair.Seats[seat].Session;
+        writers[seat] = new SeatWriter(w, session);
+        Num(session.Chart.Notes.Count); Num(session.Chart.Bars.Count);
+        for (int i = 0; i < session.Chart.Notes.Count; i++) { Num((int)session.Chart.Notes[i].Kind); Num((int)session.Chart.Notes[i].Moji); Num(pair.BallOf(seat, i)); }
+    }
+    Num(pair.Balls.Count);
+    var balls = new double[pair.Balls.Count][];
+
+    void Answers(int pressed, int hit)
+    {
+        for (int seat = 0; seat < 2; seat++) writers[seat].Write(pair.Answer(seat, seat == pressed ? hit : -1));
+        for (int i = 0; i < balls.Length; i++)
+        {
+            var now = pair.Ball(i);
+            // (Equals has a NaN equal to itself.)
+            bool changed = balls[i] == null || !now.AsSpan().SequenceEqual(balls[i]);
+            Num(changed ? 1 : 0);
+            if (changed) foreach (double number in now) Num(number);
+            balls[i] = now;
+        }
+    }
+
+    Answers(-1, -1);
+    var steps = o.GetProperty("steps").EnumerateArray().Select(number => number.GetDouble()).ToArray();
+    for (int i = 0; i + 3 < steps.Length; i += 4)
+    {
+        int seat = (int)steps[i];
+        double time = steps[i + 2];
+        bool flag = steps[i + 3] != 0;
+        if (seat == 2) { pair.AdvanceBoth(time); Answers(-1, -1); }
+        else if (steps[i + 1] == 0) { pair.Advance(seat, time, flag); Answers(-1, -1); }
+        else Answers(seat, pair.Hit(seat, flag, time));
+    }
+    foreach (int handle in handles) PlayWire.Close(handle);
 }
 
 // How many numbers follow, then the chart's numbers in the model's order, each list after its
@@ -275,4 +298,58 @@ void Gauge(JsonElement o)
             Num(gauge.Increment(Judgment.Bad, (BranchRoute)route));
         }
     }
+}
+
+// Writes one play after each step: only what changed since the step before.
+sealed class SeatWriter
+{
+    readonly BinaryWriter w;
+    readonly PlaySession session;
+    readonly long[] last = new long[PlayWire.Header];
+    bool first = true;
+    uint[] shown, resolved, active, hands;
+
+    public SeatWriter(BinaryWriter writer, PlaySession play) { w = writer; session = play; }
+
+    public void Write(double[] answer)
+    {
+        double mask = 0;
+        for (int i = 0; i < PlayWire.Header; i++)
+            if (first || BitConverter.DoubleToInt64Bits(answer[i]) != last[i]) mask += Math.Pow(2, i);
+        w.Write(mask);
+        for (int i = 0; i < PlayWire.Header; i++)
+        {
+            long bits = BitConverter.DoubleToInt64Bits(answer[i]);
+            if (first || bits != last[i]) w.Write(answer[i]);
+            last[i] = bits;
+        }
+        for (int i = PlayWire.Header; i < answer.Length; i++) w.Write(answer[i]);
+
+        // Notes, then bars.
+        var chart = session.Chart;
+        int notes = chart.Notes.Count, all = notes + chart.Bars.Count;
+        ChartNote Entry(int i) => i < notes ? chart.Notes[i] : chart.Bars[i - notes];
+        var nowShown = Bits(all, i => session.IsShown(Entry(i)));
+        var nowResolved = Bits(notes, i => session.Resolved[i]);
+        var nowActive = Bits(all, i => session.IsActive(Entry(i)));
+        var nowHands = Bits(notes, session.HoldsHands);
+        bool Changed(uint[] now, uint[] before) => first || !now.AsSpan().SequenceEqual(before);
+        bool shownChanged = Changed(nowShown, shown), resolvedChanged = Changed(nowResolved, resolved), activeChanged = Changed(nowActive, active), handsChanged = Changed(nowHands, hands);
+        w.Write((double)((shownChanged ? 1 : 0) + (resolvedChanged ? 2 : 0) + (activeChanged ? 4 : 0) + (handsChanged ? 8 : 0)));
+        if (shownChanged) Put(nowShown);
+        if (resolvedChanged) Put(nowResolved);
+        if (activeChanged) Put(nowActive);
+        if (handsChanged) Put(nowHands);
+        shown = nowShown; resolved = nowResolved; active = nowActive; hands = nowHands;
+        first = false;
+    }
+
+    static uint[] Bits(int count, Func<int, bool> on)
+    {
+        var bits = new uint[(count + 31) / 32];
+        for (int i = 0; i < count; i++) if (on(i)) bits[i / 32] |= 1u << (i % 32);
+        return bits;
+    }
+
+    void Put(uint[] words) { foreach (uint word in words) w.Write((double)word); }
 }

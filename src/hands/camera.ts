@@ -3,33 +3,51 @@
 
 import { Frustum, MathUtils, Matrix4, PerspectiveCamera, Vector3, type Box3 } from 'three'
 import type { CameraMove, HandsView } from '../engine/hands'
-import { before } from './drum'
+import type { Seat } from '../engine/seat'
+import { drums } from './drum'
 
 type Shot = { from: [number, number, number]; to: [number, number, number]; fov: number }
 
-/** From where the player's eyes are: up, and away from the drum. */
-const eyes = (up: number, away: number) => before(0, up, away).toArray()
+/** Before the left drum, by its own right, up, and away from it. */
+const before = (right: number, up: number, away: number) => drums[1].before(right, up, away).toArray()
 
-const cabinet: Shot = { from: [1.72, 1.76, 2.84], to: [-0.08, 1.15, -0.12], fov: 42 }
+/** `close`, where it is another; `ofTwo`: in place of `whole` where the other seat's person would be in the way of it. */
+type Shots = { whole: Shot; close?: Shot; ofTwo?: Shot }
+
 /**
  * Where the camera stands for each view, and what it looks at: with the cabinet's screen in sight,
- * and close on the drum, for a small picture beside the lane itself.
+ * and close on the drum, for a small picture beside the lane itself. These are the 1P seat's; the
+ * 2P seat's are as in a mirror, but for the cabinet's, which is of everyone.
  */
-const shots: Record<HandsView, { whole: Shot; close: Shot }> = {
+const shots: Record<HandsView, Shots> = {
   // From the player's eyes. The camera is where the head is, so only the arms are then seen (`inHead`).
   player: {
-    whole: { from: eyes(1.66, 0.62), to: before(0.08, 1.13, -0.22).toArray(), fov: 62 },
-    close: { from: eyes(1.72, 0.46), to: before(0, 1.03, 0.07).toArray(), fov: 43 },
+    whole: { from: before(0, 1.66, 0.62), to: before(0.08, 1.13, -0.22), fov: 62 },
+    close: { from: before(0, 1.72, 0.46), to: before(0, 1.03, 0.07), fov: 43 },
   },
   shoulder: {
     whole: { from: [0.3, 1.92, 1.12], to: [-0.17, 1.14, -0.25], fov: 47 },
     close: { from: [0.2, 1.62, 0.72], to: [-0.29, 1.03, 0.06], fov: 40 },
+    ofTwo: { from: [0.1, 2, 1.15], to: [-0.17, 1.14, -0.25], fov: 47 },
   },
   side: {
     whole: { from: [-1.42, 1.32, 0.42], to: [-0.3, 1.04, 0.14], fov: 40 },
     close: { from: [-1.3, 1.28, 0.3], to: [-0.3, 1.05, 0.14], fov: 36 },
   },
-  cabinet: { whole: cabinet, close: cabinet },
+  cabinet: {
+    whole: { from: [1.72, 1.76, 2.84], to: [-0.08, 1.15, -0.12], fov: 42 },
+    // Higher, over the 2P seat's person, who would hide their drum and the screen.
+    ofTwo: { from: [1.72, 2.5, 2.5], to: [0, 1.17, 0], fov: 42 },
+  },
+}
+
+/** A view's shot from a seat; `two` where both are taken. */
+function shotOf(view: HandsView, close: boolean, seat: Seat, two: boolean): Shot {
+  const { whole, close: near, ofTwo } = shots[view]
+  const shot = (close && near) || (two && ofTwo) || whole
+  if (seat === 1 || view === 'cabinet') return shot
+  const mirror = ([x, y, z]: Shot['from']): Shot['from'] => [-x, y, z]
+  return { from: mirror(shot.from), to: mirror(shot.to), fov: shot.fov }
 }
 
 /** Nothing closer than this is drawn. */
@@ -44,24 +62,30 @@ const FOV = { least: 10, most: 120 }
 /** Over the floor, and no further than the fog lets the cabinet be seen from. */
 const ROOM = { min: new Vector3(-4, 0.05, -4), max: new Vector3(4, 4, 4) }
 
+/** Up from the floor and away from the drum. */
+type Eyes = { up: number; away: number }
+
 export class HandsCamera {
   readonly camera = new PerspectiveCamera(50, 16 / 9, NEAR, 20)
   private readonly frustum = new Frustum()
   private view: HandsView = 'player'
+  private seat: Seat = 1
   private shot = shots.player.whole
 
-  /** `own`: where the person's eyes are, if their model says. */
-  constructor(private readonly own: { up: number; away: number } | null = null) {
+  /** `own`: where the eyes of each seat's person are, if their model says. */
+  constructor(private readonly own: Partial<Record<Seat, Eyes | null>> = {}) {
     // Turned about the upright first, so that it never leans to a side.
     this.camera.rotation.order = 'YXZ'
     this.setView('player', false)
   }
 
-  /** To a view's own place. */
-  setView(view: HandsView, close: boolean): void {
+  /** To a view's own place, before a seat's drum; `two` where someone is at the other as well. */
+  setView(view: HandsView, close: boolean, seat: Seat = 1, two = false): void {
     this.view = view
-    this.shot = shots[view][close ? 'close' : 'whole']
-    if (this.own && view === 'player') this.shot = { ...this.shot, from: eyes(this.own.up + OVER_EYES.up, this.own.away + OVER_EYES.away) }
+    this.seat = seat
+    this.shot = shotOf(view, close, seat, two)
+    const own = this.own[seat]
+    if (own && view === 'player') this.shot = { ...this.shot, from: drums[seat].before(0, own.up + OVER_EYES.up, own.away + OVER_EYES.away).toArray() }
     this.camera.position.set(...this.shot.from)
     this.aim()
   }
@@ -69,6 +93,11 @@ export class HandsCamera {
   /** Whether it is where the person's head is, and sees what they would of themselves. */
   get inHead(): boolean {
     return this.view === 'player' && this.camera.position.distanceTo(new Vector3(...this.shot.from)) < OUT_OF_HEAD
+  }
+
+  /** Whether that person is the one at a seat. */
+  inHeadOf(seat: Seat): boolean {
+    return this.inHead && seat === this.seat
   }
 
   /** Looks the way the view does again, as wide as it does, from where the camera stands. */

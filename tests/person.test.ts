@@ -2,8 +2,11 @@
 // what one may say of itself.
 
 import { Bone, BufferGeometry, Float32BufferAttribute, Group, MeshStandardMaterial, Skeleton, SkinnedMesh, Uint16BufferAttribute, Vector3 } from 'three'
+import { clone } from 'three/addons/utils/SkeletonUtils.js'
 import { describe, expect, it } from 'vitest'
 import { HandsCamera } from '../src/hands/camera'
+import { drums } from '../src/hands/drum'
+import { Drummer } from '../src/hands/drummer'
 import { strokesOf } from '../src/hands/motion'
 import { Person, personBones } from '../src/hands/person'
 
@@ -66,7 +69,7 @@ function doll({ without = [], extras = {} }: { without?: string[]; extras?: obje
 
 describe("someone else's model", () => {
   it('plays with the bones alone, without saying where its fingers end', () => {
-    const person = new Person(doll())
+    const person = new Person(doll(), drums[1])
     person.pose(strokesOf([{ time: 1, key: 1 }, { time: 1.5, key: 2 }]), 1.2)
     person.view.updateMatrixWorld(true)
     for (const stick of person.view.children.slice(1)) expect(stick.position.toArray().every(Number.isFinite)).toBe(true)
@@ -75,18 +78,59 @@ describe("someone else's model", () => {
   })
 
   it('says which bones it lacks, and which are turned', () => {
-    expect(() => new Person(doll({ without: ['finger3-3_R', 'head'] }))).toThrow(/bones head, finger3-3_R\./)
+    expect(() => new Person(doll({ without: ['finger3-3_R', 'head'] }), drums[1])).toThrow(/bones head, finger3-3_R\./)
     const turned = doll()
     turned.getObjectByName('wrist_L')?.rotateX(0.5)
-    expect(() => new Person(turned)).toThrow(/wrist_L.* are turned at rest/)
+    expect(() => new Person(turned, drums[1])).toThrow(/wrist_L.* are turned at rest/)
   })
 
   it('stands and is looked from where it says', () => {
-    expect(new Person(doll({ extras: { away: 0.45, eyes: 1.2 } })).eyes).toEqual({ up: 1.2, away: 0.45 })
+    for (const drum of [drums[1], drums[2]]) {
+      const person = new Person(doll({ extras: { away: 0.45, eyes: 1.2 } }), drum)
+      expect(person.eyes).toEqual({ up: 1.2, away: 0.45 })
+      const [model] = person.view.children
+      expect(model.position.distanceTo(drum.centre.clone().setY(0))).toBeCloseTo(0.45, 9)
+      // The drum is straight ahead of them.
+      expect(model.worldToLocal(drum.centre.clone().setY(0)).x).toBeCloseTo(0, 9)
+    }
+  })
+
+  it('has its right hand on the right at either drum', () => {
+    const strokes = strokesOf([{ time: 1, key: 1 }, { time: 1.5, key: 2 }])
+    for (const drum of [drums[1], drums[2]]) {
+      const person = new Person(doll(), drum)
+      person.pose(strokes, 1.5)
+      person.view.updateMatrixWorld(true)
+      const at = (name: string) => (person.view.getObjectByName(name) as Bone).getWorldPosition(new Vector3())
+      expect(at('wrist_R').sub(at('wrist_L')).dot(drum.across)).toBeGreaterThan(0.05)
+      person.dispose()
+    }
+  })
+
+  it('can be two people, who each play their own and see their own hands', () => {
+    const model = doll()
+    const [one, two] = [drums[1], drums[2]].map((drum) => new Person(clone(model), drum))
+    const sticks = (person: Person) => person.view.children.slice(1).flatMap((stick) => stick.position.toArray())
+    one.pose(strokesOf([]), 1)
+    two.pose(strokesOf([]), 1)
+    const waiting = sticks(two)
+    one.pose(strokesOf([{ time: 1, key: 1 }]), 1)
+    expect(sticks(two)).toEqual(waiting)
+    const worn = (person: Person) => {
+      const shown: boolean[] = []
+      person.view.traverse((part) => void (part instanceof SkinnedMesh && shown.push(part.visible && (part.material as MeshStandardMaterial).colorWrite)))
+      return shown
+    }
+    const before = worn(two)
+    one.seenByThemselves = true
+    expect(worn(one)).not.toEqual(before)
+    expect(worn(two)).toEqual(before)
+    one.dispose()
+    two.dispose()
   })
 
   it('sees its own hands alone, which fade out before the elbows, and the shadow of all of it', () => {
-    const person = new Person(doll())
+    const person = new Person(doll(), drums[1])
     const meshes: SkinnedMesh<BufferGeometry, MeshStandardMaterial>[] = []
     person.view.traverse((part) => {
       if (part instanceof SkinnedMesh) meshes.push(part as SkinnedMesh<BufferGeometry, MeshStandardMaterial>)
@@ -121,13 +165,42 @@ describe("someone else's model", () => {
     person.dispose()
   })
 
+  it('is seen by itself from its own seat only, the other whole', () => {
+    const model = doll()
+    const [one, two] = ([1, 2] as const).map((seat) => new Drummer(new Person(clone(model), drums[seat]), seat))
+    /** The meshes in sight that have a head. */
+    const headed = ({ person }: Drummer) => {
+      let count = 0
+      person.view.traverse((part) => {
+        if (part instanceof SkinnedMesh && part.visible && (part.material as MeshStandardMaterial).colorWrite && !(part.material as MeshStandardMaterial).vertexColors) count++
+      })
+      return count > 0
+    }
+    const camera = new HandsCamera()
+    const looked = () => {
+      for (const drummer of [one, two]) drummer.pose(0, camera)
+      return [headed(one), headed(two)]
+    }
+    camera.setView('player', false, 1, true)
+    expect(looked()).toEqual([false, true])
+    camera.setView('player', true, 2, true)
+    expect(looked()).toEqual([true, false])
+    camera.setView('side', false, 2, true)
+    expect(looked()).toEqual([true, true])
+    for (const { person } of [one, two]) person.dispose()
+  })
+
   it('sees itself so only from where its head is', () => {
-    const camera = new HandsCamera({ up: 1.2, away: 0.45 })
+    const camera = new HandsCamera({ 1: { up: 1.2, away: 0.45 } })
     expect(camera.camera.position.y).toBeCloseTo(1.46, 9)
     expect(camera.inHead).toBe(true)
     camera.move({ up: 0.5 })
     expect(camera.inHead).toBe(false)
     camera.setView('side', false)
     expect(camera.inHead).toBe(false)
+    // The other seat's person has eyes of their own.
+    camera.setView('player', false, 2)
+    expect(camera.camera.position.y).toBeCloseTo(1.66, 9)
+    expect(camera.inHead).toBe(true)
   })
 })

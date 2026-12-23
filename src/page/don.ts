@@ -4,13 +4,14 @@
 
 import { createDonRenderer } from '@don3d/renderer'
 import { donFrame, type Don } from '../engine/don'
+import type { Seat } from '../engine/seat'
 import { chooseLook, defaultCatalogUrl, defaultRoot, fetchCatalog, rootAt, type DonLookChoice } from './look'
 
 /**
  * Fetches the catalog and starts loading the model; the player shows the Don once it can be drawn.
  * Rejects if the catalog cannot be had, or there is no WebGL for the Don's own canvas.
  */
-export async function makeDon(choice: DonLookChoice = {}): Promise<Don> {
+export async function makeDon(choice: DonLookChoice = {}, seat: Seat = 1): Promise<Don> {
   const catalog = await fetchCatalog(defaultCatalogUrl)
   const renderer = createDonRenderer(document.createElement('canvas'), {
     catalog,
@@ -21,7 +22,7 @@ export async function makeDon(choice: DonLookChoice = {}): Promise<Don> {
     preserveDrawingBuffer: true,
   })
   void renderer
-    .setLook(chooseLook(choice))
+    .setLook(chooseLook(choice, catalog, seat))
     .then(() => {
       const error = renderer.state.error
       if (error) throw error

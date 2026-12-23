@@ -1,20 +1,23 @@
-// The lane and what stands on it, in the game's 1920×1080 layout: the notes and bar lines the
+// A seat's lane and what stands on it, in the game's 1920×1080 layout: the notes and bar lines the
 // core places, the drum, the combo and the score, the judgment, the long notes' counters, the
 // soul gauge. Every frame lists all of it again, back to front, from the play's state.
+//
+// Both seats are drawn in the 1P lane's place, where the core has them, and the layers are moved
+// to the seat's lane; what 2P has elsewhere or in another picture is in its layout (layout.ts).
 
-import { Container, Text } from 'pixi.js'
-import { Judgment, Kind, type ChartInfo, type Frame } from './core'
-import { ARC_FRAME, ARC_SECONDS, JUDGE_X, JUDGE_Y, arc, ball, cells, stretch, trail, type Effects } from './effects'
+import { Container, Text, type Texture } from 'pixi.js'
+import { Judgment, Kind, type ChartInfo, type Frame, type Shown } from './core'
+import { ARC_FRAME, ARC_SECONDS, JUDGE_X, JUDGE_Y, arc, cells, stretch, trail, type Effects } from './effects'
 import { judgmentScale } from './judgment'
-import { Painter, curve, smooth, type Sheet } from './painter'
+import { DESIGN_W, LANE_HEIGHT, LANE_LEFT, LANE_TOP, type Placed, type SeatLayout } from './layout'
+import { FALLBACK, type Fonts, Lettering } from './lettering'
+import { Painter, curve, number, smooth, type Sheet } from './painter'
 import type { Skin } from './skin'
-import { ball as ballPictures, fireworks } from './skin-files'
+import { fireworks } from './skin-files'
 
-export const DESIGN_W = 1920
-export const DESIGN_H = 1080
-export const LANE_TOP = 276
-export const LANE_HEIGHT = 264
-export const LANE_LEFT = 498
+// (hands.ts asks for the picture's size here.)
+export { DESIGN_H, DESIGN_W } from './layout'
+
 const NOTE_SIZE = 192
 /** Where a note's text is under its middle. */
 const MOJI_DROP = 209 - 14 + 24 - NOTE_SIZE / 2
@@ -24,101 +27,89 @@ const GAUGE_LEFT = 738
 const DRUM_FLASH = 0.12
 const NOTES = 'notes/notes_atlas.png'
 
-export const FALLBACK = '"Hiragino Sans", "Noto Sans CJK JP", "Microsoft YaHei", sans-serif'
-
 /**
- * The fonts of what is written over the lane, which the page has and the player does not: each a
- * CSS font-family value ('"My Title Font"', or a list), of fonts the page declared (@font-face,
- * FontFace) or the visitor's system has. What is left out is written in a plain sans-serif.
+ * A partner note's arms (手つなぎ, NoteLaneRenderer.ShowArms) in its 128 units: 64 by 88 each,
+ * swinging in opposite phase twice in 4/3 s, or letting go in three steps once it is missed.
  */
-export type Fonts = {
-  /** The song's name and what is under it. */
-  title?: string
-  /** A replay's timing beside the judgement. */
-  numbers?: string
-  /** The lyrics (setLyrics), at weight 500. */
-  lyrics?: string
+const ARMS = { frame: 128, w: 64, h: 88, swing: 32, period: 0.66667, letGoX: [15, 28, 32], letGoY: [74, 78, 74] } as const
+
+/** The arms' top left corners at a chart time, and which picture they are. */
+function arms({ missedMs }: Shown, time: number, up: boolean): { cel: number; at: [number, number][] } {
+  let cel = 0
+  let [lx, rx]: [number, number] = [15, 53]
+  let ly: number
+  let ry: number
+  if (missedMs >= 0) {
+    cel = missedMs < 33 ? 0 : missedMs < 67 ? 1 : 2
+    lx = ARMS.letGoX[cel]
+    rx = lx + (cel === 0 ? 38 : 40)
+    ly = ry = ARMS.letGoY[cel]
+  } else {
+    // From the chart's start, so that it swings the same way before it.
+    const t = ((((time / ARMS.period) % 1) + 1) % 1) * 2
+    const swing = ARMS.swing * (t < 1 ? t : 2 - t)
+    ly = 58 + swing
+    ry = 90 - swing
+  }
+  // The lower lane's reach up: turned over above the note, the two in each other's phase.
+  if (up) [ly, ry] = [41 - ry, 41 - ly]
+  return { cel, at: [[lx, ly], [rx, ry]] }
 }
 
-/** A font that has been asked for and is used once the page has it. */
-type Awaited = { family: string; size: number; sample: string; texts: Text[]; fit: boolean }
-
 export class Lane {
-  /** The lane with everything on it. */
-  readonly view = new Container()
-  /** What is over everything else, the Don with its balloon too: the kusudama's ball, then `overlays`. */
-  readonly over: Container
+  /** The lane and what is on it under the notes. */
+  readonly low: Container
+  /** The sign that a branch went up or down a level, of the lane and not of what is over it. */
+  readonly level: Container
+  /** The notes: 2P's arms reach up over 1P's lane (手つなぎ), and 1P's down over 2P's. */
+  readonly notes: Container
+  /** The notes' texts, over the arms of either lane. */
+  readonly words: Container
+  /** Over the notes and texts of every lane: the hits' light, the cover with its drum and numbers, the gauge. */
+  readonly high: Container
+  /** What the Don with its balloon is under too: `overlays`. */
+  readonly over = new Container()
   private readonly lane = new Painter()
+  private readonly sign = new Painter()
+  private readonly heads = new Painter()
+  private readonly texts = new Painter()
+  private readonly front = new Painter()
   private readonly top = new Painter()
-  private readonly title: Text
-  private readonly subtitle: Text
   private readonly timing: Text
-  private awaited: Awaited[] = []
+  private readonly letters: Lettering
   /** How much of the lane's background (its route's and GOGO's colours too) there is: less over a background movie. */
   background = 1
 
   constructor(
     private readonly skin: Skin,
+    private readonly layout: SeatLayout,
     private info: ChartInfo,
     fonts: Fonts = {},
   ) {
-    const outlined = (size: number) => ({
-      fontFamily: FALLBACK,
-      fontSize: size,
-      fill: 0xffffff,
-      stroke: { color: 0x000000, width: size / 7, join: 'round' as const },
-    })
-    this.title = new Text({ text: info.title, style: outlined(57) })
-    this.subtitle = new Text({ text: info.subtitle, style: outlined(33) })
+    this.low = this.lane.view
+    this.level = this.sign.view
+    this.notes = this.heads.view
+    this.words = this.texts.view
+    this.high = this.front.view
     this.timing = new Text({
       text: '',
       style: { fontFamily: FALLBACK, fontSize: 38, fill: 0xffffff, stroke: { color: 0x000000, width: 6, join: 'round' } },
     })
     this.timing.visible = false
-    this.view.addChild(this.lane.view, this.title, this.subtitle)
-    this.over = new Container()
     this.over.addChild(this.top.view, this.timing)
+    for (const layer of [this.low, this.level, this.notes, this.words, this.high, this.over]) layer.y = layout.down
+    this.letters = new Lettering([this.timing], 38, () => '+-0123456789')
     this.setFonts(fonts)
-    if (info.notes.some((note) => note.kind === Kind.Kusudama)) skin.want(ballPictures)
   }
 
-  /** Writes in other fonts: in the plain one what they leave out, and the rest until its font is there. */
+  /** Writes in other fonts (Fonts): in the plain one what they leave out, and the rest until its font is there. */
   setFonts(fonts: Fonts): void {
-    const { title, subtitle, timing, info } = this
-    for (const text of [title, subtitle, timing]) text.style.fontFamily = FALLBACK
-    this.fitTitles()
-    this.awaited = []
-    if (fonts.title) {
-      this.awaited.push({ family: fonts.title, size: 57, sample: info.title + info.subtitle, texts: [title, subtitle], fit: true })
-    }
-    if (fonts.numbers) this.awaited.push({ family: fonts.numbers, size: 38, sample: '+-0123456789', texts: [timing], fit: false })
-    // A font the page only declared is not fetched until something is written in it.
-    void this.fontsLoaded()
-    this.awaited = this.awaited.filter((font) => !this.arrived(font))
+    this.letters.set(fonts.numbers)
   }
 
-  /** Another chart in its place: only what is written over the lane is made again, and only if it changed. */
+  /** Another chart in its place. */
   take(info: ChartInfo): void {
-    const renamed = info.title !== this.info.title || info.subtitle !== this.info.subtitle
     this.info = info
-    if (info.notes.some((note) => note.kind === Kind.Kusudama)) this.skin.want(ballPictures)
-    if (!renamed) return
-    this.title.text = info.title
-    this.subtitle.text = info.subtitle
-    this.fitTitles()
-  }
-
-  /** The names at the top right: right edge at 1878, squeezed into 1113. */
-  private fitTitles(): void {
-    for (const [text, middle] of [
-      [this.title, 63],
-      [this.subtitle, 126],
-    ] as const) {
-      text.scale.set(1)
-      const squeeze = Math.min(1113 / Math.max(text.width, 1), 1)
-      text.scale.set(squeeze)
-      text.position.set(1878 - text.width, middle - text.height / 2)
-    }
   }
 
   private picture(name: string): Sheet {
@@ -126,33 +117,14 @@ export class Lane {
   }
 
   /** A picture of the skin at its own size. */
-  private whole(name: string, x: number, y: number, alpha = 1, out = this.lane): void {
+  private whole(name: string, x: number, y: number, alpha = 1, out = this.front): void {
     out.at(this.picture(name).texture, x, y, alpha)
   }
 
   /** A named sprite of a sheet at its own size. */
-  private sprite(sheet: Sheet, name: string, x: number, y: number, alpha = 1, out = this.lane): void {
+  private sprite(sheet: Sheet, name: string, x: number, y: number, alpha = 1, out = this.heads): void {
     const texture = sheet.sprite(name)
     if (texture) out.at(texture, x, y, alpha)
-  }
-
-  /** A number in the digits of a sheet of ten: digit `i` of `n` has its left edge at `left(i, n)`. */
-  private number(
-    painter: Painter,
-    sheet: string,
-    value: number,
-    left: (i: number, n: number) => number,
-    top: number,
-    w: number,
-    h: number,
-    alpha = 1,
-    tint = 0xffffff,
-  ): void {
-    const picture = this.picture(sheet)
-    const text = String(Math.max(Math.trunc(value), 0))
-    for (let i = 0; i < text.length; i++) {
-      painter.put(picture.cell(text.charCodeAt(i) - 48, 10, 10), left(i, text.length), top, w, h, alpha, tint)
-    }
   }
 
   /**
@@ -164,37 +136,19 @@ export class Lane {
     this.lane.put(picture.part(3, 0, picture.width - 6, picture.height), x, y, w, h, alpha)
   }
 
-  /**
-   * Whether a font is there; what is written in it is then written and measured again. (Until
-   * then the style does not name it, as text is measured once per style.)
-   */
-  private arrived(font: Awaited): boolean {
-    try {
-      if (!document.fonts.check(`${font.size}px ${font.family}`, font.sample)) return false
-    } catch {
-      return true // not a font-family value: left in the plain font
-    }
-    for (const text of font.texts) text.style.fontFamily = `${font.family}, ${FALLBACK}`
-    if (font.fit) this.fitTitles()
-    return true
+  /** Resolves once the page's font is there, or could not be had. */
+  fontsLoaded(): Promise<void> {
+    return this.letters.loaded()
   }
 
-  /** Resolves once the page's fonts asked for are there, or could not be had. */
-  async fontsLoaded(): Promise<void> {
-    await Promise.all(
-      this.awaited.map((font) => {
-        try {
-          return document.fonts.load(`${font.size}px ${font.family}`, font.sample).catch(() => undefined)
-        } catch {
-          return undefined
-        }
-      }),
-    )
+  /** A picture where the layout has it, the right way up or upside down. */
+  private placed(texture: Texture, x: number, { y, flipped }: Placed, w = texture.width, h = texture.height, alpha = 1): void {
+    this.front.put(texture, x, LANE_TOP + y, w, flipped ? -h : h, alpha)
   }
 
   /** Everything at a chart time; `now` is the play's own clock. */
   draw(frame: Frame, effects: Effects, time: number, now: number, replay: boolean): void {
-    if (this.awaited.length) this.awaited = this.awaited.filter((font) => !this.arrived(font))
+    this.letters.look()
     const out = this.lane
     out.begin()
     // The strip behind the cover is dark however much of the lane #LANE_ALPHA takes away.
@@ -250,9 +204,9 @@ export class Lane {
       }
     }
     // The face of the last hit, under the notes (HitFace.anim).
-    const hit = effects.hit && time - effects.hit.start >= 0 && time - effects.hit.start < 0.2833 ? effects.hit : null
-    const sinceHit = hit ? time - hit.start : 0
-    if (hit) {
+    const { hit } = effects
+    const sinceHit = hit ? time - hit.start : -1
+    if (hit && sinceHit >= 0 && sinceHit < 0.2833) {
       // Whole at the hit, it fades evenly until it is gone.
       const flash = this.picture(`hit_effect/hit_effect_${hit.good ? 'good' : 'ok'}${hit.big ? '_big' : ''}.png`)
       out.at(flash.texture, jx - flash.width / 2, jy - flash.height / 2, 1 - sinceHit / 0.2833)
@@ -263,11 +217,37 @@ export class Lane {
       else out.fill(bar.x - 1.5, jy - 96, 3, 200, 0xffffff, 0.35)
     }
 
-    this.notes(frame, effects, time)
+    out.end()
 
+    this.sign.begin()
+    if (this.info.branches) this.levelChange(frame, effects, time)
+    this.sign.end()
+
+    this.heads.begin()
+    this.texts.begin()
+    this.drawNotes(frame, effects, time)
+    this.heads.end()
+    this.texts.end()
+
+    this.front.begin()
+    this.hitLight(effects, time, jx, jy)
+    this.hud(frame, effects, time, now)
+    this.gauge(frame, effects, time)
+    this.front.end()
+
+    this.top.begin()
+    this.overlays(frame, effects, time, now, replay)
+    this.top.end()
+  }
+
+  /** The ring and the rays of the last hit at the judge. */
+  private hitLight(effects: Effects, time: number, jx: number, jy: number): void {
+    const out = this.front
     // The ring over the notes, its light added to them: four cels, a big note's a little faster
     // and longer, growing from 0.4 of its size in its first 50 ms (HitRing*.anim, HitRingView).
-    const ringed = hit ? (hit.big ? { cels: [0.04, 0.06, 0.08], fades: 0.15, gone: 0.25 } : { cels: [0.0545, 0.0727, 0.0909], fades: 0.1667, gone: 0.2 }) : null
+    const { hit, rays } = effects
+    const sinceHit = hit ? time - hit.start : -1
+    const ringed = hit && sinceHit >= 0 ? (hit.big ? { cels: [0.04, 0.06, 0.08], fades: 0.15, gone: 0.25 } : { cels: [0.0545, 0.0727, 0.0909], fades: 0.1667, gone: 0.2 }) : null
     if (hit && ringed && sinceHit < ringed.gone) {
       const sheet = this.picture(`hit_effect/outer_${hit.good ? 'good' : 'ok'}${hit.big ? '_big' : ''}.png`)
       const ring = sheet.cell(ringed.cels.filter((at) => sinceHit >= at).length, 4, 4)
@@ -283,7 +263,6 @@ export class Lane {
     }
     // A big hit's rays, over the ring: one bursting out at once, and for 良 a second, an echo of
     // it, a tenth of a second later. A small hit after it takes the ring and leaves these.
-    const rays = effects.rays
     const sinceRays = rays ? time - rays.start : -1
     if (rays && sinceRays >= 0 && sinceRays < 0.3) {
       const ray = this.picture(`hit_effect/outer_effect_${rays.good ? 'good' : 'ok'}.png`).texture
@@ -294,14 +273,6 @@ export class Lane {
       if (sinceRays < 0.1167) burst(sinceRays / 0.1167, 0.575, 1, (0.1167 - sinceRays) / 0.05)
       if (rays.good && sinceRays >= 0.1) burst((sinceRays - 0.1) / 0.2, 0.247, 0.856, 1 - Math.abs(sinceRays - 0.2) / 0.1)
     }
-
-    this.hud(frame, effects, time, now)
-    out.end()
-
-    this.top.begin()
-    this.ballDraws(frame, effects, time)
-    this.overlays(frame, effects, time, now, replay)
-    this.top.end()
   }
 
   /**
@@ -360,9 +331,35 @@ export class Lane {
     out.put(label(frame.route), x, y + offset, w, h, arriving)
   }
 
-  /** The notes the core listed, the earliest on top, and their texts over all of them. */
-  private notes(frame: Frame, effects: Effects, time: number): void {
-    const out = this.lane
+  /** Over the drum, whether a branch went to a better route or a worse one. */
+  private levelChange(frame: Frame, effects: Effects, time: number): void {
+    const changed = effects.branchChanged
+    if (!changed || time < changed.at || time - changed.at >= 1.392) return
+    const t = time - changed.at
+    const badge = this.picture(frame.route > changed.before ? 'branch/level_up.png' : 'branch/level_down.png').texture
+    const scale = curve(
+      [
+        [0, 1],
+        [0.116, 1.2],
+        [0.232, 1],
+      ],
+      t,
+    )
+    const alpha = curve(
+      [
+        [0, 0],
+        [0.116, 1],
+        [1.276, 1],
+        [1.392, 0],
+      ],
+      t,
+    )
+    this.sign.put(badge, 376.5 - (264 * scale) / 2, LANE_TOP - 42 - (84 * scale) / 2, 264 * scale, 84 * scale, alpha)
+  }
+
+  /** The notes the core listed, the earliest on top, and their texts. */
+  private drawNotes(frame: Frame, effects: Effects, time: number): void {
+    const out = this.heads
     const atlas = this.picture(NOTES)
     const texts = this.picture('notes/moji.png')
     const half = NOTE_SIZE / 2
@@ -399,7 +396,8 @@ export class Lane {
         const name = names[note.kind]
         if (!name) continue
         const big = note.kind === Kind.BigDon || note.kind === Kind.BigKa || note.kind === Kind.Kadon
-        this.sprite(atlas, head(name, big), x - half, y - half)
+        if (shown.hands) this.partner(atlas, shown, note.kind === Kind.BigKa, frame.face, time)
+        else this.sprite(atlas, head(name, big), x - half, y - half)
         text(note.moji, x, y)
         continue
       }
@@ -407,9 +405,9 @@ export class Lane {
         // A balloon waits at the judge while it is being hit; its counter up, it has lost its
         // tail and its text. The kusudama's ball takes the place of its note.
         if (time >= note.time) x = jx
-        const counted = effects.balloon?.note === shown.index || effects.ball?.note === shown.index
+        const counted = effects.balloon?.note === shown.index
         if (note.kind === Kind.Kusudama) {
-          if (!counted) {
+          if (!shown.struck) {
             this.sprite(atlas, 'Note9', x - half, y - half)
             text(note.moji, x, y)
           }
@@ -434,8 +432,20 @@ export class Lane {
     }
     for (const [frameOf, x, y] of moji) {
       const texture = texts.sprite(`Moji${frameOf}`)
-      if (texture) out.at(texture, x - texture.width / 2, y + MOJI_DROP - texture.height / 2)
+      if (texture) this.texts.at(texture, x - texture.width / 2, y + MOJI_DROP - texture.height / 2)
     }
+  }
+
+  /** A big note holding hands with the other seat's: its arms, and its face over them. */
+  private partner(atlas: Sheet, shown: Shown, ka: boolean, face: number, time: number): void {
+    const k = NOTE_SIZE / ARMS.frame
+    const [left, top] = [shown.x - NOTE_SIZE / 2, shown.y - NOTE_SIZE / 2]
+    const { cel, at } = arms(shown, time, this.layout.armsUp)
+    const arm = atlas.sprite(`PartnerArm${cel}`)
+    for (const [x, y] of at) if (arm) this.heads.put(arm, left + x * k, top + y * k, ARMS.w * k, ARMS.h * k * (this.layout.armsUp ? -1 : 1))
+    const looks = shown.missedMs >= 0 ? 2 : face === 3 ? 1 : 0
+    const head = atlas.sprite(`${ka ? 'PartnerKa' : 'PartnerDon'}${looks}`)
+    if (head) this.heads.put(head, left, top, NOTE_SIZE, NOTE_SIZE)
   }
 
   /**
@@ -443,10 +453,10 @@ export class Lane {
    * the combo and the score; the judgment; the gauge. A Don holding a balloon stands over these.
    */
   private hud(frame: Frame, effects: Effects, time: number, now: number): void {
-    const out = this.lane
+    const { front: out, layout } = this
     const [jx, jy] = [frame.judgeX, frame.judgeY]
-    this.whole('lane/1p_lane_cover.png', 0, LANE_TOP)
-    if (this.info.difficulty !== null) this.sprite(this.picture('lane/lane_difficulty.png'), `LaneDifficulty${this.info.difficulty}`, 29, LANE_TOP + 70)
+    this.whole(layout.cover, 0, LANE_TOP)
+    if (this.info.difficulty !== null) this.sprite(this.picture('lane/lane_difficulty.png'), `LaneDifficulty${this.info.difficulty}`, 29, LANE_TOP + layout.difficulty, 1, out)
     this.whole('lane/drum.png', 262, LANE_TOP - 18)
     const halves = ['lane/drum_don.png', 'lane/drum_don.png', 'lane/drum_kat.png', 'lane/drum_kat.png']
     halves.forEach((half, i) => {
@@ -461,7 +471,7 @@ export class Lane {
       const sheet = frame.combo >= 100 ? 'combo/counter_gold.png' : frame.combo >= 50 ? 'combo/counter_100.png' : 'combo/counter.png'
       // A changed number's digits grow upwards and settle.
       const grown = effects.comboChanged === null ? 0 : stretch(now - effects.comboChanged)
-      this.number(out, sheet, frame.combo, (i, n) => 401 - n * 26 + i * 52 - 6, LANE_TOP + 58 - grown, 64, 80 + grown)
+      number(out, this.picture(sheet), frame.combo, (i, n) => 401 - n * 26 + i * 52 - 6, LANE_TOP + 58 - grown, 64, 80 + grown)
       this.whole(frame.combo >= 100 ? 'combo/combo_100_ja.png' : 'combo/combo_ja.png', 320, LANE_TOP + 136)
       if (frame.combo >= 100) {
         // Three rows of gleams rise and fade over the digits, one after another (ComboGlimmer.anim).
@@ -484,10 +494,10 @@ export class Lane {
         })
       }
     }
-    this.whole('lane/lane_score_cover.png', 0, LANE_TOP + 12)
+    this.placed(this.picture('lane/lane_score_cover.png').texture, 0, layout.scoreCover)
     const grown = effects.scoreChanged === null ? 0 : stretch(now - effects.scoreChanged)
     const digit = (i: number, n: number) => 255 - n * 30 + i * 30
-    this.number(out, 'lane/score_number.png', frame.score, digit, LANE_TOP + 5.5 - grown, 56, 64 + grown)
+    number(out, this.picture('lane/score_number.png'), frame.score, digit, LANE_TOP + layout.score - grown, 56, 64 + grown)
     const judged = effects.judged
     if (judged && now - judged.at >= 0 && now - judged.at < 0.25) {
       const name = judged.judgment === Judgment.Good ? 'good' : judged.judgment === Judgment.Ok ? 'ok' : 'bad'
@@ -498,42 +508,23 @@ export class Lane {
       const alpha = Math.min(1, (0.25 - t) * 12)
       out.put(picture.texture, jx - 72, jy - 90 - height, 144, height, alpha)
     }
+  }
 
-    // Over the drum, whether a branch went to a better route or a worse one.
-    const changed = effects.branchChanged
-    if (changed && time - changed.at >= 0 && time - changed.at < 1.392) {
-      const t = time - changed.at
-      const badge = this.picture(frame.route > changed.before ? 'branch/level_up.png' : 'branch/level_down.png').texture
-      const scale = curve(
-        [
-          [0, 1],
-          [0.116, 1.2],
-          [0.232, 1],
-        ],
-        t,
-      )
-      const alpha = curve(
-        [
-          [0, 0],
-          [0.116, 1],
-          [1.276, 1],
-          [1.392, 0],
-        ],
-        t,
-      )
-      out.put(badge, 376.5 - (264 * scale) / 2, LANE_TOP - 42 - (84 * scale) / 2, 264 * scale, 84 * scale, alpha)
-    }
-    this.gauge(frame, effects, time)
+  /** The combo's scroll in its 560 by 240 box: 2P's is a part of its picture, stretched to it. */
+  private scroll(x: number, y: number, alpha: number): void {
+    const { calledScroll, calledScrollPart } = this.layout
+    const picture = this.picture(calledScroll)
+    const [px, py, pw, ph] = calledScrollPart
+    this.top.put(picture.part(px, py, pw, ph), x, y, 560, 240, alpha)
   }
 
   /**
    * What the game draws over the Don while it holds a balloon (its HUD and what is sorted above
    * it): the notes flying to the gauge, the combo called out, the balloon with its counter, the
-   * drumroll's counter, the points added and a recorded press's timing. The kusudama is under
-   * these.
+   * drumroll's counter, the points added and a recorded press's timing.
    */
   private overlays(frame: Frame, effects: Effects, time: number, now: number, replay: boolean): void {
-    const out = this.top
+    const { top: out, layout } = this
     const [jx, jy] = [frame.judgeX, frame.judgeY]
     // Hit notes on their way to the soul, later ones on top, and the burst where one landed
     // (GaugeHitEffect.anim: yellow, orange, red while it grows and fades).
@@ -547,13 +538,13 @@ export class Lane {
         const age = frames - trail.starts(n)
         if (age < 0) break
         if (age >= trail.FRAMES) continue
-        const [x, y] = arc(trail.progress(n), left.shiftX, left.shiftY)
+        const [x, y] = arc(layout.arc, trail.progress(n), left.shiftX, left.shiftY)
         out.at(sparks.cell(Math.floor(age), 4, 16), x - 128, LANE_TOP + y - 128)
       }
     }
     for (const note of effects.flying) {
       const progress = Math.min(Math.max((time - note.start) / ARC_SECONDS, 0), 1)
-      const [x, y] = arc(progress, note.shiftX, note.shiftY)
+      const [x, y] = arc(layout.arc, progress, note.shiftX, note.shiftY)
       this.sprite(atlas, note.sprite, x - half, LANE_TOP + y - half, 1, out)
     }
     const landed = effects.landed
@@ -574,7 +565,7 @@ export class Lane {
         ],
         t,
       )
-      const [x, y] = [1834, LANE_TOP - 30]
+      const [x, y] = [layout.landed[0], LANE_TOP + layout.landed[1]]
       const sheet = this.picture('gauge/hit_effect.png')
       out.put(sheet.cell(Math.min(Math.floor(t / 0.0333), 2), 3, 3), x - side / 2, y - side / 2, side, side, alpha, tint)
       this.sprite(atlas, landed.sprite, x - half, y - half, alpha, out)
@@ -591,14 +582,14 @@ export class Lane {
         ],
         time - called.at,
       )
-      this.whole('combo/announce_bg_1p.png', 642 - 280, LANE_TOP - 144 - 120, alpha, out)
+      this.scroll(642 - 280, LANE_TOP - 144 - 120 + layout.called, alpha)
       const count = String(called.combo)
       const n = count.length
       let [scale, pitch, first, textX] = [1, 64, 204 - 32 * (n - 1), 392]
       if (n === 4) [scale, pitch, first, textX] = [0.85, 54, 134, 398]
       else if (n > 4) [scale, pitch, first, textX] = [(0.85 * 4) / n, (54 * 4) / n, 296 - ((54 * 4) / n) * (n - 1), 398]
-      const [x, y] = [362, LANE_TOP - 196]
-      const digits = this.picture('combo/announce_digit_1p.png')
+      const [x, y] = [362, LANE_TOP - 196 + layout.called]
+      const digits = this.picture(layout.calledDigits)
       for (let i = 0; i < n; i++) {
         out.put(digits.cell(count.charCodeAt(i) - 48, 1, 10), x + first + pitch * i - 52 * scale, y, 104 * scale, 104, alpha)
       }
@@ -612,7 +603,7 @@ export class Lane {
       const t = time - balloon.last
       const shown = balloon.popped !== null ? t < 0.166 : time <= note.end
       if (shown && t >= 0) {
-        const [dx, dy] = [jx - JUDGE_X, jy - JUDGE_Y]
+        const [dx, dy] = [jx - JUDGE_X, jy - JUDGE_Y + layout.balloon]
         const hits = frame.hitsOf(balloon.note)
         const body = this.picture('balloon/pop.png')
         const swollen = [0, 2, 3, 4, 5, 6][Math.min(Math.max(Math.floor((hits * 6) / Math.max(note.hits, 1)), 0), 5)]
@@ -621,7 +612,7 @@ export class Lane {
         this.whole('balloon/bubble.png', 589 + dx, LANE_TOP - 253 + dy, alpha, out)
         const stretched = stretch(t)
         const left = (i: number, n: number) => 723 + dx - n * 32 + i * 64
-        this.number(out, 'drumroll_counter/counter.png', note.hits - hits, left, LANE_TOP - 180 + dy - stretched, 77, 90 + stretched, alpha)
+        number(out, this.picture('drumroll_counter/counter.png'), note.hits - hits, left, LANE_TOP - 180 + dy - stretched, 77, 90 + stretched, alpha)
       }
     }
     // A drumroll's hits so far, in a fan over the drum; it goes a while after the last one.
@@ -636,8 +627,8 @@ export class Lane {
         ],
         t,
       )
-      this.whole('drumroll_counter/bubble.png', 296, LANE_TOP - 271, alpha, out)
-      this.number(out, 'drumroll_counter/counter.png', frame.hitsOf(roll.note), (i, n) => 520 - n * 40 + i * 80, LANE_TOP - 215 - stretched, 96, 112 + stretched, alpha)
+      this.whole('drumroll_counter/bubble.png', 296, LANE_TOP + layout.rollBubble, alpha, out)
+      number(out, this.picture('drumroll_counter/counter.png'), frame.hitsOf(roll.note), (i, n) => 520 - n * 40 + i * 80, LANE_TOP + layout.rollNumber - stretched, 96, 112 + stretched, alpha)
     }
     const digit = (i: number, n: number) => 255 - n * 30 + i * 30
     // The points just added, over the score: in from the right, then up and out (ScoreAddition.anim).
@@ -669,7 +660,7 @@ export class Lane {
         ],
         t,
       )
-      this.number(out, 'lane/score_number.png', points, (i, n) => digit(i, n) + across, LANE_TOP + 5.5 + up, 56, 64, alpha, 0xfe6600)
+      number(out, this.picture('lane/score_number.png'), points, (i, n) => digit(i, n) + across, LANE_TOP + layout.added + up, 56, 64, alpha, 0xfe6600)
     }
     // How early or late a recorded play's last press was, over the drum (the game's TimingFeedback).
     const timing = replay ? effects.timing : null
@@ -679,23 +670,23 @@ export class Lane {
       const text = `${timing.offset < 0 ? '-' : '+'}${Math.abs(timing.offset).toFixed(0)}ms`
       if (this.timing.text !== text) this.timing.text = text
       this.timing.style.fill = timing.offset < 0 ? 0x379bff : 0xff4b41
-      this.timing.position.set(356, LANE_TOP - 59)
+      this.timing.position.set(356, LANE_TOP + layout.timing)
     }
   }
 
   /**
-   * The soul gauge over the lane, as the game's SoulGaugeView lays it out: the empty cells (a
+   * The soul gauge beside the lane, as the game's SoulGaugeView lays it out: the empty cells (a
    * narrow picture whose three flat runs are stretched), red cells up to the clear cell, gold
    * ones from it, the クリア mark and 魂.
    */
   private gauge(frame: Frame, effects: Effects, time: number): void {
-    const out = this.lane
-    const top = (up: number) => LANE_TOP - up
+    const out = this.front
+    const at = this.layout.gauge
     const clearCell = Math.round(frame.clearLine * GAUGE_CELLS)
     const shift = (clearCell - 30) * GAUGE_CELL
     // Sprite columns from..to, and how wide they are drawn; the runs keep 8 columns each, of
     // which the middle ones are read so that the neighbours do not bleed in.
-    const empty = this.picture('gauge/1p_unfilled.png')
+    const empty = this.picture(at.empty.picture)
     let x = 720
     for (const [from, to, width] of [
       [0, 18, 18],
@@ -705,7 +696,7 @@ export class Lane {
       [63, 65, 2],
       [67, 71, 136],
     ]) {
-      out.put(empty.part(from, 0, to - from, empty.height), x, top(72), width, empty.height)
+      this.placed(empty.part(from, 0, to - from, empty.height), x, at.empty, width)
       x += width
     }
     const filled = cells(frame.gauge)
@@ -714,13 +705,13 @@ export class Lane {
     const lit = effects.cell
     const lighting = lit && lit.cell === filled && time - lit.at >= 0 && time - lit.at < 0.45 ? lit : null
     const solid = lighting ? filled - 1 : filled
-    const bar = this.picture('gauge/1p_bar.png').texture
-    for (let cell = 0; cell < Math.min(solid, clearCell - 1); cell++) out.at(bar, cellX(cell), top(27))
-    if (frame.clear && !(lighting && filled === clearCell)) this.whole('gauge/bar_clear_transition.png', cellX(clearCell - 1), top(63))
+    const bar = this.picture(at.red.picture).texture
+    for (let cell = 0; cell < Math.min(solid, clearCell - 1); cell++) this.placed(bar, cellX(cell), at.red)
+    if (frame.clear && !(lighting && filled === clearCell)) this.placed(this.picture('gauge/bar_clear_transition.png').texture, cellX(clearCell - 1), at.cap)
     const [upper, lower] = [this.picture('gauge/bar_clear_top.png').texture, this.picture('gauge/bar_clear_bottom.png').texture]
     for (let cell = clearCell; cell < solid; cell++) {
-      out.at(upper, cellX(cell), top(60))
-      out.at(lower, cellX(cell), top(26))
+      this.placed(upper, cellX(cell), at.upper)
+      this.placed(lower, cellX(cell), at.lower)
     }
     // A full gauge is a rainbow: eight pictures of 75 ms, each fading into the next.
     if (effects.fullSince !== null) {
@@ -730,63 +721,34 @@ export class Lane {
       const beat = Number.isFinite(t) ? t / 0.075 : time / 0.075
       const step = Math.floor(Math.abs(beat))
       const next = Math.abs(beat) - step
-      const h = sheet.height / 8
-      out.put(sheet.cell(step % 8, 1, 8), 731, top(67), sheet.width, h, shown)
-      out.put(sheet.cell((step + 1) % 8, 1, 8), 731, top(67), sheet.width, h, shown * next)
+      this.placed(sheet.cell(step % 8, 1, 8), 731, at.rainbow, undefined, undefined, shown)
+      this.placed(sheet.cell((step + 1) % 8, 1, 8), 731, at.rainbow, undefined, undefined, shown * next)
     }
     if (lighting) {
-      const [name, y] =
+      const [name, place] =
         lighting.cell < clearCell
-          ? (['gauge/1p_bar_fade.png', 27] as const)
-          : lighting.cell === clearCell
-            ? (['gauge/bar_clear_transition_fade.png', 60] as const)
-            : (['gauge/bar_clear_fade.png', 60] as const)
-      this.whole(name, cellX(lighting.cell - 1), top(y), (time - lighting.at) / 0.45)
+          ? [at.redFade.picture, at.redFade]
+          : [lighting.cell === clearCell ? 'gauge/bar_clear_transition_fade.png' : 'gauge/bar_clear_fade.png', at.goldFade]
+      this.placed(this.picture(name).texture, cellX(lighting.cell - 1), place, undefined, undefined, (time - lighting.at) / 0.45)
     }
     // The cell dividers: full height from the clear cell on, only their lower part before it.
     const tick = this.picture('gauge/tick.png')
     for (let cell = 0; cell <= GAUGE_CELLS; cell++) {
       const cut = cell >= clearCell ? 0 : 33
-      out.put(tick.part(0, cut, tick.width, tick.height - cut), 732 + cell * GAUGE_CELL, top(60) + cut, tick.width, tick.height - cut, 0.68)
+      const { y, flipped } = at.ticks
+      this.placed(tick.part(0, cut, tick.width, tick.height - cut), 732 + cell * GAUGE_CELL, { y: flipped ? y : y + cut, flipped }, undefined, undefined, 0.68)
     }
-    this.whole(frame.clear ? 'gauge/clear_ja.png' : 'gauge/clear_dark_ja.png', 1350 + shift, top(74))
+    this.whole(frame.clear ? 'gauge/clear_ja.png' : 'gauge/clear_dark_ja.png', 1350 + shift, LANE_TOP + at.label)
     if (frame.full) {
       const fire = this.picture(`gauge/tamashii_fire/${Math.floor((((time / 0.05) % 8) + 8) % 8)}.png`)
       const side = fire.width * 0.75
-      out.put(fire.texture, 1877 - side / 2, top(73) - side / 2, side, side)
+      out.put(fire.texture, 1877 - side / 2, LANE_TOP + at.fire - side / 2, side, side)
     }
-    this.whole(frame.clear ? 'gauge/tamashii.png' : 'gauge/tamashii_dark.png', 1790, top(74))
-    if (frame.full && ((time % 0.2) + 0.2) % 0.2 < 0.1) this.whole('gauge/tamashii_overlay.png', 1790, top(74), 0.5)
-  }
-
-  /**
-   * The kusudama's ball over everything, from its first hit until it has opened and faded, or
-   * until its time is over (KusudamaView).
-   */
-  private ballDraws(frame: Frame, effects: Effects, time: number): void {
-    const long = effects.ball
-    if (!long) return
-    const note = this.info.notes[long.note]
-    const [shown, hit] = [time - long.first, time - long.last]
-    const popped = long.popped === null ? null : time - long.popped
-    if (shown < 0 || (popped === null ? time > note.end : popped >= ball.GONE)) return
-    const out = this.top
-    const picture = this.skin.find(`kusudama/kusudama/${ball.open(popped)}.png`)
-    if (picture) {
-      const size = ball.size(hit)
-      const [w, h] = [2040 * size, 1872 * size]
-      out.put(picture.texture, 960 - w / 2, -1527 + 936 - h / 2 + ball.drop(shown), w, h, ball.alpha(popped))
-    }
-    out.at(this.picture('kusudama/renda.png').texture, 780, 420 + ball.caption(shown), ball.captionAlpha(shown, popped))
-    const left = note.hits - frame.hitsOf(long.note)
-    if (shown >= ball.DROP && popped === null && left > 0) {
-      const grown = stretch(hit)
-      this.number(out, 'kusudama/counter.png', left, (i, n) => 960 - n * 120 + i * 240, 219 - grown, 240, 312 + grown)
-    }
+    this.whole(frame.clear ? 'gauge/tamashii.png' : 'gauge/tamashii_dark.png', 1790, LANE_TOP + at.soul)
+    if (frame.full && ((time % 0.2) + 0.2) % 0.2 < 0.1) this.whole('gauge/tamashii_overlay.png', 1790, LANE_TOP + at.soul, 0.5)
   }
 
   destroy(): void {
-    this.view.destroy({ children: true })
-    this.over.destroy({ children: true })
+    for (const layer of [this.low, this.level, this.notes, this.words, this.high, this.over]) layer.destroy({ children: true })
   }
 }

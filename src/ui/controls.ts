@@ -2,7 +2,8 @@
 // the time, the speed, the settings, fullscreen; the keys and the gestures on the picture; making
 // a video of the play. All of it is ordinary HTML over the canvas; the player draws nothing of it.
 
-import type { Fonts } from '../engine/lane'
+import type { Result } from '../engine/core'
+import type { Fonts } from '../engine/lettering'
 import type { HandsMode, HandsView, Player } from '../engine/player'
 import { canListFonts, fontsOf, keepFont, keptFont, readFont, systemFonts, type OwnFont } from './font'
 import type { Words } from './strings'
@@ -229,6 +230,9 @@ export class Controls {
   private routeField: HTMLElement | null = null
   /** What is about the hands: shown for a recorded play. */
   private handsFields: HTMLElement[] = []
+  /** Whom the hands' view is of: only where two play. The player keeps it, not the settings: it goes with the play. */
+  private readonly seatSelect = el('select')
+  private seatField: HTMLElement | null = null
   private readonly handsSelect = el('select')
   /** The free camera's keys that are down, and when they last moved it. */
   private readonly cameraKeys = new Set<string>()
@@ -489,6 +493,18 @@ export class Controls {
       s.handsView,
       (view) => (s.handsView = view as HandsView),
     )
+    for (const [value, name] of [
+      ['1', w.seatOne],
+      ['2', w.seatTwo],
+    ]) {
+      const option = el('option', '', name)
+      option.value = value
+      this.seatSelect.append(option)
+    }
+    this.seatSelect.setAttribute('aria-label', w.handsSeat)
+    this.seatSelect.addEventListener('change', () => this.player?.setHandsSeat(this.seatSelect.value === '2' ? 2 : 1))
+    this.seatField = field(w.handsSeat, this.seatSelect)
+    this.seatField.hidden = true
     // It takes a mouse: a finger's gestures stay what they are.
     if (matchMedia('(any-pointer: fine)').matches) {
       const row = toggle('freeCamera', w.freeCamera, w.freeCameraHint)
@@ -851,7 +867,8 @@ export class Controls {
       mark.style.width = `${((Math.min(to, player.end) - from) / span) * 100}%`
       this.track.append(mark)
     }
-    if (this.routeField) this.routeField.hidden = !state.info.branches || state.info.replay
+    // (A recorded play keeps the route it had.)
+    if (this.routeField) this.routeField.hidden = ![state.info, state.second?.info].some((info) => info?.branches && !info.replay)
     // Not over the page around a small player: nobody asked for it there. The settings have it.
     if (!this.settings.guideSeen && !this.small) this.openGuide()
     this.apply()
@@ -1073,14 +1090,27 @@ export class Controls {
     else if (this.note.textContent === w.blocked || this.note.textContent === w.noAudio) this.setNote('')
     this.handsButton.hidden = !state.hands
     for (const row of this.handsFields) row.hidden = !state.hands
+    if (this.seatField) this.seatField.hidden = !(state.hands && state.second)
+    this.seatSelect.value = String(state.handsSeat)
     const full = this.full
     this.fullButton.innerHTML = svg(full ? icons.shrink : icons.fullscreen)
     this.fullButton.title = full ? w.exitFullscreen : w.fullscreen
     this.fullButton.setAttribute('aria-label', this.fullButton.title)
 
-    const result = state.result
-    this.result.hidden = !(state.ended && result)
-    if (state.ended && result) {
+    this.result.hidden = !(state.ended && state.result)
+    if (state.ended) {
+      const { info, second } = state
+      this.result.replaceChildren(...[{ info, result: state.result }, ...(second ? [second] : [])].map(({ info, result }, i) => this.resultRow(result, info?.replay ?? false, second ? [w.seatOne, w.seatTwo][i] : null)))
+    }
+    this.wake()
+  }
+
+  /** What a play came to, in a row; `seat`: whose it is, of two. */
+  private resultRow(result: Result | null, replay: boolean, seat: string | null): HTMLElement {
+    const w = this.words
+    const row = el('div', 'otp-result-row')
+    if (seat !== null) row.append(el('strong', '', seat))
+    if (result) {
       const cell = (value: string | number, name: string) => `<div><b>${value}</b><span>${name}</span></div>`
       let cells =
         cell(result.clear ? w.clear : w.failed, `${Math.round(result.gauge * 100)}%`) +
@@ -1090,12 +1120,12 @@ export class Controls {
         cell(result.bad, w.bad) +
         cell(result.rolls, w.rolls) +
         cell(result.maxCombo, w.maxCombo)
-      if (state.info?.replay && result.meanMs !== null) {
+      if (replay && result.meanMs !== null) {
         cells += cell(`${result.meanMs >= 0 ? '+' : ''}${result.meanMs.toFixed(1)}ms`, `${w.mean} · ${w.early} ${result.early} / ${w.late} ${result.late}`)
       }
-      this.result.innerHTML = cells
+      row.insertAdjacentHTML('beforeend', cells)
     }
-    this.wake()
+    return row
   }
 
   /** What changes every frame: the bar and the time, written straight into the page. */

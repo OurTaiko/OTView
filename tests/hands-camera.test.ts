@@ -90,13 +90,43 @@ describe('the free camera', () => {
   })
 })
 
+describe("the 2P seat's views", () => {
+  it('are the 1P seat\'s in a mirror, but for the cabinet\'s', () => {
+    for (const view of handsViews)
+      for (const close of [false, true]) {
+        const [one, two] = [new HandsCamera(), new HandsCamera()]
+        one.setView(view, close, 1, true)
+        two.setView(view, close, 2, true)
+        const over = view === 'cabinet' ? 1 : -1
+        const mirrored = (v: Vector3) => v.setX(v.x * over)
+        expect(two.camera.position.distanceTo(mirrored(one.camera.position.clone())), `${view} ${close}`).toBeCloseTo(0, 9)
+        expect(facing(two).distanceTo(mirrored(facing(one))), `${view} ${close}`).toBeCloseTo(0, 9)
+        expect(two.camera.fov).toBe(one.camera.fov)
+        expect(two.sees(screenBox)).toBe(one.sees(screenBox))
+      }
+  })
+
+  it('are what the free camera is turned and put back to', () => {
+    const hands = new HandsCamera()
+    hands.setView('side', false, 2)
+    const [place, ahead] = [hands.camera.position.clone(), facing(hands)]
+    hands.move({ forward: 0.5, right: 0.3, yaw: 1 })
+    hands.aim()
+    expect(facing(hands).distanceTo(ahead)).toBeCloseTo(0, 9)
+    hands.setView('side', false, 2)
+    expect(hands.camera.position.equals(place)).toBe(true)
+  })
+})
+
 describe("the cabinet's screen", () => {
   it('is seen in every view but the small one from the player\'s eyes', () => {
     for (const view of handsViews)
       for (const close of [false, true]) {
         const hands = new HandsCamera()
-        hands.setView(view, close)
-        expect(hands.sees(screenBox), `${view} ${close}`).toBe(!(view === 'player' && close))
+        for (const two of [false, true]) {
+          hands.setView(view, close, 1, two)
+          expect(hands.sees(screenBox), `${view} ${close} ${two}`).toBe(!(view === 'player' && close))
+        }
       }
   })
 

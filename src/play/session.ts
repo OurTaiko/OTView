@@ -1,9 +1,9 @@
 // One play of a chart: judges the presses and keeps the score, combo, gauge and branch route.
 // A rewrite of the game's `PlaySession.cs` (OurTaikoPlay `Runtime/Core`) with `ShinuchiScore`,
-// `BranchConditions` and a single seat's `Kusudama`; the comments on the rules are the game's.
+// `BranchConditions`; the comments on the rules are the game's. Two seats that play together share
+// their kusudama balls (`Kusudama`) and hold hands (`handPartners`); `Together` brings them on.
 //
-// Not here, because one seat watching a chart has no use for them: the judge offset, custom
-// judge windows, two seats (shared kusudama balls, hand-in-hand partners).
+// Not here, because watching a chart has no use for them: the judge offset, custom judge windows.
 //
 // Where a number may be NaN or a zero's sign may show, the arithmetic is the C#'s: Math.max and
 // Math.min as .NET's (NaN stays NaN, +0 is above −0), a cast to int cut toward zero and kept
@@ -33,6 +33,7 @@ import { compareTo, roundDigits, toI32 } from 'tjaparser/number'
 import { TjaError } from 'tjaparser/parser'
 import * as scoring from 'tjaparser/scoring'
 import { SoulGauge } from './gauge'
+import { Kusudama } from './kusudama'
 import type { PlayRecord } from './record'
 
 /** The standard 良, 可 and 不可 half widths in real seconds. */
@@ -62,6 +63,8 @@ export type Judged = {
    * for autoplay, a miss, a mine and a long note's hits.
    */
   offsetMs: number | undefined
+  /** The hit that finished its long note: it popped the balloon, or broke the kusudama's ball. */
+  popped: boolean
 }
 
 /**
@@ -121,6 +124,13 @@ export class PlaySession {
   private readonly resolvedNotes: boolean[]
   private readonly missed: boolean[]
   private readonly exploded: boolean[]
+  /** Each kusudama note's ball: its own, or shared with the other seat. */
+  private readonly kusudamas: (Kusudama | undefined)[]
+  /** The notes that are kusudama. */
+  readonly kusudamaNotes: readonly number[]
+  /** The other seat's play and, for each partner note that has any, its partner notes at the same time. */
+  private handSeat: PlaySession | undefined
+  private hands: ReadonlyMap<number, readonly number[]> | undefined
   private readonly hitTimings: number[] = []
   private readonly gaugeState: SoulGauge
   private readonly goodWindow: number
@@ -236,6 +246,8 @@ export class PlaySession {
     this.resolvedNotes = new Array<boolean>(count).fill(false)
     this.missed = new Array<boolean>(count).fill(false)
     this.exploded = new Array<boolean>(count).fill(false)
+    this.kusudamas = notes.map((note, i) => (note.kind === NoteKind.Kusudama ? new Kusudama([{ session: this, note: i }]) : undefined))
+    this.kusudamaNotes = notes.flatMap((note, i) => (note.kind === NoteKind.Kusudama ? [i] : []))
     this.selected = new Array<number>(chart.branches.length).fill(UNDECIDED)
     this.clearThreshold = this.gaugeState.clearThreshold()
     this.gone = new Array<boolean>(count).fill(false)
@@ -284,6 +296,43 @@ export class PlaySession {
     const session = new PlaySession(chart, undefined, rate)
     session.record = record
     return session
+  }
+
+  /** A kusudama note's ball, shared with the other seat where two play together; undefined for any other note. */
+  kusudamaOf(note: number): Kusudama | undefined {
+    return this.kusudamas[note]
+  }
+
+  /** The note is on a ball that another seat's note is on too. */
+  shareKusudama(note: number, ball: Kusudama): void {
+    this.kusudamas[note] = ball
+  }
+
+  /** The ball broke at a time: the member still in play is done (a route not played stays as it is). */
+  endKusudama(note: number, time: number): void {
+    if (!this.isPending(note)) return
+    this.resolvedNotes[note] = true
+    // Past its tail it had only ended, whether this seat was brought on to there yet or not.
+    this.gone[note] = time <= this.chart.notes[note].endTime
+  }
+
+  /** The other seat's play, and which of its partner notes are at the time of each of this one's. */
+  linkHands(seat: PlaySession, partners: ReadonlyMap<number, readonly number[]>): void {
+    this.handSeat = seat
+    this.hands = partners
+  }
+
+  /** Whether a partner note holds hands: the other seat shows a partner note at its time. */
+  holdsHands(note: number): boolean {
+    const { handSeat } = this
+    const partners = this.hands?.get(note)
+    if (handSeat === undefined || partners === undefined) return false
+    return partners.some((theirs) => handSeat.isShown(handSeat.chart.notes[theirs]))
+  }
+
+  /** Milliseconds since the window of a note nobody hit passed; −1 for a note that was not missed. */
+  missedMs(note: number, time: number): number {
+    return this.missed[note] ? Math.max(0, (time - this.chart.notes[note].time - this.badWindow) * 1000) : -1
   }
 
   /** Whether each note has its result. */
@@ -383,7 +432,7 @@ export class PlaySession {
   }
 
   /** What the lane shows at a time, and the play's numbers as they stand. */
-  private look(time: number): void {
+  look(time: number): void {
     const gauge = this.gaugeState
     this.gauge = gauge.value()
     this.gaugePercent = gauge.percent()
@@ -412,20 +461,40 @@ export class PlaySession {
    * judged comes back in order.
    */
   advance(time: number, auto: boolean): Judged[] {
-    const record = this.record
-    if (record !== undefined) {
-      const inputs = record.inputs
-      while (this.nextInput < inputs.length && inputs[this.nextInput][0] / 1000 <= time) {
-        const [ms, kind] = inputs[this.nextInput++]
-        const ka = kind === 0 || kind === 3
-        this.press(ka, ms / 1000)
-        this.presses.push([ka, kind >= 2])
-      }
+    if (this.record !== undefined) {
+      for (let at = this.nextInputAt; at !== undefined && at <= time; at = this.nextInputAt) this.pressNext()
       auto = false
     }
     this.run(time, auto)
     this.look(time)
     return this.takeJudged()
+  }
+
+  /** Whether it is a recorded play, judged by its own presses. */
+  get recorded(): boolean {
+    return this.record !== undefined
+  }
+
+  /** When the next press of a recorded play is; undefined when none is left. */
+  get nextInputAt(): number | undefined {
+    const input = this.record?.inputs[this.nextInput]
+    return input === undefined ? undefined : input[0] / 1000
+  }
+
+  /** Judges the next press of a recorded play at its own time. */
+  pressNext(): void {
+    const input = this.record?.inputs[this.nextInput]
+    if (input === undefined) return
+    this.nextInput++
+    const [ms, kind] = input
+    const ka = kind === 0 || kind === 3
+    this.press(ka, ms / 1000)
+    this.presses.push([ka, kind >= 2])
+  }
+
+  /** When the next #LEVELHOLD, branch judgement or #SECTION is; undefined when none is left. */
+  get nextCheckpointAt(): number | undefined {
+    return this.timeline[this.nextEvent]?.time
   }
 
   /**
@@ -439,13 +508,15 @@ export class PlaySession {
     return [result, this.takeJudged()]
   }
 
-  private takeJudged(): Judged[] {
+  /** What was judged since this was last asked, in order. */
+  takeJudged(): Judged[] {
     const judged = this.judged
     this.judged = []
     return judged
   }
 
-  private run(time: number, auto: boolean): void {
+  /** `advance` without a recorded play's presses, and without `look`. */
+  run(time: number, auto: boolean): void {
     // A long frame is split at each reset and decision: future hits must not affect an earlier
     // checkpoint. Notes due at the same time come first, as in OpenTaiko.
     const timeline = this.timeline
@@ -544,7 +615,7 @@ export class PlaySession {
     if (isLong(note)) {
       if (auto && time >= this.practiceStart) {
         const expected = autoLongHits(note, time, this.practiceStart)
-        while (!resolved[i] && this.longHits[i] < expected) this.hitLong(i)
+        while (!resolved[i] && this.longHits[i] < expected) this.hitLong(i, autoStrikeAt(note, this.longHits[i], this.practiceStart))
       }
       if (time > note.endTime && !resolved[i]) resolved[i] = true
     } else if (auto && !isMine(note)) {
@@ -614,7 +685,7 @@ export class PlaySession {
     }
     const roll = this.hittableLong(ka, time)
     if (roll === NONE) return undefined
-    this.hitLong(roll)
+    this.hitLong(roll, time)
     return Judgment.Roll
   }
 
@@ -668,7 +739,8 @@ export class PlaySession {
     return this.kadonWaiting === i && this.isPending(i) && time - this.kadonFirstHit < this.kadonWait
   }
 
-  private isPending(i: number): boolean {
+  /** Whether a note is played and has no result yet. */
+  isPending(i: number): boolean {
     const note = this.chart.notes[i]
     return !this.resolvedNotes[i] && this.active(note.branchId, note.route)
   }
@@ -728,15 +800,15 @@ export class PlaySession {
     return NONE
   }
 
-  private report(i: number, judgment: Judgment): void {
+  private report(i: number, judgment: Judgment, popped = false): void {
     // A long note is gone once it is done (a balloon popped); another note once it is hit.
     this.gone[i] = judgment === Judgment.Roll ? this.resolvedNotes[i] : !this.missed[i]
-    this.judged.push({ note: i, judgment, missed: this.missed[i], exploded: this.exploded[i], offsetMs: this.pressedOffset })
+    this.judged.push({ note: i, judgment, missed: this.missed[i], exploded: this.exploded[i], offsetMs: this.pressedOffset, popped })
     this.pressedOffset = undefined
   }
 
-  /** One hit on long note `i`. */
-  private hitLong(i: number): void {
+  /** One hit on long note `i`, at a chart time. */
+  private hitLong(i: number, time: number): void {
     const note = this.chart.notes[i]
     const balloon = isBalloon(note)
     this.longHits[i]++
@@ -750,13 +822,10 @@ export class PlaySession {
       if (balloon) this.big.balloons++
     }
     this.countedScore += scoring.LONG_HIT_POINTS
-    if (note.kind === NoteKind.Kusudama) {
-      // One seat's ball: the hit that reaches its count breaks it; a count of 0 never breaks.
-      if (note.balloonHits > 0 && this.longHits[i] >= note.balloonHits) this.resolvedNotes[i] = true
-    } else if (balloon && this.longHits[i] === note.balloonHits) {
-      this.resolvedNotes[i] = true
-    }
-    this.report(i, Judgment.Roll)
+    const ball = this.kusudamas[i]
+    const popped = ball !== undefined ? ball.hit(this, time) : balloon && this.longHits[i] === note.balloonHits
+    if (popped) this.resolvedNotes[i] = true
+    this.report(i, Judgment.Roll, popped)
   }
 
   /**
@@ -866,4 +935,13 @@ export function autoLongHits(note: ChartNote, time: number, practiceStart: numbe
   const start = Math.max(note.time, practiceStart)
   // The epsilon keeps a hit due exactly on a time (the tail above all) from rounding away.
   return toI32(Math.max(0, Math.min(time, note.endTime) - start) * autoLongRate(note, start) + 1e-9) + 1
+}
+
+/**
+ * When autoplay's hit after `made` others on a long note is due, from its start (or the practice
+ * start). The last one is due on the tail, not where rounding puts it.
+ */
+export function autoStrikeAt(note: ChartNote, made: number, practiceStart: number): number {
+  const start = Math.max(note.time, practiceStart)
+  return Math.max(start, Math.min(note.endTime, start + made / autoLongRate(note, start)))
 }

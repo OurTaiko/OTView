@@ -7,14 +7,23 @@
 // time the player gives, which stands still while the play does.
 
 import { CanvasSource, Container, Sprite, Texture } from 'pixi.js'
-import { LANE_TOP } from './lane'
+import { LANE_TOP, type SeatLayout, layouts } from './layout'
+import type { Seat } from './seat'
+
+/** Where a nameplate is laid, in the picture's 1920x1080. */
+export type NameplateFrame = { readonly x: number; readonly y: number; readonly width: 408; readonly height: 96 }
+
+const frameOf = ({ down, plate: [x, y] }: SeatLayout): NameplateFrame => ({ x, y: LANE_TOP + down + y, width: 408, height: 96 })
 
 /**
- * Where the lane has the player's nameplate, in the picture's 1920x1080: the game's (its NoteLane
- * prefab puts the 408x96 plate at -44, -161 of the lane, over the drum's left side; the plate's
- * art starts 42 in, at the picture's edge).
+ * Where each seat's lane has its player's nameplate: the game's (its NoteLane prefab puts the
+ * 408x96 plate at -44, -161 of 1P's lane, over the drum's left side; the plate's art starts 42 in,
+ * at the picture's edge).
  */
-export const nameplateFrame = { x: -44, y: LANE_TOP + 161, width: 408, height: 96 } as const
+export const nameplateFrames: Readonly<Record<Seat, NameplateFrame>> = { 1: frameOf(layouts[1]), 2: frameOf(layouts[2]) }
+
+/** Where 1P's is: the one of a play of one. */
+export const nameplateFrame: NameplateFrame = nameplateFrames[1]
 
 /**
  * A nameplate drawn by someone else, handed to the player to lay on its lane. The player has no
@@ -61,6 +70,7 @@ export class PlateFigure {
   /** `ratio`: the renderer's pixels to a logical pixel of the stage. */
   constructor(
     private readonly plate: Nameplate,
+    { x, y }: NameplateFrame,
     private readonly ratio: () => number,
   ) {
     this.size = this.wantedSize()
@@ -69,7 +79,7 @@ export class PlateFigure {
     this.texture = new Texture({ source: this.source, dynamic: true })
     this.sprite = new Sprite({ texture: this.texture, visible: false })
     const [x0, y0, x1, y1] = plate.bounds
-    this.sprite.position.set(nameplateFrame.x + x0, nameplateFrame.y + y0)
+    this.sprite.position.set(x + x0, y + y0)
     this.place(x1 - x0, y1 - y0)
     this.view.addChild(this.sprite)
   }

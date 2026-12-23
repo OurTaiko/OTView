@@ -14,8 +14,11 @@ import { type Download, jsonOf } from './downloads'
 /** A stage file's bytes by its name, "header/common_0"; rejects when it cannot be had. */
 export type StageSource = {
   (name: string): Promise<Uint8Array<ArrayBuffer>>
-  /** Draws a set for each part; `preset`: the backdrop a chart asks for by name (SCENEPRESET), where the catalog has it. */
-  choose(preset?: string): Promise<StageChoice>
+  /**
+   * Draws a set for each part; `preset`: the backdrop a chart asks for by name (SCENEPRESET), where
+   * the catalog has it. `two`: of a play of two, which only has the bands over and under the lanes.
+   */
+  choose(preset?: string, two?: boolean): Promise<StageChoice>
   /** Whether the catalog has a chart's own backdrop of this name. */
   knows(preset: string): Promise<boolean>
 }
@@ -28,7 +31,7 @@ const INDEX_VERSION = 1
 export function folderStage(folder: string, download: Download): StageSource {
   const catalog = once(() => catalogOf([folder + 'catalog.json'], download))
   return Object.assign((name: string) => download(`${folder}${name}.otanim`), {
-    choose: async (preset?: string) => choose(await catalog(), undefined, preset),
+    choose: async (preset?: string, two?: boolean) => choose(await catalog(), undefined, preset, two),
     knows: async (preset: string) => knows(await catalog(), preset),
   })
 }
@@ -85,18 +88,20 @@ export function publishedStage(distributionRoots: readonly string[], download: D
     return download({ urls: roots.map((root) => root + entry.file), size: entry.size, sha256: entry.sha256 })
   }
   return Object.assign(read, {
-    choose: async (preset?: string) => {
+    choose: async (preset?: string, two?: boolean) => {
       const [sets, there] = await Promise.all([catalog(), index()])
-      return choose(sets, there, preset)
+      return choose(sets, there, preset, two)
     },
     knows: async (preset: string) => knows(await catalog(), preset),
   })
 }
 
-// StageCatalog.Choose for a solo play. Each part draws independently; a chart's preset names the
+// StageCatalog.Choose for a play of one or two. Each part draws independently; a chart's preset names the
 // sets of its parts ('-': none), and what it leaves out, or the catalog does not have, is drawn.
 const parts = ['header', 'renda', 'scene', 'clear', 'dancers', 'footer', 'crowd'] as const
 type Part = typeof parts[number]
+/** What a play of two has of them: the rest is where the second lane is. */
+const partsOfTwo: readonly Part[] = ['header', 'renda']
 type SetInfo = {
   random?: boolean
   spread?: [number, number][]
@@ -108,7 +113,7 @@ type SetInfo = {
   leadFirst?: boolean
   movie?: boolean
 }
-type Pack = Partial<Record<Part | 'chibi', string>>
+type Pack = Partial<Record<Part | 'chibi', string>> & { singleOnly?: boolean }
 type Catalog = { version: number; presets?: Record<string, Pack>; sets: Record<Part, Record<string, SetInfo>> }
 /** How a troupe is not the usual one: five who hop in over 80 frames, three of them from the start. */
 export type TroupeKind = Pick<SetInfo, 'members' | 'dance' | 'leaveEach' | 'leadFirst' | 'movie'>
@@ -142,11 +147,13 @@ async function catalogOf(urls: string[], download: Download): Promise<Catalog | 
 
 const knows = (catalog: Catalog | null, preset: string): boolean => catalog !== null && packOf(catalog, preset) !== undefined
 
-function choose(catalog: Catalog | null, available?: Map<string, Entry>, preset?: string): StageChoice {
-  if (!catalog) return Object.fromEntries(parts.map(part => [part, 'common_0']))
-  const pack = packOf(catalog, preset)
+function choose(catalog: Catalog | null, available?: Map<string, Entry>, preset?: string, two = false): StageChoice {
+  const wanted = two ? partsOfTwo : parts
+  if (!catalog) return Object.fromEntries(wanted.map(part => [part, 'common_0']))
+  const asks = packOf(catalog, preset)
+  const pack = two && asks?.singleOnly ? undefined : asks
   const choice: StageChoice = {}
-  for (const part of parts) {
+  for (const part of wanted) {
     const asked = pack?.[part]?.trim()
     if (asked === NOTHING) continue
     const sets = catalog.sets[part] ?? {}

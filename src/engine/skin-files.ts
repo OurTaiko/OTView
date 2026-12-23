@@ -76,6 +76,16 @@ export const pictures = [
   'kusudama/counter.png',
 ]
 
+/** What 2P's lane has instead of 1P's: only fetched for a play of two. */
+export const secondPictures = [
+  'lane/2p_lane_cover.png',
+  'combo/announce_bg_2p.png',
+  'combo/announce_digit_2p.png',
+  'gauge/2p_unfilled.png',
+  'gauge/2p_bar.png',
+  'gauge/2p_bar_fade.png',
+]
+
 /** The fireworks as GOGO starts, one picture a frame: more than half of what the lane draws, so only fetched for a chart with GOGO. */
 export const fireworks = range(30, (i) => `gogo_time/explosion/explosion_${i}.png`)
 
@@ -126,11 +136,10 @@ export const sounds = {
  */
 const VOICES_UP_TO = 5000
 
-/** The voice that calls a combo out: 50, then each hundred up to 5000. */
-export function comboVoice(combo: number): string | null {
-  if (combo === 50) return 'combo/50_1p.ogg'
-  if (combo >= 100 && combo <= VOICES_UP_TO && combo % 100 === 0) return `combo/${combo}_1p.ogg`
-  return null
+/** The voice that calls a seat's combo out: 50, then each hundred up to 5000. */
+export function comboVoice(combo: number, seat: 1 | 2 = 1): string | null {
+  const called = combo === 50 || (combo >= 100 && combo <= VOICES_UP_TO && combo % 100 === 0)
+  return called ? `combo/${combo}_${seat}p.ogg` : null
 }
 
 /**
@@ -138,9 +147,9 @@ export function comboVoice(combo: number): string | null {
  * clips show are not listed here but in the baked clips (clip.ts `clipPictures`).
  */
 export function skinFiles(): string[] {
-  const voices = [50, ...Array.from({ length: VOICES_UP_TO / 100 }, (_, i) => (i + 1) * 100)].map((combo) => comboVoice(combo) as string)
+  const voices = [50, ...Array.from({ length: VOICES_UP_TO / 100 }, (_, i) => (i + 1) * 100)].flatMap((combo) => [comboVoice(combo, 1) as string, comboVoice(combo, 2) as string])
   return [
-    ...[...pictures, ...fireworks, ...ball, ...rankIcons].map((name) => `Graphics/game/${name}`),
+    ...[...pictures, ...secondPictures, ...fireworks, ...ball, ...rankIcons].map((name) => `Graphics/game/${name}`),
     ...[...sheets].map((name) => `Graphics/game/${name}.meta`),
     ...[...Object.values(sounds), ...Object.values(endingSounds), ...voices].map((name) => `Sounds/${name}`),
     ...clips.map((name) => `Clips/${name}.json`),

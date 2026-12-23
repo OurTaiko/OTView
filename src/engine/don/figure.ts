@@ -12,13 +12,15 @@
 // - DonView.Create: the Don's rect is 640 × 640 layout units with its pivot at (0.5, 0.2), and the
 //   pivot (the feet) is put at (x, y) from the parent's top left, y down.
 // - The parent is NoteLane, whose top left is (0, 276) of the 1920×1080 layout (NoteLane.prefab).
-// - DonLaneDriver.SpotP1 (248, 29) and SpotBalloon (615, 180) are those (x, y).
-// So the feet are at (248, 305) under the lane, which hides them, and at (615, 456) with a
+// - DonLaneDriver.SpotP1 (248, 29) and SpotBalloon (615, 180) are those (x, y); 2P's are in its
+//   layout (../layout).
+// So 1P's feet are at (248, 305) under the lane, which hides them, and at (615, 456) with a
 // balloon; the picture reaches 320 to each side of the feet, 512 above and 128 below.
 // The companion is in the same picture (DonView.DrawPuchi): 225 square, its centre 135 to the left
 // of the feet and 180 above them.
 
 import { CanvasSource, ColorMatrixFilter, Container, Sprite, Texture } from 'pixi.js'
+import { LANE_TOP, type SeatLayout } from '../layout'
 import type { DonBody, DonMotion, DonTint } from './driver'
 import { donFrame, type Don } from './types'
 
@@ -30,11 +32,6 @@ const feet = donFrame.pivotY
  * refresh (three quarters of the interval, so that a 60 Hz screen's uneven refreshes all draw).
  */
 const minFrameMs = (0.75 * 1000) / 60
-/** NoteLane's top in the 1920×1080 layout. */
-const laneTop = 276
-/** DonLaneDriver.SpotP1 and SpotBalloon, from the lane's top left. */
-const home = { x: 248, y: laneTop + 29 }
-const balloonSpot = { x: 615, y: laneTop + 180 }
 
 /** The canvas's side in pixels is the area's on screen, within these. */
 const canvasMin = 160
@@ -90,6 +87,7 @@ export class DonFigure implements DonBody {
   constructor(
     private readonly don: Don,
     private readonly ratio: () => number,
+    layout: SeatLayout,
   ) {
     this.side = this.wantedSide()
     this.resizeRenderer()
@@ -102,15 +100,15 @@ export class DonFigure implements DonBody {
     // `dynamic`: the canvas is remade at another size when the page is, and the sprites have to
     // hear of the texture's new size (they only listen to a texture that says it changes).
     this.texture = new Texture({ source: this.source, dynamic: true })
-    this.under = this.sprite(home)
-    this.over = this.sprite(balloonSpot)
+    this.under = this.sprite(layout.don, layout)
+    this.over = this.sprite(layout.donHolding, layout)
     this.back.addChild(this.under)
     this.front.addChild(this.over)
   }
 
-  private sprite(spot: { x: number; y: number }): Sprite {
+  private sprite([x, y]: readonly [number, number], { down }: SeatLayout): Sprite {
     const sprite = new Sprite({ texture: this.texture, anchor: { x: 0.5, y: 1 - feet }, visible: false })
-    sprite.position.set(spot.x, spot.y)
+    sprite.position.set(x, LANE_TOP + down + y)
     sprite.scale.set(area / this.source.width)
     return sprite
   }

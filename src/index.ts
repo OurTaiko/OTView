@@ -28,7 +28,7 @@
 
 import './ui/style.css'
 
-export { Player, handsViews, lyricExtensions, nameplateFrame } from './engine/player'
+export { Player, handsViews, lyricExtensions, nameplateFrame, nameplateFrames } from './engine/player'
 export type {
   CameraMove,
   Chart,
@@ -44,6 +44,8 @@ export type {
   LyricsFile,
   Movie,
   Nameplate,
+  NameplateFrame,
+  People,
   PlayerOptions,
   PlayerState,
   Progress,
@@ -52,9 +54,10 @@ export type {
   Video,
   VideoOptions,
 } from './engine/player'
-export type { Fonts } from './engine/lane'
+export type { Fonts } from './engine/lettering'
 export { Core } from './engine/core'
-export type { ChartInfo, Frame, OutsidePlay, Press, Result, Side, Song } from './engine/core'
+export type { Ball, ChartInfo, Frame, OutsidePlay, Press, Result, Second, Side, Song } from './engine/core'
+export type { Seat } from './engine/seat'
 export { decodeOgg, isOgg } from './engine/decode'
 export { donFrame } from './engine/don'
 export type { Don } from './engine/don'

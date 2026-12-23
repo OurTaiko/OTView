@@ -102,6 +102,27 @@ describe('solo stage selection', () => {
     }
   })
 
+  it('draws only what is over and under two lanes for a play of two, and passes over a pack made for one', async () => {
+    const { get } = served({
+      '/stage/catalog.json': JSON.stringify({
+        version: 1,
+        presets: { both: { header: 'b', scene: 'b' }, alone: { header: 'b', singleOnly: true } },
+        sets: {
+          header: { a: {}, b: { random: false } },
+          scene: { a: {}, b: { random: false } },
+          dancers: { c: {} },
+          footer: { a: {} },
+          renda: { d: { spread: [[0, 150]] } },
+        },
+      }),
+    })
+    const stage = folderStage('/stage/', get)
+    expect(await stage.choose(undefined, true)).toEqual({ header: 'a', renda: 'd', scatter: [0, 150] })
+    expect((await stage.choose('both', true)).header).toBe('b')
+    expect((await stage.choose('alone', true)).header).toBe('a')
+    expect((await stage.choose('alone')).header).toBe('b')
+  })
+
   it('uses the next catalog mirror and skips unavailable files and incomplete troupes', async () => {
     const names = ['header/b', ...[0, 1, 2, 3].map(i => 'dancers/c_' + i)]
     const { get } = served({

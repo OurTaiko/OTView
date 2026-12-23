@@ -73,6 +73,11 @@ export class Skin {
     for (const name of names) kept(this.wanted, name, () => this.fetch(name)).catch(() => undefined)
   }
 
+  /** Fetches pictures that nothing can be drawn without: rejects if one cannot be had. */
+  async need(names: readonly string[]): Promise<void> {
+    await Promise.all(names.map((name) => kept(this.wanted, name, () => this.fetch(name))))
+  }
+
   /** Settled once what is wanted has come, or cannot be had. */
   async wantedCame(): Promise<void> {
     await Promise.allSettled(this.wanted.values())
