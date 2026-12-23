@@ -1126,6 +1126,13 @@ export class Player {
     this.dirty = true
   }
 
+  /** The free camera goes back to its view's own place, and stays free. */
+  resetCamera(): void {
+    if (!this.freeCamera || this.exporting) return
+    this.hands?.resetCamera()
+    this.dirty = true
+  }
+
   private placeHands(): void {
     const { core } = this
     const mode = core?.info.replay ? this.handsMode : 'off'

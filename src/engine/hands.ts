@@ -22,9 +22,9 @@ export type HandsMode = 'off' | 'corner' | 'full'
 
 /**
  * How the camera is moved from where it is, by its own directions: metres forward and to the right,
- * radians to the left (`yaw`) and up (`pitch`), and degrees more of the view (`zoom`).
+ * and straight up whichever way it looks, radians to the left (`yaw`) and up (`pitch`), and degrees more of the view (`zoom`).
  */
-export type CameraMove = { forward?: number; right?: number; yaw?: number; pitch?: number; zoom?: number }
+export type CameraMove = { forward?: number; right?: number; up?: number; yaw?: number; pitch?: number; zoom?: number }
 
 export interface Hands {
   /** What was drawn; it must keep its picture until it is read as a texture. */

@@ -71,12 +71,14 @@ export class HandsCamera {
     this.update()
   }
 
-  move({ forward = 0, right = 0, yaw = 0, pitch = 0, zoom = 0 }: CameraMove): void {
+  move({ forward = 0, right = 0, up = 0, yaw = 0, pitch = 0, zoom = 0 }: CameraMove): void {
     const { camera } = this
     camera.rotation.y += yaw
     camera.rotation.x = MathUtils.clamp(camera.rotation.x + pitch, -STEEPEST, STEEPEST)
     camera.fov = MathUtils.clamp(camera.fov + zoom, FOV.least, FOV.most)
-    camera.position.add(new Vector3(right, 0, -forward).applyQuaternion(camera.quaternion)).clamp(ROOM.min, ROOM.max)
+    const step = new Vector3(right, 0, -forward).applyQuaternion(camera.quaternion)
+    step.y += up
+    camera.position.add(step).clamp(ROOM.min, ROOM.max)
     this.update()
   }
 

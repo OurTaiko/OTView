@@ -37,6 +37,14 @@ describe('the free camera', () => {
     }
   })
 
+  it('goes straight up and down whichever way it looks', () => {
+    const hands = new HandsCamera()
+    hands.move({ yaw: 1, pitch: -0.6 })
+    const from = hands.camera.position.clone()
+    hands.move({ up: 0.2 })
+    expect(hands.camera.position.distanceTo(from.add(new Vector3(0, 0.2, 0)))).toBeCloseTo(0, 9)
+  })
+
   it('turns without leaning or going over the top', () => {
     const hands = new HandsCamera()
     for (let i = 0; i < 40; i++) hands.move({ yaw: 0.3, pitch: 0.2 })

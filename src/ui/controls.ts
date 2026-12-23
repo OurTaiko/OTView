@@ -20,10 +20,14 @@ const CAMERA_SPEED = 1.8
 const CAMERA_FAST = 3
 const CAMERA_SLOW = 0.3
 /** The keys held to move it. None is used with Ctrl or Cmd: those are the browser's (Ctrl+W closes the page). */
-const CAMERA_KEYS = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyC', 'ShiftLeft', 'ShiftRight']
+const CAMERA_KEYS = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyE', 'KeyQ', 'KeyC', 'ShiftLeft', 'ShiftRight']
 /** What a drag of one CSS pixel turns it by, in radians, and widens its view by, in degrees. */
 const CAMERA_TURN = 0.005
 const CAMERA_ZOOM = 0.15
+/** R twice this close together puts it back where its view is from. */
+const CAMERA_HOME_MS = 500
+/** How long its keys are shown over the picture. */
+const CAMERA_HINT_MS = 6000
 /** A player smaller than this (CSS pixels) has no room for its menus: they open over the page. */
 const ROOM = { width: 480, height: 360 }
 
@@ -229,6 +233,10 @@ export class Controls {
   /** The free camera's keys that are down, and when they last moved it. */
   private readonly cameraKeys = new Set<string>()
   private cameraMoved = 0
+  /** When R last turned it back. */
+  private cameraAimed = -Infinity
+  /** Its keys have been shown since it was turned on. */
+  private cameraTold: boolean
   private readonly fontSelect = el('select')
   private readonly fontNote = el('small')
   /** The system's families, once the browser has said them. */
@@ -246,6 +254,7 @@ export class Controls {
     private readonly options: ControlsOptions = {},
   ) {
     this.settings = readSettings()
+    this.cameraTold = this.settings.freeCamera
     root.classList.add('otp', 'otp-loading')
     root.classList.toggle('otp-touch', matchMedia('(pointer: coarse)').matches)
     root.tabIndex = 0
@@ -334,6 +343,11 @@ export class Controls {
         if (dialog === this.exporter && this.exportStop) event.preventDefault()
       })
     }
+    // The settings say the free camera's keys, but have to close before they are used.
+    this.panel.addEventListener('close', () => {
+      if (this.cameraFree && !this.cameraTold) this.flash(w.freeCameraHint, CAMERA_HINT_MS)
+      this.cameraTold = this.cameraFree
+    })
     for (const popup of [this.menu, this.panel]) {
       const close = button(el('button', 'otp-close'), icons.close, w.close)
       close.addEventListener('click', () => popup.close())
@@ -777,6 +791,7 @@ export class Controls {
           [w.guideBar, w.guideBarDo],
           [w.guideFull, w.guideFullDo],
           [w.guideVolume, w.guideVolumeDo],
+          ...(this.player?.state.hands ? [[w.guideCamera, w.freeCameraHint]] : []),
         ]
     this.guideList.replaceChildren(...lines.flatMap(([what, does]) => [el('dt', '', what), el('dd', '', does)]))
     this.open(this.guide)
@@ -852,11 +867,12 @@ export class Controls {
     this.note.textContent = text
   }
 
-  private flash(text: string, hold = false): void {
+  /** A word at the picture's top, for so many milliseconds; Infinity until the next one or until it is taken away. */
+  private flash(text: string, shown = 900): void {
     this.toast.textContent = text
     this.toast.classList.add('on')
     window.clearTimeout(this.toastTimer)
-    if (!hold) this.toastTimer = window.setTimeout(() => this.toast.classList.remove('on'), 900)
+    if (shown < Infinity) this.toastTimer = window.setTimeout(() => this.toast.classList.remove('on'), shown)
   }
 
   /** The settings as they stand go to the player, and are kept. */
@@ -895,11 +911,13 @@ export class Controls {
     if (!this.cameraFree) return keys.clear()
     const forward = Number(keys.has('KeyW')) - Number(keys.has('KeyS'))
     const right = Number(keys.has('KeyD')) - Number(keys.has('KeyA'))
-    if (forward === 0 && right === 0) return
+    const up = Number(keys.has('KeyE')) - Number(keys.has('KeyQ'))
+    const ways = Math.hypot(forward, right, up)
+    if (ways === 0) return
     const fast = keys.has('ShiftLeft') || keys.has('ShiftRight')
     const speed = CAMERA_SPEED * (fast ? CAMERA_FAST : keys.has('KeyC') ? CAMERA_SLOW : 1)
-    const step = (speed * seconds) / Math.hypot(forward, right)
-    player.moveCamera({ forward: forward * step, right: right * step })
+    const step = (speed * seconds) / ways
+    player.moveCamera({ forward: forward * step, right: right * step, up: up * step })
   }
 
   private setVolume(volume: number): void {
@@ -1141,7 +1159,7 @@ export class Controls {
     if (on && this.heldFrom === null && player.state.playing) {
       this.heldFrom = player.state.rate
       player.setRate(2)
-      this.flash(this.words.twice, true)
+      this.flash(this.words.twice, Infinity)
     } else if (!on && this.heldFrom !== null) {
       player.setRate(this.heldFrom)
       this.heldFrom = null
@@ -1317,7 +1335,7 @@ export class Controls {
       const to = down.time + (moved / shield.clientWidth) * DRAG_SPAN
       player.scrub(to)
       this.place((Math.min(Math.max(to, player.begin), player.end) - player.begin) / (player.end - player.begin))
-      this.flash(clockText(player.time), true)
+      this.flash(clockText(player.time), Infinity)
     })
     const up = (event: PointerEvent) => {
       const player = this.player
@@ -1362,7 +1380,7 @@ export class Controls {
           player.pause()
         }
         player.scrub(player.time + delta * 0.01)
-        this.flash(clockText(player.time), true)
+        this.flash(clockText(player.time), Infinity)
         window.clearTimeout(this.resumeAfterWheel)
         this.resumeAfterWheel = window.setTimeout(() => {
           this.resumeAfterWheel = 0
@@ -1475,8 +1493,15 @@ export class Controls {
 
   /** A key of the free camera's went down: whether it was one. */
   private cameraKey(player: Player, event: KeyboardEvent): boolean {
-    if (event.code === 'KeyR') player.aimCamera()
-    else if (CAMERA_KEYS.includes(event.code)) this.cameraKeys.add(event.code)
+    if (event.code === 'KeyR') {
+      // (held down it repeats: that is one press)
+      if (!event.repeat) {
+        const twice = event.timeStamp - this.cameraAimed < CAMERA_HOME_MS
+        this.cameraAimed = twice ? -Infinity : event.timeStamp
+        if (twice) player.resetCamera()
+        else player.aimCamera()
+      }
+    } else if (CAMERA_KEYS.includes(event.code)) this.cameraKeys.add(event.code)
     else return false
     event.preventDefault()
     return true

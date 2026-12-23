@@ -79,7 +79,8 @@
   没有左右手的数据，所以没有手元。
   握棒按模型的皮肤算：棒斜穿掌心，拇指和食指捏住作支点，其余三指包住，抬起时松开一点；载入时算一次。三档：画面右下角的小窗、全画面（谱面放在机台的屏幕上）、关；四个视角。
   全画面时一帧画两次谱面场景：先画一次给机台屏幕当贴图，再画最终画面。人站在左边（1P）的鼓前。
-  设置里可以开“自由视角”（要鼠标，触屏的手势不变）：WASD 移动，Shift 快、C 慢，左键拖动旋转，右键拖动调 FOV，R 恢复方向和 FOV（位置不变）。
+  设置里可以开“自由视角”（要鼠标，触屏的手势不变）：WASD 移动，E／Q 升降，Shift 快、C 慢，左键拖动旋转，右键拖动调 FOV，R 恢复方向和 FOV（位置不变），连按两次连位置一起恢复。
+  打开后关掉设置面板时，画面上方显示一次这些按键；操作指南里也有。
   单击播放、滚轮跳转等照旧，只有拖动和长按让给镜头。关掉它、换视角或换显示方式，镜头就回到该视角原来的位置。加减速不用 Ctrl：Ctrl+W 会关掉网页。
 - **控制条按播放器自己的大小排，不按窗口。** 窄于 480 像素时音量收进设置、重播按钮不出现；宽不到 480 或高不到 360 时，
   倍速、设置、指南、导出不再挤在画面里，从页面底部弹出（`<dialog>`），这时也不自动弹操作指南。
@@ -255,8 +256,8 @@ player.setHands('corner', 'player') // 'off' | 'corner' | 'full'；视角 'playe
 ```
 
 给了 `hands`，打开回放时控制条上就有它的按钮，设置里有显示方式和视角（默认小窗、第一人称），`Controls` 会自己调 `setHands`。
-自由视角在播放器这边是 `setFreeCamera(on)`、`moveCamera({ forward, right, yaw, pitch, zoom })`、`aimCamera()`，也由 `Controls` 调；自己做 `Hands` 的话 `moveCamera`、`aimCamera` 可以不给，镜头就只有四个视角。
 不给就没有，其余不变。做出来的手元归播放器，`player.destroy()` 会一起销毁。
+自由视角在播放器这边是 `setFreeCamera(on)`、`moveCamera({ forward, right, up, yaw, pitch, zoom })`、`aimCamera()`、`resetCamera()`，也由 `Controls` 调；自己做 `Hands` 的话 `moveCamera`、`aimCamera` 可以不给，镜头就只有四个视角。
 
 离开页面时 `controls.destroy()`、`player.destroy()`，再 `don.dispose()`（咚和名牌是网站的，播放器不销毁它们）。
 
