@@ -1,6 +1,7 @@
 // src/play against the game's own `PlaySession` (C#, through reference/play): generated charts
 // with every kind of note and branch, played by autoplay, by generated presses, from a practice
-// start and as a recorded play, at several rates. After every step the two must agree on
+// start and as a recorded play, at several rates; and two such charts of one song by two seats at
+// once, sharing their kusudama and holding hands. After every step the two must agree on
 // everything a play keeps and on everything the step judged.
 //
 // Frames and presses at random times never land on an edge, so each chart is also played with
@@ -24,7 +25,27 @@ import { BranchRoute, isBalloon, isKa, isKadon, isLong, type ChartNote, type Not
 import * as lines from 'tjaparser/lines'
 import { TjaError } from 'tjaparser/parser'
 import * as songInfo from 'tjaparser/songInfo'
-import { BAD_WINDOW, GOOD_WINDOW, Judgment, KADON_WAIT, OK_WINDOW, header, load, loadReplay, play, practice, readRecord, type Judged, type Loaded, type PlaySession } from '../src/play'
+import {
+  BAD_WINDOW,
+  GOOD_WINDOW,
+  Judgment,
+  KADON_WAIT,
+  OK_WINDOW,
+  header,
+  load,
+  loadReplay,
+  pair,
+  play,
+  playTogether,
+  practice,
+  readRecord,
+  type Judged,
+  type Kusudama,
+  type Loaded,
+  type Pair,
+  type PlaySession,
+  type Side,
+} from '../src/play'
 import { MAXIMUM_POINTS, SoulGauge } from '../src/play/gauge'
 
 const here = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -342,20 +363,31 @@ class Sharp {
   readonly shown: Uint32Array
   readonly active: Uint32Array
   readonly resolved: Uint32Array
+  /** The notes that hold hands. */
+  readonly hands: Uint32Array
   /** What the events have told of each note, as the play itself keeps it. */
   readonly gone: boolean[]
   readonly longHits: number[]
   private readonly answers: Answers
 
-  constructor(answers: Answers) {
+  /** The kind, the text and the ball of each note, where two play. */
+  readonly pairing: Float64Array
+
+  constructor(answers: Answers, paired = false) {
     this.answers = answers
     this.notes = answers.num()
     this.bars = answers.num()
     this.shown = new Uint32Array(Math.ceil((this.notes + this.bars) / 32))
     this.active = new Uint32Array(this.shown.length)
     this.resolved = new Uint32Array(Math.ceil(this.notes / 32))
+    this.hands = new Uint32Array(this.resolved.length)
     this.gone = new Array<boolean>(this.notes).fill(false)
     this.longHits = new Array<number>(this.notes).fill(0)
+    this.pairing = paired ? answers.take(this.notes * 3) : new Float64Array(0)
+  }
+
+  isResolved(note: number): boolean {
+    return ((this.resolved[note >>> 5] >>> (note & 31)) & 1) === 1
   }
 
   /** Reads the next answer. */
@@ -370,6 +402,7 @@ class Sharp {
     if (changed & 1) this.shown.set(answers.take(this.shown.length))
     if (changed & 2) this.resolved.set(answers.take(this.resolved.length))
     if (changed & 4) this.active.set(answers.take(this.active.length))
+    if (changed & 8) this.hands.set(answers.take(this.hands.length))
     for (let at = 0; at < this.events.length; at += EVENT) {
       if (this.events[at] !== 0) continue
       const note = this.events[at + 1]
@@ -468,7 +501,8 @@ function difference(sharp: Sharp, session: PlaySession, time: number, auto: bool
   for (let i = 0; i < notes.length; i++) {
     if (sharp.gone[i] !== s.gone[i]) return `note ${i} gone is ${sharp.gone[i]} in C#, ${s.gone[i]} here`
     if (sharp.longHits[i] !== s.longHits[i]) return `note ${i} has ${sharp.longHits[i]} hits in C#, ${s.longHits[i]} here`
-    if (((sharp.resolved[i >>> 5] >>> (i & 31)) & 1) !== Number(resolved[i])) return `note ${i} resolved is ${!resolved[i]} in C#, ${resolved[i]} here`
+    if (sharp.isResolved(i) !== resolved[i]) return `note ${i} resolved is ${!resolved[i]} in C#, ${resolved[i]} here`
+    if (((sharp.hands[i >>> 5] >>> (i & 31)) & 1) !== Number(s.holdsHands(i))) return `note ${i} holds hands is ${!s.holdsHands(i)} in C#, ${s.holdsHands(i)} here`
   }
   // Which notes and bars are drawn, then which are played.
   return bitsDifference(s, 'shown', sharp.shown, bits) ?? bitsDifference(s, 'active', sharp.active, bits)
@@ -787,9 +821,25 @@ type ChartJob = {
   status: number
   error: unknown
 }
+type PairJob = {
+  kind: 'pair'
+  what: string
+  seed: number
+  text: string
+  line: string
+  pair: Pair
+  /** How many of its kusudama are balloons, the other seat having none at their time. */
+  balloons: number
+  /** Whether a seat plays itself. */
+  auto: boolean
+  forced: BranchRoute | undefined
+  rate: number
+  /** seat, kind, time, flag: a step of seat 0 (1P) or 1 as a play's, or BOTH, ADVANCE, time, 0. */
+  steps: number[]
+}
 type RecordJob = { kind: 'record'; what: string; json: string; line: string }
 type GaugeJob = { kind: 'gauge'; what: string; course: string; level: number; notes: [number, number, number][]; line: string }
-type Job = PlayJob | ChartJob | RecordJob | GaugeJob
+type Job = PlayJob | PairJob | ChartJob | RecordJob | GaugeJob
 
 /** A chart to compare, as it is written or (`record`) as a recorded play had it. */
 function chartJob(what: string, seed: number, text: string, course: string, side: string, record: string, hash: string | undefined, read: () => Loaded): ChartJob {
@@ -1093,6 +1143,215 @@ function gaugeJobs(add: (job: Job) => void): void {
   }
 }
 
+const BOTH = 2
+
+/** Two courses of one song, or its P1 and P2 blocks, on the same measures: kusudama and partner notes that meet, nearly meet or do not. */
+function generatePair(seed: number): { text: string; courses: [string, string]; sides: [Side, Side] } {
+  const random = new Random(seed, 0x8cb92ba72f3d8dd7n)
+  const sided = random.chance(30)
+  const courses = random.pick<[string, string]>([['Oni', 'Hard'], ['Hard', 'Oni'], ['Oni', 'Edit'], ['Normal', 'Oni'], ['Easy', 'Easy'], ['Oni', 'Oni']])
+  if (sided || courses[0] === courses[1]) courses[1] = courses[0]
+  const parts = 5 + random.below(6)
+  const bpm = 90 + random.below(150)
+  const blocks = ['', '']
+  const both = (text: string) => blocks.forEach((_, seat) => (blocks[seat] += text))
+  /** A measure each: a kusudama in both, one in only one, partner notes, or anything. */
+  const measures = (): [string, string] => {
+    const what = random.below(100)
+    if (what < 45) {
+      // Sixteenths: at these tempos one apart is just inside 100 ms or outside it, on the head or on the tail.
+      const ball = () => {
+        const [head, tail] = [random.pick([0, 0, 0, 1]), random.pick([10, 11, 12, 12, 12])]
+        return `${'0'.repeat(head)}9${'0'.repeat(tail - head - 1)}8${'0'.repeat(15 - tail)},\n`
+      }
+      return [ball(), ball()]
+    }
+    if (what < 55) return random.chance(50) ? ['9000000000008000,\n', measure(random, true)] : [measure(random, true), '9000000000008000,\n']
+    if (what < 80) {
+      const hands = () => `${random.pick(['A', 'B', 'A', '3', '1', '0'])}000${random.pick(['A', 'B', '4', '0'])}000${random.pick(['A', 'B'])}0000000,\n`
+      return [hands(), hands()]
+    }
+    return [measure(random, true), measure(random, true)]
+  }
+  for (let part = 0; part < parts; part++) {
+    const what = random.below(100)
+    if (what < 8) both(`#BPMCHANGE ${90 + random.below(150)}\n`)
+    else if (what < 12) both('#GOGOSTART\n')
+    else if (what < 15) both(`#DELAY ${random.below(40) / 100}\n`)
+    else if (what < 50) {
+      // Each seat's own branch, over as many measures.
+      const lengths = 1 + random.below(2)
+      const routes = [0, 1, 2].map(() => Array.from({ length: lengths }, measures))
+      blocks.forEach((_, seat) => {
+        if (random.chance(20)) {
+          blocks[seat] += routes[0].map((pairOf) => pairOf[seat]).join('')
+          return
+        }
+        blocks[seat] += random.pick([`#BRANCHSTART p,${random.below(90)},${random.below(101)}\n`, `#BRANCHSTART r,${random.below(8)},${random.below(16)}\n`])
+        ;['#N', '#E', '#M'].forEach((name, route) => (blocks[seat] += `${name}\n${routes[route].map((pairOf) => pairOf[seat]).join('')}`))
+        blocks[seat] += '#BRANCHEND\n'
+      })
+    }
+    const [first, second] = measures()
+    blocks[0] += first
+    blocks[1] += second
+  }
+  const header = (course: string) => `COURSE:${course}\nLEVEL:${1 + random.below(10)}\nBALLOON:${Array.from({ length: 30 }, () => random.below(11)).join(',')}\n`
+  const title = `TITLE:pair ${seed}\nBPM:${bpm}\nOFFSET:-1\n`
+  if (sided) return { text: `${title}${header(courses[0])}#START P1\n${blocks[0]}#END\n#START P2\n${blocks[1]}#END\n`, courses, sides: ['p1', 'p2'] }
+  // Both on the one block of a course.
+  if (courses[0] === courses[1]) return { text: `${title}${header(courses[0])}#START\n${blocks[0]}#END\n`, courses, sides: ['single', 'single'] }
+  return { text: `${title}${header(courses[0])}#START\n${blocks[0]}#END\n${header(courses[1])}#START\n${blocks[1]}#END\n`, courses, sides: ['single', 'single'] }
+}
+
+/** The jobs of two seats: brought on a frame at a time as the game does, 1P then 2P; and both at once, recorded or by themselves. */
+function pairJobs(seed: number, add: (job: Job) => void): void {
+  const { text, courses, sides } = generatePair(seed)
+  const random = new Random(seed, 0xb5297a4d3f84d5b5n)
+  const written = courses.map((course, seat) => load(text, course, sides[seat]))
+  const end = Math.max(...written.map(({ chart }) => chart.duration)) + 3
+  const job = (what: string, loaded: Loaded[], records: string[], auto: boolean, forced: BranchRoute | undefined, rate: number, steps: number[]) => {
+    const seats = courses.map((course, seat) => ({ course, side: sides[seat], replay: records[seat] }))
+    const line = JSON.stringify({ kind: 'pair', text, seats, route: forced ?? -1, rate, steps })
+    const paired = pair(loaded[0], loaded[1])
+    const balloons = loaded.flatMap(({ chart }, seat) => chart.notes.filter((note, i) => note.kind !== paired.seats[seat].chart.notes[i].kind)).length
+    add({ kind: 'pair', what: `pair ${seed} ${what}`, seed: 100000 + seed, text, line, pair: paired, balloons, auto, forced, rate, steps })
+  }
+  for (const autos of [[true, true], [false, false], [false, true]]) {
+    const rate = random.pick([1, 1, 0.5, 1.7])
+    const forced = random.chance(20) ? random.pick(ROUTES) : undefined
+    const hits = written.map(({ chart }, seat) => (autos[seat] ? [] : pressesFor(random, chart, rate)))
+    const next = [0, 0]
+    const steps: number[] = []
+    for (let time = -1; time < end; ) {
+      time += frame(random)
+      for (const seat of [0, 1]) {
+        for (; next[seat] < hits[seat].length && hits[seat][next[seat]].at <= time; next[seat]++) {
+          const { at, ka } = hits[seat][next[seat]]
+          steps.push(seat, HIT, at, Number(ka))
+        }
+        steps.push(seat, ADVANCE, time, Number(autos[seat]))
+      }
+    }
+    job(`a frame at a time, rate ${rate} forced ${routeName(forced)} auto ${autos}`, written, ['', ''], autos.includes(true), forced, rate, steps)
+  }
+  for (const recorded of [[true, true], [true, false], [false, true], [false, false]]) {
+    const records = written.map(({ chart }, seat) => {
+      if (!recorded[seat]) return ''
+      const inputs = pressesFor(random, chart, 1).map((hit): [number, number] => [Math.round(hit.at * 1000), hit.ka ? 0 : 1])
+      // Whole milliseconds, so that the two seats often press at one; now and then an earlier time after a later one, as a resync leaves.
+      for (let i = 1; i < inputs.length; i++) if (random.chance(2)) [inputs[i - 1], inputs[i]] = [inputs[i], inputs[i - 1]]
+      const options = `{"speed":${1 + random.below(40)},"inverse":${random.chance(30)},"display":false,"random":0,"flipped":[]}`
+      return `{"version":2,"audio_offset_ms":0,"visual_offset_ms":0,"inputs":${JSON.stringify(inputs)},"options":${options}}`
+    })
+    const loaded = courses.map((course, seat) => (recorded[seat] ? loadReplay(text, course, records[seat], sides[seat]) : written[seat]))
+    const steps: number[] = []
+    // Some brought on in long steps, where nothing but the order of the presses and strikes keeps the two together.
+    const long = random.chance(50)
+    for (let time = -1; time < end; ) {
+      time += long ? random.unit() * 4 : frame(random)
+      steps.push(BOTH, ADVANCE, time, 0)
+    }
+    job(`together${long ? ' in long steps' : ''}, recorded ${recorded}`, loaded, records, recorded.includes(false), undefined, 1, steps)
+  }
+}
+
+/** What the pairs ran into: balls broken by 1P and by 2P, hit but not broken, kusudama made balloons, notes seen holding hands and not. */
+type PairsSeen = { brokenBy: [number, number]; left: number; balloons: number; hands: number; steps: number }
+
+/** Plays one pair against the game's answers, to the first thing they differ in. */
+function pairDifference(answers: Answers, job: PairJob, mine: Float64Array, seen: PairsSeen): string | undefined {
+  const sharps = [new Sharp(answers, true), new Sharp(answers, true)]
+  const balls = Array.from({ length: answers.num() }, () => new Float64Array(8))
+  const together = playTogether(job.pair, job.forced, job.rate)
+  const { sessions } = together
+  const auto = sessions.map((session) => !session.recorded)
+  // The balls as PairWire numbers them: 1P's notes', then 2P's.
+  const mineBalls: Kusudama[] = []
+  for (const session of sessions) {
+    session.chart.notes.forEach((_, i) => {
+      const ball = session.kusudamaOf(i)
+      if (ball && !mineBalls.includes(ball)) mineBalls.push(ball)
+    })
+  }
+  let differs: string | undefined
+  const say = (text: string | undefined) => (differs ??= text)
+  if (mineBalls.length !== balls.length) say(`${balls.length} balls in C#, ${mineBalls.length} here`)
+  sharps.forEach(({ notes, pairing }, seat) => {
+    const { chart } = sessions[seat]
+    if (notes !== chart.notes.length) return say(`${notes} notes of seat ${seat} in C#, ${chart.notes.length} here`)
+    chart.notes.forEach((note, i) => {
+      const ball = sessions[seat].kusudamaOf(i)
+      const here = [note.kind, note.moji, ball ? mineBalls.indexOf(ball) : -1]
+      if (here.some((value, k) => value !== pairing[i * 3 + k])) say(`note ${i} of seat ${seat} is kind, text, ball ${pairing.slice(i * 3, i * 3 + 3)} in C#, ${here} here`)
+    })
+  })
+  const at = [-Infinity, -Infinity]
+  const count = job.steps.length / 4
+  for (let step = -1; step < count; step++) {
+    const [seat, kind, time, flag] = step < 0 ? [BOTH, ADVANCE, -Infinity, 0] : job.steps.slice(step * 4, step * 4 + 4)
+    const judged: Judged[][] = [[], []]
+    let hit = -1
+    if (differs === undefined && step >= 0) {
+      if (seat === BOTH) for (const event of together.advance(time)) judged[event.seat].push(event)
+      else if (kind === HIT) {
+        const [result, events] = sessions[seat].hit(flag !== 0, time)
+        hit = result === undefined ? 0 : result + 1
+        judged[seat] = events
+      } else judged[seat] = sessions[seat].advance(time, flag !== 0)
+    }
+    const before = sharps.map((sharp) => Array.from({ length: sharp.notes }, (_, i) => sharp.isResolved(i)))
+    const wereBroken = balls.map((ball) => !Number.isNaN(ball[4]))
+    for (const sharp of sharps) sharp.step()
+    balls.forEach((ball) => {
+      if (answers.num() === 1) ball.set(answers.take(8))
+    })
+    for (const own of [0, 1]) if (seat === BOTH || seat === own) at[own] = time
+    // The one that did not break the ball is told nothing: its note is gone if it was still in play then. (When
+    // that was is what is said here, for autoplay's strike is due before the frame it is made in; compared below.)
+    sharps.forEach((sharp, own) => {
+      for (let i = 0; i < sharp.notes; i++) {
+        const ball = sharp.pairing[i * 3 + 2]
+        if (ball < 0 || before[own][i] || !sharp.isResolved(i) || wereBroken[ball] || balls[ball][5] !== 1 - own) continue
+        sharp.gone[i] = (mineBalls[ball]?.brokenAt ?? NaN) <= sessions[own].chart.notes[i].endTime
+      }
+    })
+    if (differs !== undefined) continue
+    const where = step < 0 ? 'as opened' : `step ${step}, seat ${seat} ${kind === HIT ? 'pressed' : 'advanced'} at ${time}`
+    sharps.forEach((sharp, own) => {
+      const session = sessions[own]
+      const found = difference(sharp, session, at[own], seat === BOTH ? auto[own] : flag !== 0, own === seat ? hit : -1, judged[own], mine, new Uint32Array(sharp.shown.length))
+      if (found !== undefined) say(`${where}: seat ${own}: ${found}`)
+      session.presses.length = 0
+    })
+    balls.forEach((ball, i) => {
+      const here = mineBalls[i]
+      const rolls = (own: number) => Number(here.members.some(({ session, note }) => session === sessions[own] && session.isPending(note) && at[own] >= session.chart.notes[note].time))
+      const breaker = here.brokenBy === undefined ? -1 : sessions.indexOf(here.brokenBy)
+      const state = [here.hits, here.required, here.firstAt ?? NaN, here.lastAt ?? NaN, here.brokenAt ?? NaN, breaker, rolls(0), rolls(1)]
+      state.forEach((value, k) => {
+        // Autoplay's strike is told here at the time it was due, in the game at the time it was brought on to: the
+        // same but for rounding, where the way there is cut at each strike.
+        const due = k >= 2 && k <= 4 && job.auto && (seat === BOTH ? Math.abs(value - ball[k]) < 1e-9 : value < ball[k])
+        if (!due && !same(value, ball[k])) say(`${where}: ball ${i}'s ${['hits', 'required', 'first hit', 'last hit', 'break', 'breaker', 'rolling of 1P', 'rolling of 2P'][k]} is ${ball[k]} in C#, ${value} here`)
+      })
+    })
+    if (seat === BOTH && step >= 0) {
+      mineBalls.forEach((ball, i) => {
+        if (ball.rolling(time) !== balls[i][6] + balls[i][7] > 0) say(`${where}: ball ${i} rolls is ${!ball.rolling(time)} in C#, ${ball.rolling(time)} here`)
+      })
+    }
+    seen.steps++
+    if (step % 10 === 0) sessions.forEach((session) => session.chart.notes.forEach(({ partner }, i) => partner && session.holdsHands(i) && seen.hands++))
+  }
+  for (const ball of balls) {
+    if (ball[5] >= 0) seen.brokenBy[ball[5]]++
+    else if (ball[0] > 0) seen.left++
+  }
+  seen.balloons += job.balloons
+  return differs
+}
+
 const reason = unavailable()
 if (reason !== undefined) console.warn(`tests/play.test.ts: the comparison with the game's PlaySession is skipped: ${reason}`)
 
@@ -1114,6 +1373,7 @@ test.skipIf(reason !== undefined)(
       writeSync(file, job.line + '\n')
     }
     for (let seed = 0; seed < 400; seed++) jobsOf(seed, add)
+    for (let seed = 0; seed < 150; seed++) pairJobs(seed, add)
     oddJobs(add)
     gaugeJobs(add)
     for (const [i, json] of records().entries()) add({ kind: 'record', what: `record ${i}`, json, line: JSON.stringify({ kind: 'record', json }) })
@@ -1146,7 +1406,7 @@ test.skipIf(reason !== undefined)(
       if (mismatches.length > 20) return
       writeFileSync(join(out, `failed-${mismatches.length}.json`), job.line + '\n')
       writeFileSync(join(out, `failed-${mismatches.length}.txt`), text + '\n')
-      if ((job.kind === 'play' || job.kind === 'chart') && !kept.has(job.seed)) {
+      if ((job.kind === 'play' || job.kind === 'chart' || job.kind === 'pair') && !kept.has(job.seed)) {
         kept.add(job.seed)
         writeFileSync(join(out, `failed-seed-${job.seed}.tja`), job.text)
       }
@@ -1160,6 +1420,8 @@ test.skipIf(reason !== undefined)(
     let steps = 0
     let checkedRecords = 0
     let gauges = 0
+    let pairs = 0
+    const pairsSeen: PairsSeen = { brokenBy: [0, 0], left: 0, balloons: 0, hands: 0, steps: 0 }
     // What the plays ran into, so that an agreement over nothing does not pass: mines hit, Ad-Libs hit,
     // Kadons completed, balloons popped, plays ending on Expert and on Master, level holds, 可s, misses.
     const seen = [0, 0, 0, 0, 0, 0, 0, 0, 0]
@@ -1203,6 +1465,16 @@ test.skipIf(reason !== undefined)(
       }
 
       const status = answers.num()
+      if (job.kind === 'pair') {
+        if (status !== 0) {
+          fail(job, `the game does not open it (${status}: ${answers.text()}), it opens here`)
+          continue
+        }
+        const differs = pairDifference(answers, job, mine, pairsSeen)
+        if (differs !== undefined) fail(job, differs)
+        pairs++
+        continue
+      }
       if (job.kind === 'chart') {
         if (status !== 0) {
           const message = answers.text()
@@ -1312,11 +1584,14 @@ test.skipIf(reason !== undefined)(
     console.log(
       `${charts} charts (${refused} refused by both), ${plays} plays (${closed} more opened by neither), ${steps} steps, ${checkedRecords} records, ${gauges} gauges: ${mismatches.length} mismatches\n` +
         `mines hit ${seen[0]}, Ad-Libs hit ${seen[1]}, Kadons ${seen[2]}, balloons popped ${seen[3]}, ended on Expert ${seen[4]} and Master ${seen[5]}, level held ${seen[6]}, 可 ${seen[7]}, 不可 ${seen[8]}; faces ${faces}\n` +
+        `${pairs} plays for two, ${pairsSeen.steps} steps: balls broken by 1P ${pairsSeen.brokenBy[0]} and 2P ${pairsSeen.brokenBy[1]}, hit and left whole ${pairsSeen.left}, balloons ${pairsSeen.balloons}, hands held ${pairsSeen.hands}\n` +
         `${((generated - began) / 1000).toFixed(1)} s to make the jobs, ${((answered - generated) / 1000).toFixed(1)} s for the game's answers, ${((finished - answered) / 1000).toFixed(1)} s to play and compare`,
     )
     expect(mismatches.slice(0, 20), `${mismatches.length} mismatches; the first are kept in ${out}`).toEqual([])
     expect(faces.every((count) => count > 100), `a face was hardly shown: ${faces}`).toBe(true)
     expect(seen.every((count) => count > 20), `something was hardly played: ${seen}`).toBe(true)
+    const { brokenBy, left, balloons, hands } = pairsSeen
+    expect([...brokenBy, left, balloons, hands].every((value) => value > 50), `something of two seats was hardly played: ${JSON.stringify(pairsSeen)}`).toBe(true)
     expect(charts > 200 && plays > 800, `too few charts were read: ${charts} charts, ${plays} plays`).toBe(true)
   },
   600_000,

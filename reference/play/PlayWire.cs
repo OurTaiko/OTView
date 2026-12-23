@@ -87,14 +87,17 @@ public static class PlayWire
     {
         var seat = seats[handle];
         // A recorded play's presses due by now, each judged at its own time, in the record's order.
-        while (seat.Record != null && seat.Next < seat.Record.Inputs.Count && seat.Record.Inputs[seat.Next].Ms / 1000 <= time)
-        {
-            var (ms, type) = seat.Record.Inputs[seat.Next++];
-            seat.Session.Hit(ReplayRecord.IsKa(type), ms / 1000);
-            seat.Events.Add(2); seat.Events.Add(type); seat.Events.Add(0); seat.Events.Add(0); seat.Events.Add(0); seat.Events.Add(0);
-        }
+        while (seat.Record != null && seat.Next < seat.Record.Inputs.Count && seat.Record.Inputs[seat.Next].Ms / 1000 <= time) PressNext(seat);
         seat.Session.Advance(time, auto && seat.Record == null);
         return Answer(seat, -1, time);
+    }
+
+    // Judges a recorded play's next press at its own time.
+    public static void PressNext(Seat seat)
+    {
+        var (ms, type) = seat.Record.Inputs[seat.Next++];
+        seat.Session.Hit(ReplayRecord.IsKa(type), ms / 1000);
+        seat.Events.Add(2); seat.Events.Add(type); seat.Events.Add(0); seat.Events.Add(0); seat.Events.Add(0); seat.Events.Add(0);
     }
 
     // A press of don or ka at a chart time (PlaySession.Hit).
@@ -124,7 +127,7 @@ public static class PlayWire
         return new[] { count, early, late, count > 0 ? Math.Round(mean, 2) : double.NaN, count > 1 ? Math.Round(Math.Sqrt(Math.Max(0, m2 / count)), 2) : double.NaN };
     }
 
-    static double[] Answer(Seat seat, int hit, double time)
+    public static double[] Answer(Seat seat, int hit, double time)
     {
         var s = seat.Session;
         var answer = new double[Header + seat.Events.Count];
