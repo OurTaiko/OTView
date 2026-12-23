@@ -8,8 +8,10 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { parse } from 'tjaparser'
+import type { TaikoChart } from 'tjaparser/chart'
 import { Core, Kind, type Open, type Seat, type Second } from '../src/engine/core'
 import { PlaySession } from '../src/play'
+import { handPartners } from '../src/play/partners'
 
 type SeatRow = [number, number, number, number, number, number, number, string]
 type Shot = [number, SeatRow, SeatRow, [number, number, number | null] | null]
@@ -245,6 +247,12 @@ describe('two seats of different charts', () => {
     const alone = await Core.open({ text, course: 'Oni' })
     alone.seek(-0.1)
     expect(alone.frame(-0.1).notes.every((note) => !note.hands)).toBe(true)
+  })
+
+  it('hold hands less than a millisecond apart, before and after', () => {
+    const chart = (...times: number[]) => ({ notes: times.map((time) => ({ time, partner: true })) }) as unknown as TaikoChart
+    const own = chart(1, 2, 3, 4)
+    expect([...handPartners(own, chart(0.9991, 2.0009, 2.9989, 4.0011))]).toEqual([[0, [0]], [1, [1]]])
   })
 
   it('read their own sides where the course has them', async () => {
