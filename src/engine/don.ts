@@ -10,6 +10,7 @@ import type { Container } from 'pixi.js'
 import { DonDriver } from './don/driver'
 import { DonFigure } from './don/figure'
 import type { Don, DonJudged, DonState } from './don/types'
+import type { SeatLayout } from './layout'
 
 export { donFrame } from './don/types'
 export type { Don, DonJudged, DonState } from './don/types'
@@ -24,8 +25,8 @@ export class DonActor {
   private readonly figure: DonFigure
 
   /** `ratio`: the renderer's pixels to a logical pixel of the stage. */
-  constructor(don: Don, ratio: () => number) {
-    this.figure = new DonFigure(don, ratio)
+  constructor(don: Don, ratio: () => number, layout: SeatLayout) {
+    this.figure = new DonFigure(don, ratio, layout)
     this.back = this.figure.back
     this.front = this.figure.front
     this.driver = new DonDriver(this.figure)

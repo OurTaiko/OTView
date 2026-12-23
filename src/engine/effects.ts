@@ -6,8 +6,10 @@
 // stand still while the play is paused.
 
 import { Judgment, Kind, type ChartNote, type Frame, type Judged, type Press } from './core'
+import type { ArcPath } from './layout'
 import { curve } from './painter'
 
+/** Where the judge is in 1P's lane, before any #JPOSSCROLL. */
 export const JUDGE_X = 618
 export const JUDGE_Y = 386
 
@@ -82,14 +84,17 @@ export const ARC_SECONDS = 30 * ARC_FRAME
  * The note's centre in the lane's own coordinates, `progress` (0–1) of the way. A judge moved by
  * #JPOSSCROLL (`shift`) is where it leaves from; the displacement fades along the way.
  */
-export function arc(progress: number, shiftX: number, shiftY: number): [number, number] {
+export function arc({ from, leave, arrive, to }: ArcPath, progress: number, shiftX: number, shiftY: number): [number, number] {
   // NoteArcPath.Position: a cubic whose handles go with their ends, so a moved judge moves the
   // way the note leaves and not where it lands.
   const t = Math.min(Math.max(progress, 0), 1)
   const u = 1 - t
   const [a, b] = [3 * u * u * t, 3 * u * t * t]
   const [near, far] = [u * u * u + a, b + t * t * t]
-  return [near * (618 + shiftX) + a * 196.8 + far * 1834 - b * 300.4, near * (110 + shiftY) - a * 474.8 + far * -30 - b * 419.3]
+  return [
+    near * (from[0] + shiftX) + a * leave[0] + far * to[0] + b * arrive[0],
+    near * (from[1] + shiftY) + a * leave[1] + far * to[1] + b * arrive[1],
+  ]
 }
 
 /**
@@ -114,8 +119,8 @@ export type Flying = { sprite: string; start: number; shiftX: number; shiftY: nu
 export type Trail = { start: number; shiftX: number; shiftY: number }
 /** A hit at the judge, for the face and the ring. */
 export type Hit = { good: boolean; big: boolean; start: number }
-/** A long note being hit: when its first and last hits were, and when it burst. */
-export type Long = { note: number; first: number; last: number; popped: number | null }
+/** A long note being hit: when its last hit was, and when it burst. */
+export type Long = { note: number; last: number; popped: number | null }
 
 /** Six misses in a row darken the band over the lane. */
 const DARK_AFTER = 6
@@ -134,10 +139,9 @@ export class Effects {
   comboChanged: number | null = null
   /** The route the lane showed before this one, and when it changed. */
   branchChanged: { before: number; at: number } | null = null
-  /** The balloon, the drumroll and the kusudama whose counters are up. */
+  /** The balloon and the drumroll whose counters are up. */
   balloon: Long | null = null
   roll: Long | null = null
-  ball: Long | null = null
   /** The combo last called out (50, then each hundred), and when. */
   called: { combo: number; at: number } | null = null
   /** The gauge cell that last lit up, counted from 1, and when. */
@@ -192,15 +196,14 @@ export class Effects {
     if (event.judgment !== Judgment.Roll && !event.missed) this.judged = { judgment: event.judgment, at: now }
     if (event.offsetMs !== null) this.timing = { offset: event.offsetMs, at: now }
 
-    const isBalloon = note.kind === Kind.Balloon || note.kind === Kind.Kusudama
     if (event.judgment === Judgment.Bad) this.missed += 1
     else if (event.judgment === Judgment.Roll) {
-      const slot = note.kind === Kind.Balloon ? 'balloon' : note.kind === Kind.Kusudama ? 'ball' : 'roll'
-      if (slot === 'roll') this.rolled += 1
-      const before = this[slot]
-      const first = before && before.note === event.note ? before.first : time
-      const popped = isBalloon && event.hits >= note.hits ? time : null
-      this[slot] = { note: event.note, first, last: time, popped }
+      const long = { note: event.note, last: time, popped: event.popped ? time : null }
+      if (note.kind === Kind.Balloon) this.balloon = long
+      else if (note.kind !== Kind.Kusudama) {
+        this.roll = long
+        this.rolled += 1
+      }
     } else this.missed = 0
 
     const good = event.judgment === Judgment.Good || event.judgment === Judgment.Ok
@@ -225,7 +228,7 @@ export class Effects {
       sprite = found
     } else if (event.judgment !== Judgment.Roll || note.kind === Kind.Kusudama) return
     else if (note.kind === Kind.Balloon) {
-      if (event.hits !== note.hits) return
+      if (!event.popped) return
       sprite = 'Note3'
     } else if (note.kind === Kind.BigRoll) sprite = this.lastKa ? 'Note4' : 'Note3'
     else sprite = small
@@ -247,7 +250,7 @@ export class Effects {
     this.cells = cells(frame.gauge)
     if (this.cell && this.cell.cell !== this.cells) this.cell = null
     this.fullSince = frame.full ? (this.fullSince ?? Number.NEGATIVE_INFINITY) : null
-    for (const slot of ['balloon', 'roll', 'ball'] as const) {
+    for (const slot of ['balloon', 'roll'] as const) {
       const long = this[slot]
       if (!long) continue
       const note = find(long.note)

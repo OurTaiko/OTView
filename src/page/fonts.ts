@@ -1,6 +1,6 @@
 // The fonts of the page here: the game's, read from its checkout like the stage (the dev server
 // serves them under /assets/fonts/). A site that uses the package gives the player its own.
-import type { Fonts } from '../engine/lane'
+import type { Fonts } from '../engine/lettering'
 
 const TITLE = 'OurTaiko Title'
 const NUMBERS = 'OurTaiko Numbers'

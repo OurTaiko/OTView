@@ -2,7 +2,7 @@
 // one their system has, or a font file. The file is read here and sent nowhere; the last one is
 // kept in this browser (IndexedDB: it is too large for localStorage, where the choice itself is).
 
-import type { Fonts } from '../engine/lane'
+import type { Fonts } from '../engine/lettering'
 
 const DATABASE = 'OTViewPlayer'
 const STORE = 'fonts'

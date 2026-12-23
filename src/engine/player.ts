@@ -8,6 +8,9 @@
 // flying to the gauge, the points added), the score rank's badge, and the lyrics. A chart's
 // own background, its movie or its picture, is under the stage and takes the place of all of it or of some.
 //
+// Two may play together (Chart.second): each seat then has all of its own (seat-view.ts), 2P's
+// lane under 1P's, and one song, one clock and one kusudama are for both.
+//
 // Over all of it, in a corner or instead of it, a recorded play's virtual hands (hands.ts).
 //
 // A play runs on past its end (the core's, END_AFTER after its last note) for as long as the
@@ -25,12 +28,13 @@ import type { TaikoChart } from 'tjaparser/chart'
 import type { Judged as PlayJudged } from '../play'
 import { Backdrop } from './backdrop'
 import { folderStage, publishedStage, type StageSource } from './stage-files'
-import { Core, Kind, type ChartInfo, type ChartNote, type Frame, type Judged, type OutsidePlay, type Press, type Result, type Side } from './core'
+import { Core, Kind, type ChartInfo, type Frame, type Judged, type OutsidePlay, type Press, type Result, type Second, type Side } from './core'
 import { DonActor, type Don, type DonState } from './don'
-import { Effects } from './effects'
-import { Ending, RankBadge, crownOf, endingHeard, type Crown } from './finale'
-import { HandsFigure, type CameraMove, type Hands, type HandsMode, type HandsView } from './hands'
-import { DESIGN_H, DESIGN_W, FALLBACK, type Fonts, LANE_TOP, Lane } from './lane'
+import { crownOf, endingHeard, type Crown } from './finale'
+import { HandsFigure, type CameraMove, type Hands, type HandsMode, type HandsView, type People } from './hands'
+import { KusudamaFigure } from './kusudama'
+import { DESIGN_H, DESIGN_W, framings, layouts } from './layout'
+import { FALLBACK, type Fonts } from './lettering'
 import { LyricsFigure } from './lyrics/figure'
 import { readLyrics } from './lyrics/read'
 import { mergeTracks, type LyricTrack } from './lyrics/track'
@@ -38,16 +42,19 @@ import { MovieFigure, type Movie } from './movie'
 import { PictureFigure } from './picture'
 import { Painter } from './painter'
 import { type Download, Downloads, type Progress, type RemoteFile } from './downloads'
-import { PlateFigure, type Nameplate } from './plate'
+import { PlateFigure, nameplateFrames, type Nameplate } from './plate'
+import type { Seat } from './seat'
+import { SeatView } from './seat-view'
 import { Skin, comboVoice, sounds } from './skin'
-import { fireworks } from './skin-files'
+import { fireworks, secondPictures } from './skin-files'
+import { Titles } from './titles'
 import { Transport, type Volumes } from './transport'
 import { VideoWriter, type Video } from './video'
 
 export { handsViews } from './hands'
-export type { CameraMove, HandPress, Hands, HandsMode, HandsView } from './hands'
-export { nameplateFrame } from './plate'
-export type { Nameplate } from './plate'
+export type { CameraMove, HandPress, Hands, HandsMode, HandsView, People } from './hands'
+export { nameplateFrame, nameplateFrames } from './plate'
+export type { Nameplate, NameplateFrame } from './plate'
 export type { Movie } from './movie'
 export { lyricExtensions } from './lyrics/read'
 export type { Video } from './video'
@@ -62,7 +69,7 @@ export type PlayerOptions = {
   /** The page's fonts for what is written over the lane; without them a plain sans-serif. */
   fonts?: Fonts
   /**
-   * The player's nameplate, drawn by the page (see Nameplate). It can also be given, changed or
+   * 1P's nameplate, drawn by the page (see Nameplate). It can also be given, changed or
    * taken away later with setNameplate; without one the lane has none.
    */
   nameplate?: Nameplate | null
@@ -78,7 +85,7 @@ export type PlayerOptions = {
   /** Whether the stage behind the lane is shown. */
   stage?: boolean
   /**
-   * The Don beside the lane, made and dressed by the page (see Don). It can also be given, changed
+   * The Don beside 1P's lane, made and dressed by the page (see Don). It can also be given, changed
    * or taken away later with setDon; without one the lane is shown without a Don.
    */
   don?: Don | null
@@ -86,9 +93,10 @@ export type PlayerOptions = {
    * Makes the virtual hands (`createHands` of `otview/hands`): asked when a recorded play is
    * first to be shown with them (setHands), and again for another person (setPerson). They are the
    * player's from then on, and go with it. Without it there are none. What it is given fetches a
-   * file along with the player's own, and is the person who strikes; null is the package's own.
+   * file along with the player's own, and is the person who strikes, or of two who play together
+   * 1P's and 2P's; null is the package's own.
    */
-  hands?: (download: Download, person: RemoteFile | null) => Promise<Hands>
+  hands?: (download: Download, person: People) => Promise<Hands>
 }
 
 export type Chart = {
@@ -108,6 +116,13 @@ export type Chart = {
   read?: TaikoChart
   /** A recorded play of it, as the game writes them (JSON). */
   replay?: string | null
+  /**
+   * Another who plays along, on 2P's lane under this one (then 1P's), as two do in the game: the
+   * same text and song, a course and a recorded play of their own. Without a `replay` the chart
+   * plays itself there. The two are judged together: they share a kusudama, and hold hands
+   * where both have a partner note.
+   */
+  second?: Second
   /**
    * The backdrop it asks for by name (its SCENEPRESET), of those the stage's catalog has. Left out,
    * or a name the catalog does not have, the stage's parts are drawn at random.
@@ -157,9 +172,11 @@ export type HitSounds = { don: ArrayBuffer; ka: ArrayBuffer }
  */
 export type Framing = 'whole' | 'lane'
 
-/** What the controls show; `time` is asked for every frame instead. */
+/** What the controls show; `time` is asked for every frame instead. Of two who play together, `info` and `result` are 1P's. */
 export type PlayerState = {
   info: ChartInfo | null
+  /** 2P's, of two who play together; null for one. */
+  second: { info: ChartInfo; result: Result | null } | null
   playing: boolean
   /** The play reached its end and stands there. */
   ended: boolean
@@ -172,6 +189,8 @@ export type PlayerState = {
   blocked: boolean
   /** The play can be shown with virtual hands: it was recorded, and the page can make them. */
   hands: boolean
+  /** Whom the hands' view is of, where two play (setHandsSeat). */
+  handsSeat: Seat
   /** Of the chart's `files`, those that could not be had or used; the music too where it has none. */
   missing: readonly (keyof ChartFiles)[]
   /**
@@ -204,9 +223,6 @@ const ENDING_SOUND = 4
 const ENDING_VOICE = 5
 /** Every crown's ending may be that of the page's own play. */
 const CROWNS: readonly Crown[] = ['fail', 'clear', 'fullCombo', 'donderful']
-/** The lane framed alone: the design's rows it cannot do without (the gauge to the lane's foot), and where they end. */
-const LANE_ROWS = 360
-const LANE_FOOT = 560
 /** How long a video waits for what is still arriving (the stage, the Don, fonts, sounds) before it starts without it. */
 const VIDEO_WAIT_MS = 15000
 
@@ -224,6 +240,7 @@ export class Player {
   private readonly base = new Painter()
   private readonly shade = new Painter()
   private readonly behind = new Container()
+  /** The lanes, and the titles over them. */
   private readonly middle = new Container()
   private readonly plateLayer = new Container()
   private readonly front = new Container()
@@ -234,23 +251,21 @@ export class Player {
   private readonly chartLayer = new Container()
   /** Beside the scene, not in it: the scene is what the cabinet's screen shows. */
   private readonly handsLayer = new Container()
-  private rank: RankBadge | null = null
-  private ending: Ending | null = null
   private readonly transport: Transport
   private stageVisible = true
   private backdrop: Backdrop | null = null
-  private don: DonActor | null = null
+  /** The Dons and the nameplates the page gave: 2P's are only shown, and only drawn, where two play. */
+  private readonly dons = new Map<Seat, DonActor>()
+  private readonly plates = new Map<Seat, PlateFigure>()
   private donShown = true
   private core: Core | null = null
-  private lane: Lane | null = null
-  private effects: Effects | null = null
-  private last: Frame | null = null
+  /** The seats that play, 1P's first; none before a chart is opened. */
+  private views: SeatView[] = []
+  private titles: Titles | null = null
+  private readonly kusudama: KusudamaFigure
   private route = -1
   private ended = false
-  /** The Don was told the play is ending (once a play, until a seek). */
-  private cheered = false
   private blocked = false
-  private result: Result | null = null
   private dirty = true
   private raf = 0
   /** Real seconds that only pass while the play runs: the stage's clock and the numbers'. */
@@ -262,7 +277,6 @@ export class Player {
   private stats: Stats = { fps: 0, frameMs: 0, sprites: 0 }
   private destroyed = false
   private sized: ResizeObserver | null = null
-  private plate: PlateFigure | null = null
   /** The stage and the sounds while they are fetched: a video waits for them. */
   private staging: Promise<unknown> | null = null
   private hearing: Promise<unknown> | null = null
@@ -271,6 +285,8 @@ export class Player {
   private stageFrom: StageSource | null = null
   /** The stage is not seen: what the chart is to have is fetched when it is. */
   private stageDue = false
+  /** The stage is that of a play of two. */
+  private stageForTwo = false
   /** The backdrop the chart asks for, and whether the one shown is it. */
   private asksFor = ''
   private sceneFound = false
@@ -297,11 +313,14 @@ export class Player {
   private hands: HandsFigure | null = null
   /** The hands while they are made (and after); null until they are first wanted, or if that failed. */
   private handsMade: Promise<void> | null = null
-  /** Who is to strike, and a stop for the hands of whoever was before. */
-  private person: RemoteFile | null = null
+  /** Who is to strike in each seat, and a stop for the hands of whoever was before. */
+  private readonly persons = new Map<Seat, RemoteFile | null>()
   private handsOf = new AbortController()
+  /** The hands made, or being made, have a person in 2P's seat too. */
+  private handsForTwo = false
   private handsMode: HandsMode = 'off'
   private handsView: HandsView = 'player'
+  private handsSeat: Seat = 1
   private freeCamera = false
 
   private constructor(
@@ -313,9 +332,45 @@ export class Player {
     this.ready = skin.ready
     this.fonts = options.fonts ?? {}
     this.transport = new Transport(options.mute ?? false)
-    this.behind.addChild(this.chartLayer)
-    this.scene.addChild(this.base.view, this.behind, this.shade.view, this.middle, this.endingLayer, this.plateLayer, this.front, this.rankLayer, this.lyricsLayer)
+    this.kusudama = new KusudamaFigure(skin)
+    this.arrange()
     app.stage.addChild(this.scene, this.handsLayer)
+  }
+
+  /**
+   * Lays the picture's layers over each other, back to front. Two lanes are laid as the game has
+   * them: the dark over a header under the Dons, and the kusudama over everything of the play.
+   * With one lane the dark is over its Don and the ball under what the HUD has over it, as this
+   * player has always drawn it; the game does not.
+   */
+  private arrange(): void {
+    const { views, behind, middle, front } = this
+    const two = views.length > 1
+    const place = (layer: Container, parts: (Container | null | undefined)[]) => {
+      layer.removeChildren()
+      for (const part of parts) if (part) layer.addChild(part)
+    }
+    const dons = ([1, 2] as const).filter((seat) => seat === 1 || two).map((seat) => this.dons.get(seat))
+    const plates = ([1, 2] as const).filter((seat) => seat === 1 || two).map((seat) => this.plates.get(seat))
+    place(behind, [this.chartLayer, this.backdrop?.view, two ? this.shade.view : null, ...dons.map((don) => don?.back)])
+    place(middle, [...views.map(({ lane }) => lane.low), ...views.map(({ lane }) => lane.high), this.titles?.view])
+    place(this.endingLayer, views.map((view) => view.endingPlace))
+    place(this.plateLayer, plates.map((plate) => plate?.view))
+    place(front, [...dons.map((don) => don?.front), two ? null : this.kusudama.view, ...views.map(({ lane }) => lane.over)])
+    place(this.rankLayer, views.map(({ rank }) => rank.view))
+    place(this.scene, [
+      this.base.view,
+      behind,
+      two ? null : this.shade.view,
+      middle,
+      this.endingLayer,
+      this.plateLayer,
+      front,
+      this.rankLayer,
+      two ? this.kusudama.view : null,
+      this.lyricsLayer,
+    ])
+    this.dirty = true
   }
 
   /** Puts a canvas into `host` (which it fills) and begins to fetch the skin. */
@@ -361,10 +416,11 @@ export class Player {
     if (nameplate) this.setNameplate(nameplate)
   }
 
-  /** Fetches the backdrop a chart asks for, or draws one at random. */
-  private drawStage(scene: string): void {
+  /** Fetches the backdrop a chart asks for, or draws one at random; `two`: that of a play of two. */
+  private drawStage(scene: string, two: boolean): void {
     const { assets, stage = true, distributionRoot } = this.options
     this.asksFor = scene
+    this.stageForTwo = two
     this.sceneFound = false
     this.stageDue = !this.stageSeen
     if (!stage || this.stageDue) return
@@ -376,12 +432,12 @@ export class Player {
         if (asked === this.stageAsked) this.sceneFound = found
       })
     }
-    this.staging = Backdrop.load(source, undefined, scene).then(
+    this.staging = Backdrop.load(source, undefined, scene, two).then(
       (backdrop) => {
         if (this.destroyed || asked !== this.stageAsked) return backdrop.destroy()
         this.backdrop?.destroy()
         this.backdrop = backdrop
-        this.behind.addChildAt(backdrop.view, 1)
+        this.arrange()
         this.showStage()
       },
       (error: unknown) => this.destroyed || console.warn('The stage could not be loaded.', error),
@@ -394,7 +450,7 @@ export class Player {
     if (this.stageDue) return
     const had = this.sceneFound
     const found = scene !== '' && (await this.stageFrom?.knows(scene)) === true
-    if (!this.destroyed && this.asksFor === scene && !this.stageDue && (found || had)) this.drawStage(scene)
+    if (!this.destroyed && this.asksFor === scene && !this.stageDue && (found || had)) this.drawStage(scene, this.stageForTwo)
   }
 
   /** Whether any of the stage is seen: a movie has the place of all of it. */
@@ -403,7 +459,7 @@ export class Player {
   }
 
   private showStage(): void {
-    if (this.stageSeen && this.stageDue) this.drawStage(this.asksFor)
+    if (this.stageSeen && this.stageDue) this.drawStage(this.asksFor, this.stageForTwo)
     if (this.backdrop) {
       this.backdrop.view.visible = this.stageSeen
       this.backdrop.covered = this.picture !== null
@@ -412,19 +468,16 @@ export class Player {
   }
 
   /**
-   * The nameplate on the lane, or null for none: drawn by the page (see Nameplate), shown where
-   * the game has the plate (nameplateFrame). The one there before is let go of, not disposed: a
-   * plate is its maker's.
+   * The nameplate on a seat's lane, or null for none: drawn by the page (see Nameplate), shown where
+   * the game has the plate (nameplateFrames). The one there before is let go of, not disposed: a
+   * plate is its maker's. 2P's is kept, and not drawn, where one plays.
    */
-  setNameplate(plate: Nameplate | null): void {
+  setNameplate(plate: Nameplate | null, seat: Seat = 1): void {
     if (this.destroyed) return
-    this.plate?.destroy()
-    this.plate = null
-    if (plate) {
-      this.plate = new PlateFigure(plate, this.ratio)
-      this.plateLayer.addChild(this.plate.view)
-    }
-    this.dirty = true
+    this.plates.get(seat)?.destroy()
+    this.plates.delete(seat)
+    if (plate) this.plates.set(seat, new PlateFigure(plate, nameplateFrames[seat], this.ratio))
+    this.arrange()
   }
 
   /**
@@ -434,7 +487,8 @@ export class Player {
   setFonts(fonts: Fonts | null): void {
     if (this.destroyed) return
     this.fonts = fonts ?? this.options.fonts ?? {}
-    this.lane?.setFonts(this.fonts)
+    this.titles?.setFonts(this.fonts)
+    for (const { lane } of this.views) lane.setFonts(this.fonts)
     if (this.lyrics) {
       this.lyrics.setFont(this.fonts.lyrics)
       void this.lyrics.fontsLoaded().then(() => this.redraw())
@@ -446,23 +500,22 @@ export class Player {
   private readonly ratio = (): number => this.app.renderer.resolution
 
   /**
-   * The Don to stand beside the lane, or null for none. The one there before is let go of, not
-   * disposed: a Don is its maker's.
+   * The Don to stand beside a seat's lane, or null for none. The one there before is let go of, not
+   * disposed: a Don is its maker's. 2P's is kept, and not drawn, where one plays.
    */
-  setDon(don: Don | null): void {
+  setDon(don: Don | null, seat: Seat = 1): void {
     if (this.destroyed) return
-    this.don?.destroy()
-    this.don = null
+    this.dons.get(seat)?.destroy()
+    this.dons.delete(seat)
     if (don) {
-      const actor = new DonActor(don, this.ratio)
-      this.don = actor
+      const actor = new DonActor(don, this.ratio, layouts[seat])
+      this.dons.set(seat, actor)
       actor.back.visible = actor.front.visible = this.donShown
-      this.behind.addChild(actor.back)
-      this.front.addChildAt(actor.front, 0)
-      const state = this.donState()
+      const view = this.views[seat - 1]
+      const state = view && this.donState(view)
       if (state) actor.reset(state)
     }
-    this.dirty = true
+    this.arrange()
   }
 
   onChange(listener: () => void): () => void {
@@ -475,8 +528,11 @@ export class Player {
   }
 
   get state(): PlayerState {
+    const { core } = this
+    const [first, second] = this.views
     return {
-      info: this.core?.info ?? null,
+      info: core?.info ?? null,
+      second: core && second ? { info: core.infoOf(2), result: second.result } : null,
       playing: this.transport.playing,
       ended: this.ended,
       exporting: this.exporting,
@@ -484,9 +540,16 @@ export class Player {
       route: this.route,
       blocked: this.blocked,
       missing: this.missing,
-      hands: this.options.hands !== undefined && (this.core?.info.replay ?? false),
-      result: this.result,
+      hands: this.options.hands !== undefined && this.recorded,
+      handsSeat: this.handsSeat,
+      result: first?.result ?? null,
     }
+  }
+
+  /** Somebody's play was recorded: there are hands to show. */
+  private get recorded(): boolean {
+    const { core } = this
+    return core?.seats.some((seat) => core.infoOf(seat).replay) ?? false
   }
 
   /** Chart time now: seconds from the song's start, as a note's time, whatever the lead. */
@@ -503,10 +566,10 @@ export class Player {
     return this.core?.info.begin ?? 0
   }
 
-  /** Where the play stops: after its end, its ending (at the rate it runs). */
+  /** Where the play stops: after its end, its ending (at the rate it runs), the longer of two. */
   get end(): number {
     const core = this.core
-    return core ? core.info.end + (this.ending?.seconds ?? 0) * this.transport.rate : 0
+    return core ? core.info.end + Math.max(0, ...this.views.map(({ ending }) => ending?.seconds ?? 0)) * this.transport.rate : 0
   }
 
   get audible(): boolean {
@@ -517,14 +580,19 @@ export class Player {
     return this.stats
   }
 
-  /** The last frame's play: score, combo and the rest. */
+  /** The last frame's play: score, combo and the rest. 1P's of two. */
   get play(): Frame | null {
-    return this.last
+    return this.playOf(1)
   }
 
-  /** The bar lines' times on the route shown. */
-  measures(): number[] {
-    return this.core?.measures() ?? []
+  /** A seat's, null where nobody sits. */
+  playOf(seat: Seat): Frame | null {
+    return this.views[seat - 1]?.last ?? null
+  }
+
+  /** The bar lines' times on the route shown to a seat. */
+  measures(seat: Seat = 1): number[] {
+    return this.core?.seats.includes(seat) ? this.core.measures(seat) : []
   }
 
   /** Shows a chart from its start, paused. Throws what the reader says if it cannot be read. */
@@ -533,35 +601,39 @@ export class Player {
     // Everything is asked for now, whatever is there first.
     const use = this.fetchFiles(chart)
     const files = this.filesOf
-    this.drawStage(chart.scene ?? '')
-    await this.skin.ready
+    this.drawStage(chart.scene ?? '', core.seats.length > 1)
+    await Promise.all([this.skin.ready, core.seats.length > 1 && this.skin.need(secondPictures)])
     if (this.destroyed || files !== this.filesOf) {
       core.dispose()
       throw new DOMException('Another chart was opened, or the player is gone.', 'AbortError')
     }
     this.transport.pause()
     this.core?.dispose()
-    this.lane?.destroy()
     this.core = core
-    this.lane = new Lane(this.skin, core.info, this.fonts)
-    this.middle.addChild(this.lane.view)
-    this.front.addChild(this.lane.over)
-    this.rank?.destroy()
-    this.rank = new RankBadge(this.skin, core.info.kiwami)
-    this.rankLayer.addChild(this.rank.view)
-    void this.rank.want()
-    this.ending?.destroy()
-    this.ending = null
+    for (const view of this.views) view.destroy()
+    this.views = []
+    this.titles?.destroy()
+    this.titles = new Titles(core.info, this.fonts)
+    this.seatAll(core)
     this.ended = false
     this.transport.setMusic(null)
     this.listen()
     this.settle(core.info.begin)
     this.backdrop?.restart()
-    this.hands?.hands.play(core.presses())
+    this.playHands()
     this.placeHands()
     this.changed()
     this.arriving = use()
     return core.info
+  }
+
+  /** Each seat of the play gets its place in the picture, or keeps it; who is no longer there leaves it. */
+  private seatAll(core: Core): void {
+    const { seats } = core
+    for (const view of this.views.splice(seats.length)) view.destroy()
+    for (const seat of seats.slice(this.views.length)) this.views.push(new SeatView(seat, this.skin, core.infoOf(seat), this.fonts, core.frame(core.at, seat)))
+    if (seats.some((seat) => core.infoOf(seat).notes.some((note) => note.kind === Kind.Kusudama))) this.kusudama.want()
+    this.arrange()
   }
 
   /**
@@ -648,32 +720,48 @@ export class Player {
     if (this.exporting) throw new Error('VIDEO_BUSY')
     const core = await Core.open({ ...chart, route: this.route })
     if (this.outside) this.showPlay(null, this.transport.time)
-    const { core: was, lane, effects } = this
-    if (!was || !lane || !effects || this.destroyed) {
+    const { core: was, views } = this
+    if (!was || !views.length || this.destroyed) {
       core.dispose()
       return this.open(chart)
+    }
+    if (core.seats.length > 1) {
+      try {
+        await this.skin.need(secondPictures)
+      } catch (error) {
+        core.dispose()
+        throw error
+      }
+      if (this.destroyed || this.core !== was) {
+        core.dispose()
+        throw new DOMException('Another chart was opened, or the player is gone.', 'AbortError')
+      }
     }
     core.take(was)
     // To where the frames had come: what is due from there on is shown as it is judged.
     const at = this.transport.playing ? was.at : this.transport.time
     core.seek(at)
-    const before = was.info.notes
+    const before = was.seats.map((seat) => was.infoOf(seat).notes)
     was.dispose()
     this.core = core
-    lane.take(core.info)
-    const frame = core.frame(at)
-    this.last = frame
-    effects.rebase(frame, (index) => {
-      const { kind, time } = before[index]
-      const now = core.info.notes.findIndex((note) => note.kind === kind && Math.abs(note.time - time) < 1e-6)
-      return now < 0 ? null : now
+    this.titles?.take(core.info)
+    this.seatAll(core)
+    views.forEach((view, i) => {
+      const { seat } = view
+      const info = core.infoOf(seat)
+      view.take(info, core.frame(at, seat), (index) => {
+        const note = before[i]?.[index]
+        const now = note ? info.notes.findIndex(({ kind, time }) => kind === note.kind && Math.abs(time - note.time) < 1e-6) : -1
+        return now < 0 ? null : now
+      })
+      view.cheered &&= at >= core.info.end
     })
-    this.rank?.rebase(core.info.kiwami, frame.score)
+    this.kusudama.reset(core.ball(at))
     this.listen()
-    this.cheered &&= at >= core.info.end
     this.ended &&= at >= this.end
-    if ((chart.scene ?? '') !== this.asksFor) void this.changeStage(chart.scene ?? '')
-    this.hands?.hands.play(core.presses())
+    if (core.seats.length > 1 !== this.stageForTwo) this.drawStage(chart.scene ?? '', !this.stageForTwo)
+    else if ((chart.scene ?? '') !== this.asksFor) void this.changeStage(chart.scene ?? '')
+    this.playHands()
     this.placeHands()
     this.changed()
     return core.info
@@ -684,41 +772,32 @@ export class Player {
     const core = this.core
     if (!core) return
     const heard = core.timeline()
-    this.result = core.result()
-    if (this.result?.gogos.length) this.skin.want(fireworks)
-    // The ending of the crown the whole play comes to, its sound and voice at the play's end.
-    const crown = this.result ? crownOf(this.result) : 'fail'
-    this.setEnding(crown)
-    const ending = endingHeard(crown)
-    heard.push({ time: core.info.end, sound: ENDING_SOUND })
-    if (ending.voice) heard.push({ time: core.info.end, sound: ENDING_VOICE })
+    const files: [sound: number, seat: Seat, file: string][] = []
+    for (const view of this.views) {
+      const { seat } = view
+      view.result = core.result(seat)
+      if (view.result?.gogos.length) this.skin.want(fireworks)
+      // The ending of the crown the whole play comes to, its sound and voice at the play's end.
+      const crown = view.result ? crownOf(view.result) : 'fail'
+      view.setEnding(crown)
+      const ending = endingHeard(crown)
+      heard.push({ time: core.info.end, sound: ENDING_SOUND, seat })
+      files.push([2, seat, sounds.balloon], [3, seat, sounds.kusudama], [ENDING_SOUND, seat, ending.sound])
+      if (!this.drum) files.push([0, seat, sounds.don], [1, seat, sounds.ka])
+      if (ending.voice) {
+        heard.push({ time: core.info.end, sound: ENDING_VOICE, seat })
+        files.push([ENDING_VOICE, seat, ending.voice])
+      }
+    }
+    for (const { sound, seat = 1 } of heard) {
+      const voice = sound >= 1000 ? comboVoice(sound - 1000, seat) : null
+      if (voice) files.push([sound, seat, voice])
+    }
     heard.sort((a, b) => a.time - b.time)
     this.transport.setSounds(heard)
     this.transport.setFade(core.info.end, this.end)
-    if (!this.transport.audible) return
-    const files = new Map<number, string>([
-      [2, sounds.balloon],
-      [3, sounds.kusudama],
-      [ENDING_SOUND, ending.sound],
-    ])
-    if (!this.drum) files.set(0, sounds.don).set(1, sounds.ka)
-    if (ending.voice) files.set(ENDING_VOICE, ending.voice)
-    for (const { sound } of heard) {
-      const voice = sound >= 1000 ? comboVoice(sound - 1000) : null
-      if (voice) files.set(sound, voice)
-    }
-    this.hearing = Promise.all([...files].map(([sound, file]) => this.loadSound(sound, file)))
-  }
-
-  /** The ending of a crown, fetched now, behind everything else, so that it is there by the end. */
-  private setEnding(crown: Crown | null): void {
-    if (this.ending?.crown === crown) return
-    this.ending?.destroy()
-    this.ending = null
-    if (!crown) return
-    this.ending = new Ending(this.skin, crown)
-    this.endingLayer.addChild(this.ending.view)
-    void this.ending.want()
+    if (this.drum) this.setDrum(this.drum)
+    if (this.transport.audible) this.hearing = Promise.all(files.map((file) => this.loadSound(...file)))
   }
 
   /** One of the skin's sounds, fetched and decoded once; null if it cannot be had. */
@@ -737,9 +816,15 @@ export class Player {
     return sound
   }
 
-  private async loadSound(sound: number, file: string): Promise<void> {
+  private async loadSound(sound: number, seat: Seat, file: string): Promise<void> {
     const buffer = await this.soundOf(file)
-    if (buffer && !(this.drum && sound < 2)) this.transport.setBuffer(sound, buffer)
+    if (buffer && !(this.drum && sound < 2)) this.transport.setBuffer(sound, buffer, seat)
+  }
+
+  /** The page's own drum, every seat's. */
+  private setDrum(drum: [AudioBuffer, AudioBuffer]): void {
+    this.drum = drum
+    for (const seat of this.core?.seats ?? [1]) drum.forEach((buffer, sound) => this.transport.setBuffer(sound, buffer, seat))
   }
 
   /**
@@ -749,14 +834,12 @@ export class Player {
   async setHitSounds(hits: HitSounds | null): Promise<boolean> {
     if (!hits) {
       this.drum = null
-      await Promise.all([this.loadSound(0, sounds.don), this.loadSound(1, sounds.ka)])
+      await Promise.all((this.core?.seats ?? [1]).flatMap((seat) => [this.loadSound(0, seat, sounds.don), this.loadSound(1, seat, sounds.ka)]))
       return true
     }
     const [don, ka] = await Promise.all([this.transport.decode(hits.don.slice(0)), this.transport.decode(hits.ka.slice(0))])
     if (!don || !ka) return false
-    this.drum = [don, ka]
-    this.transport.setBuffer(0, don)
-    this.transport.setBuffer(1, ka)
+    this.setDrum([don, ka])
     return true
   }
 
@@ -785,29 +868,30 @@ export class Player {
   /** What is shown is the play as the core has it at a time, nothing in the air. */
   private stand(core: Core, time: number): void {
     this.transport.move(time)
-    this.last = core.frame(time)
-    this.effects = new Effects(this.last)
-    this.rank?.reset(this.last.score)
-    this.cheered = false
-    const state = this.donState()
-    if (state) this.don?.reset(state)
+    this.kusudama.reset(core.ball(time))
+    for (const view of this.views) {
+      view.stand(core.frame(time, view.seat))
+      const state = this.donState(view)
+      if (state) this.dons.get(view.seat)?.reset(state)
+    }
     this.dirty = true
   }
 
-  private donState(): DonState | null {
-    const { core, last: frame } = this
-    if (!frame || !core) return null
+  private donState({ seat, last: frame }: SeatView): DonState | null {
+    const { core } = this
+    if (!core) return null
     // The time and the beat are of the same moment, now: the frame is the last the play stepped
     // to, which a pause or a seek leaves a little behind.
     const time = Math.min(this.transport.time, this.end)
     return {
       time,
-      beat: core.beatAt(time),
+      beat: core.beatAt(time, seat),
       bpm: Math.abs(frame.bpm),
       gogo: frame.gogo,
       clear: frame.clear,
       full: frame.full,
       combo: frame.combo,
+      ballBroken: typeof core.ball(time)?.brokenAt === 'number',
     }
   }
 
@@ -883,14 +967,14 @@ export class Player {
   }
 
   /**
-   * A fixed route for a chart with branches (0–2), or -1 for its own conditions. A recorded play
-   * keeps its own, and so does the page's.
+   * A fixed route for a chart with branches (0–2), or -1 for its own conditions, of the seats
+   * that play themselves. A recorded play keeps its own, and so does the page's.
    */
   setRoute(route: number): void {
     if (this.exporting) return
     this.route = route
     const core = this.core
-    if (!core || core.info.replay || this.outside) return
+    if (!core || this.outside || core.seats.every((seat) => core.infoOf(seat).replay)) return
     const time = this.transport.time
     core.retune(route, 1, time)
     this.listen()
@@ -993,7 +1077,7 @@ export class Player {
     }
     if (part === 'don') {
       this.donShown = shown
-      if (this.don) this.don.back.visible = this.don.front.visible = shown
+      for (const don of this.dons.values()) don.back.visible = don.front.visible = shown
     }
     this.dirty = true
   }
@@ -1007,12 +1091,13 @@ export class Player {
    * Shows a play the page judges itself, standing at a chart time, paused: from then on it is
    * brought on with the clock as the chart playing itself is, and `showPress` shows what is done to
    * it in between. When its last note is over its result is in the state and its ending is played.
-   * Null: the chart plays itself again. False if it cannot be shown: there is no chart, or a
-   * recorded play is, or a video is being made.
+   * Null: the chart plays itself again. False if it cannot be shown: there is no chart, or two
+   * play it, or a recorded play is shown, or a video is being made.
    */
   showPlay(play: OutsidePlay | null, time: number): boolean {
     const { core } = this
-    if (!core || this.exporting || (play && core.info.replay)) return false
+    const [view] = this.views
+    if (!core || !view || core.seats.length > 1 || this.exporting || (play && core.info.replay)) return false
     this.transport.pause()
     this.ended = false
     if (play) {
@@ -1021,8 +1106,8 @@ export class Player {
       this.skin.want(fireworks)
       core.show(play)
       // What it comes to is not known yet.
-      this.result = null
-      this.setEnding(null)
+      view.result = null
+      view.setEnding(null)
       this.transport.setFade(0, 0)
       this.transport.setSounds(core.rest())
       this.stand(core, time)
@@ -1053,18 +1138,16 @@ export class Player {
 
   /** Shows a press of the page's own play and what it judged there, and strikes the drum for it. */
   showPress(press: Press, judged: readonly PlayJudged[]): void {
-    const { core, effects, transport } = this
-    if (!core?.outside || !effects) return
+    const { core, transport } = this
+    const [view] = this.views
+    if (!core?.outside || !view) return
     transport.strike(press.ka ? 1 : 0)
-    effects.press(press, this.clock)
-    const combo = this.last?.combo ?? 0
+    view.effects.press(press, this.clock)
+    const { combo } = view.last
     const told = core.told(judged)
-    const frame = core.frame(core.at)
-    this.show(core, effects, told, frame, core.at)
-    for (const event of told) {
-      const { kind, hits } = core.info.notes[event.note]
-      if (event.judgment === 3 && event.hits === hits && (kind === Kind.Balloon || kind === Kind.Kusudama)) transport.strike(kind === Kind.Kusudama ? 3 : 2)
-    }
+    this.show(core, told, core.at)
+    const frame = view.last
+    for (const { popped, note } of told) if (popped) transport.strike(core.info.notes[note].kind === Kind.Kusudama ? 3 : 2)
     if (frame.combo !== combo && (frame.combo === 50 || (frame.combo > 0 && frame.combo % 100 === 0))) transport.strike(1000 + frame.combo)
     this.dirty = true
   }
@@ -1080,17 +1163,17 @@ export class Player {
   }
 
   /** The last note of the page's own play is over: its result, and the ending of its crown. */
-  private finish(core: Core): void {
+  private finish(core: Core, view: SeatView): void {
     core.advance(core.info.end)
     const result = core.standing()
-    this.result = result
+    view.result = result
     const crown = crownOf(result)
-    this.setEnding(crown)
+    view.setEnding(crown)
     this.transport.setFade(core.info.end, this.end)
     const { sound, voice } = endingHeard(crown)
     for (const [number, file] of [[ENDING_SOUND, sound] as const, ...(voice ? [[ENDING_VOICE, voice] as const] : [])]) {
-      void this.loadSound(number, file).then(() => {
-        if (this.result === result && this.transport.playing) this.transport.strike(number)
+      void this.loadSound(number, view.seat, file).then(() => {
+        if (view.result === result && this.transport.playing) this.transport.strike(number)
       })
     }
     this.changed()
@@ -1098,31 +1181,46 @@ export class Player {
 
   /**
    * How a recorded play's virtual hands are shown: not at all, in the picture's corner, or as the
-   * whole picture with the lane on the cabinet's screen; and from where. A chart playing itself
-   * has none (nothing says which hand strikes).
+   * whole picture with the lane on the cabinet's screen; from where; and of two who play, whom it is
+   * of. What is left out stays. A chart playing itself has none (nothing says which hand strikes).
    */
-  setHands(mode: HandsMode, view: HandsView = this.handsView): void {
+  setHands(mode: HandsMode, view: HandsView = this.handsView, seat: Seat = this.handsSeat): void {
+    const other = seat !== this.handsSeat
     this.handsMode = mode
     this.handsView = view
+    this.handsSeat = seat
     this.placeHands()
+    if (other) this.changed()
+  }
+
+  /** Whom the hands' view is of where two play: 1P unless said, and whoever was said until it is said again. */
+  setHandsSeat(seat: Seat): void {
+    this.setHands(this.handsMode, this.handsView, seat)
   }
 
   /**
-   * Who strikes in the virtual hands: the address of a model (the package's hands/README.md), or
-   * null for the package's own person. Whoever it is stays from chart to chart, as the Don does.
-   * Hands of another person are other hands: made again, at once where they are shown.
+   * Who strikes in a seat's virtual hands: the address of a model (the package's hands/README.md),
+   * or null for the package's own person. Whoever it is stays from chart to chart, as the Don does.
+   * Hands of another person are other hands: made again, at once where they are shown. (2P's
+   * is only had where two play.)
    */
-  setPerson(person: RemoteFile | null): void {
+  setPerson(person: RemoteFile | null, seat: Seat = 1): void {
     if (this.destroyed) return
     const who = (file: RemoteFile | null) => file && (file.sha256 ?? file.urls.join('\n'))
-    if (who(person) === who(this.person)) return
-    this.person = person
+    if (who(person) === who(this.persons.get(seat) ?? null)) return
+    this.persons.set(seat, person)
+    if (seat === 2 && !this.handsForTwo) return
+    this.dropHands()
+    this.placeHands()
+  }
+
+  /** The hands there are, or are being made, are nobody's any more. */
+  private dropHands(): void {
     this.handsOf.abort()
     this.handsOf = new AbortController()
     this.handsMade = null
     this.hands?.destroy()
     this.hands = null
-    this.placeHands()
   }
 
   /** Whether the hands' camera can be moved from its view's place (`moveCamera`). No longer: it goes back there. */
@@ -1156,23 +1254,34 @@ export class Player {
   }
 
   private placeHands(): void {
-    const { core } = this
-    const mode = core?.info.replay ? this.handsMode : 'off'
-    this.hands?.setMode(mode, this.handsView)
+    const two = this.views.length > 1
+    const mode = this.recorded ? this.handsMode : 'off'
+    // Hands made for one have nobody in the other seat; those made for two can do with one.
+    if (two && !this.handsForTwo && mode !== 'off') this.dropHands()
+    this.hands?.setMode(mode, this.handsView, two ? this.handsSeat : 1)
     if (mode !== 'off') this.handsMade ??= this.makeHands()
     this.dirty = true
   }
 
+  /** The hands act out the plays that were recorded. */
+  private playHands(): void {
+    const { core, hands } = this
+    if (core) hands?.play(core.presses(1), core.seats.length > 1 ? core.presses(2) : null)
+  }
+
   private async makeHands(): Promise<void> {
     if (!this.options.hands) return
+    const two = this.views.length > 1
+    this.handsForTwo = two
+    const [first, second] = [this.persons.get(1) ?? null, this.persons.get(2) ?? null]
     const { signal } = this.handsOf
     const download: Download = (file, options) => this.downloads.get(file, { ...options, signal })
     try {
-      const hands = await this.options.hands(download, this.person)
+      const hands = await this.options.hands(download, two ? [first, second] : first)
       if (this.destroyed || signal.aborted) return hands.dispose()
       this.hands = new HandsFigure(hands)
       this.handsLayer.addChild(this.hands.view)
-      if (this.core) hands.play(this.core.presses())
+      this.playHands()
       this.placeHands()
     } catch (error) {
       if (!this.destroyed && !signal.aborted) console.warn('The virtual hands could not be loaded; the play goes on without them.', error)
@@ -1289,15 +1398,17 @@ export class Player {
         look()
       })
     const waits: Promise<unknown>[] = [this.skin.wantedCame()]
-    if (this.lane) waits.push(this.lane.fontsLoaded())
+    if (this.titles) waits.push(this.titles.fontsLoaded())
+    for (const { seat, lane, rank, ending } of this.views) {
+      waits.push(lane.fontsLoaded(), rank.want())
+      if (ending) waits.push(ending.want())
+      if (this.donShown) waits.push(until(() => this.dons.get(seat)?.ready ?? true))
+      waits.push(until(() => this.plates.get(seat)?.ready ?? true))
+    }
     if (this.lyrics) waits.push(this.lyrics.fontsLoaded())
     if (this.staging) waits.push(this.staging)
     if (this.hearing) waits.push(this.hearing)
-    if (this.don && this.donShown) waits.push(until(() => this.don?.ready ?? true))
-    if (this.plate) waits.push(until(() => this.plate?.ready ?? true))
-    if (this.handsMade && this.core?.info.replay && this.handsMode !== 'off') waits.push(this.handsMade)
-    if (this.rank) waits.push(this.rank.want())
-    if (this.ending) waits.push(this.ending.want())
+    if (this.handsMade && this.recorded && this.handsMode !== 'off') waits.push(this.handsMade)
     await Promise.race([Promise.all(waits), until(() => false)])
   }
 
@@ -1328,21 +1439,24 @@ export class Player {
 
   /** Brings the play on to the transport's time: what was judged on the way is shown. */
   private advance(): void {
-    const { core, effects } = this
-    if (!core || !effects) return
-    if (core.outside && !this.result && this.transport.time >= core.info.end) this.finish(core)
+    const { core, views } = this
+    if (!core || !views.length) return
+    if (core.outside && !views[0].result && this.transport.time >= core.info.end) this.finish(core, views[0])
     const end = this.end
     const over = this.transport.time >= end
     const time = Math.min(this.transport.time, end)
     const { judged, presses } = core.advance(time)
-    const frame = core.frame(time)
-    for (const press of presses) effects.press(press, this.clock)
-    this.show(core, effects, judged, frame, time)
+    for (const press of presses) views[(press.seat ?? 1) - 1]?.effects.press(press, this.clock)
+    this.show(core, judged, time)
     // At the play's end, as the ending starts (DonLaneDriver.OnEnding).
-    if (!this.cheered && time >= core.info.end) {
-      this.cheered = true
-      const at = this.donState()
-      if (at) this.don?.ending(frame.clear, frame.clear && frame.bad === 0, at)
+    if (time >= core.info.end) {
+      for (const view of views) {
+        if (view.cheered) continue
+        view.cheered = true
+        const { clear, bad } = view.last
+        const at = this.donState(view)
+        if (at) this.dons.get(view.seat)?.ending(clear, clear && bad === 0, at)
+      }
     }
     if (over) {
       // The play stands at its end, as a video does.
@@ -1354,23 +1468,25 @@ export class Player {
   }
 
   /** What was judged starts what it starts. */
-  private show(core: Core, effects: Effects, judged: readonly Judged[], frame: Frame, time: number): void {
-    this.last = frame
-    const now = this.clock
-    const state = this.donState()
-    for (const event of judged) {
-      const note: ChartNote = core.info.notes[event.note]
-      effects.judge(event, note, frame, time, now, core.auto)
-      if (event.judgment !== 3) this.backdrop?.judged(event.judgment === 2, frame.bpm)
-      if (state && this.don) {
-        this.don.judged({ judgment: event.judgment, missed: event.missed, kind: note.kind, hits: event.hits, needed: note.hits, end: note.end }, state)
+  private show(core: Core, judged: readonly Judged[], time: number): void {
+    this.kusudama.follow(core.ball(time), time)
+    for (const view of this.views) {
+      const { seat, effects } = view
+      const own = judged.filter((event) => event.seat === seat)
+      const frame = core.frame(time, seat)
+      view.show(core, own, frame, time, this.clock)
+      const don = this.dons.get(seat)
+      const state = don ? this.donState(view) : null
+      const { notes } = core.infoOf(seat)
+      for (const { note, judgment, missed, popped } of own) {
+        const { kind, end } = notes[note]
+        if (judgment !== 3 && seat === 1) this.backdrop?.judged(judgment === 2, frame.bpm)
+        if (state) don?.judged({ judgment, missed, kind, popped, end }, state)
       }
-    }
-    effects.follow(frame, time, now)
-    this.rank?.follow(frame.score, now)
-    if (effects.rolled > 0) {
-      effects.rolled = 0
-      this.backdrop?.throw()
+      if (effects.rolled > 0) {
+        effects.rolled = 0
+        this.backdrop?.throw(seat)
+      }
     }
   }
 
@@ -1378,41 +1494,47 @@ export class Player {
   private draw(video = false): void {
     const { width, height } = this.app.screen
     // Framed on the lane, the rows that are left out are those under it first, then those above.
-    const rows = this.framing === 'lane' && !video ? Math.min(Math.max((DESIGN_W * height) / Math.max(width, 1), LANE_ROWS), DESIGN_H) : DESIGN_H
+    const framed = framings[this.views.length > 1 ? 2 : 1]
+    const rows = this.framing === 'lane' && !video ? Math.min(Math.max((DESIGN_W * height) / Math.max(width, 1), framed.rows), DESIGN_H) : DESIGN_H
     const scale = Math.min(width / DESIGN_W, height / rows)
     this.scene.scale.set(scale)
-    this.scene.position.set((width - DESIGN_W * scale) / 2, (height - rows * scale) / 2 - Math.max(LANE_FOOT - rows, 0) * scale)
+    this.scene.position.set((width - DESIGN_W * scale) / 2, (height - rows * scale) / 2 - Math.max(framed.foot - rows, 0) * scale)
 
-    const { core, lane, effects, last } = this
+    const { core, views } = this
     const time = core ? Math.min(this.transport.time, this.end) : 0
     this.base.begin()
     this.base.fill(0, 0, DESIGN_W, DESIGN_H, this.movieDue ? 0x000000 : (this.background ?? RED))
     this.base.end()
-    let shade = 1
     this.movie?.follow(time, this.transport.playing, this.transport.rate)
-    if (this.backdrop && !this.movie) {
-      shade = this.backdrop.draw(this.clock, {
-        time,
-        bpm: last ? last.bpm : 120,
-        clear: last?.clear ?? false,
-        full: last?.full ?? false,
-        dark: effects?.dark ?? false,
-        gauge: last ? last.gauge / last.clearLine : 0,
-      })
-    }
     this.shade.begin()
-    if (shade < 1) this.shade.fill(0, 0, DESIGN_W, LANE_TOP, 0x000000, 1 - shade)
-    this.shade.end()
-    const state = this.donState()
-    if (state) this.don?.update(state, video)
-    if (core && lane && effects && last) {
-      lane.background = this.movie?.laneOpacity ?? 1
-      lane.draw(last, effects, time, this.clock, core.info.replay || core.outside !== null)
+    if (this.backdrop && !this.movie) {
+      const idle = { time, bpm: 120, clear: false, full: false, dark: false, gauge: 0 }
+      const [first = idle, ...others] = views.map(({ last, effects }) => ({
+        time,
+        bpm: last.bpm,
+        clear: last.clear,
+        full: last.full,
+        dark: effects.dark,
+        gauge: last.gauge / last.clearLine,
+      }))
+      for (const { shade, area } of this.backdrop.draw(this.clock, [first, ...others])) {
+        if (shade < 1) this.shade.fill(area.x, area.y, area.w, area.h, 0x000000, 1 - shade)
+      }
     }
-    this.plate?.frame(core ? Math.max(time - core.info.begin, 0) : 0, video)
-    // The ending runs in real seconds, as the game's does, whatever the rate.
-    if (core) this.ending?.draw((time - core.info.end) / this.transport.rate)
-    this.rank?.draw(this.clock)
+    this.shade.end()
+    this.titles?.draw()
+    for (const view of views) {
+      const { seat, lane } = view
+      const state = this.donState(view)
+      if (state) this.dons.get(seat)?.update(state, video)
+      if (core) {
+        lane.background = this.movie?.laneOpacity ?? 1
+        // The ending runs in real seconds, as the game's does, whatever the rate.
+        view.draw(time, this.clock, core.infoOf(seat).replay || core.outside !== null, (time - core.info.end) / this.transport.rate)
+      }
+      this.plates.get(seat)?.frame(core ? Math.max(time - core.info.begin, 0) : 0, video)
+    }
+    this.kusudama.draw(time)
     this.lyrics?.draw(time)
   }
 
@@ -1462,8 +1584,9 @@ export class Player {
     this.movie?.destroy()
     this.picture?.destroy()
     this.lyrics?.destroy()
-    this.don?.destroy()
-    this.plate?.destroy()
+    for (const figure of [...this.dons.values(), ...this.plates.values(), ...this.views]) figure.destroy()
+    this.titles?.destroy()
+    this.kusudama.destroy()
     this.hands?.destroy()
     this.sized?.disconnect()
     // the picture's box, which `create` put into the host

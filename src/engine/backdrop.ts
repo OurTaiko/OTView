@@ -4,10 +4,11 @@
 // StageView, StageBandView, DancerTroupe and StageRendaView. Each part drawn is a mesh of four
 // corners, turned and skewed as the file places them.
 
-import { Container, ImageSource, Mesh, MeshGeometry, Rectangle, Sprite, Texture } from 'pixi.js'
+import { Container, Graphics, ImageSource, Mesh, MeshGeometry, Rectangle, Sprite, Texture } from 'pixi.js'
 import { type Clip, type Otanim, type Playhead, frameAt, framesOf, readOtanim } from './otanim'
 import { type StageChoice, type StageSource, type TroupeKind, troupeFiles } from './stage-files'
 import type { Rect } from './painter'
+import type { Seat } from './seat'
 
 /** What the stage follows of the play. */
 export type Follow = {
@@ -32,14 +33,29 @@ const CROWD = 9
 const THROWN = 10
 /** The characters a chart's own backdrop brings out at each judgment, in the band over the lane. */
 const CHIBI = 11
-const FILES = 12
+/** 2P's own band and what its drumrolls throw, in a play of two. */
+const HEADER_2P = 12
+const THROWN_2P = 13
+const FILES = 14
 
 /** Back to front. */
-const ORDER = [HEADER, CHIBI, SCENE, CLEAR, THROWN, DANCERS, DANCERS + 1, DANCERS + 2, DANCERS + 3, DANCERS + 4, FOOTER, CROWD]
+const ORDER = [HEADER, HEADER_2P, CHIBI, SCENE, CLEAR, THROWN, THROWN_2P, DANCERS, DANCERS + 1, DANCERS + 2, DANCERS + 3, DANCERS + 4, FOOTER, CROWD]
 
 const UPPER: Rect = { x: 0, y: 0, w: 1920, h: 276 }
 const LOWER: Rect = { x: 0, y: 540, w: 1920, h: 540 }
 const SCREEN: Rect = { x: 0, y: 0, w: 1920, h: 1080 }
+
+/**
+ * A seat's part of it: its band, and where what its drumrolls throw is laid. In a play of two that is
+ * moved so that what starts in the lower half of its files starts on the seat's band, and is cut
+ * to the seat's half of the picture.
+ */
+type Half = { header: number; thrown: number; band: Rect; moved: number; cut: Rect | null }
+const ALONE: readonly Half[] = [{ header: HEADER, thrown: THROWN, band: UPPER, moved: 0, cut: null }]
+const TOGETHER: readonly Half[] = [
+  { header: HEADER, thrown: THROWN, band: UPPER, moved: -642, cut: { x: 0, y: 0, w: 1920, h: 540 } },
+  { header: HEADER_2P, thrown: THROWN_2P, band: { x: 0, y: 804, w: 1920, h: 276 }, moved: 162, cut: LOWER },
+]
 /** A band's change of state takes this long; a player missing notes plays under a darker one. */
 const FADE = 0.25
 const DARK = 0.55
@@ -222,7 +238,9 @@ class Layer {
       geometry.destroy(true)
     }
     this.quads.length = 0
-    this.view.destroy()
+    this.view.destroy({ children: true })
+    // (Both seats' may be of one file.)
+    if (this.texture.destroyed) return
     const { resource } = this.texture.source
     this.texture.destroy(true)
     if (resource instanceof ImageBitmap) resource.close()
@@ -246,11 +264,10 @@ export class Backdrop {
   /** The bands' own clock, and when it last moved. */
   private seconds = 0
   private shown: number | null = null
-  private clearAlpha = 0
   private clearFrom = 0
-  private shade = 1
+  /** Each seat's band: how much of its clear clip is there, how light it is, and what was thrown over it. */
+  private readonly bands: { clear: number; shade: number; thrown: Thrown[] }[]
   private readonly crowd = { full: false, beats: 0, out: false }
-  private readonly thrown: Thrown[] = []
   private readonly out: Out[] = []
   private picks = 0
   /** Where a thrown thing's file is laid: the screen, moved by its scatter. */
@@ -259,20 +276,27 @@ export class Backdrop {
   /** A chart's picture is in the place of the header, its characters and the scene: the rest is drawn over it. */
   covered = false
 
-  private constructor(private readonly choice: StageChoice) {
+  private constructor(
+    private readonly choice: StageChoice,
+    private readonly halves: readonly Half[],
+  ) {
     this.troupe = new Troupe(choice.troupe)
+    this.bands = halves.map(() => ({ clear: 0, shade: 1, thrown: [] }))
   }
 
   /**
    * Fetches a set of the game's catalog from where the stage's files are: `practice`, `dojo`,
    * `tutorial`, `none` for no backdrop, anything else the common one, or the one the chart asks
-   * for (`preset`). A file that cannot be read is left out.
+   * for (`preset`). A file that cannot be read is left out. `two`: a play of two's, which has a band
+   * and what is thrown for each seat and nothing else.
    */
-  static async load(source: StageSource, set = 'common', preset?: string): Promise<Backdrop> {
+  static async load(source: StageSource, set = 'common', preset?: string, two = false): Promise<Backdrop> {
     const choice = set === 'none' ? {}
       : set === 'practice' || set === 'dojo' || set === 'tutorial' ? { header: set, scene: set }
-      : await source.choose(preset)
-    const backdrop = new Backdrop(choice)
+      : await source.choose(preset, two)
+    const backdrop = new Backdrop(choice, two ? TOGETHER : ALONE)
+    // 2P's own header where the set has one, else the same.
+    const own = two && choice.header ? source(`header/${choice.header}_2p`).then(readOtanim).catch(() => null) : null
     await Promise.all(
       filesOf(choice).map(async ([slot, name]) => {
         try {
@@ -284,12 +308,25 @@ export class Backdrop {
         }
       }),
     )
+    if (two) await backdrop.second(await own)
     backdrop.warm()
     for (const slot of ORDER) {
       const layer = backdrop.files[slot]
       if (layer) backdrop.view.addChild(layer.view)
     }
     return backdrop
+  }
+
+  /** 2P's layers: its header, and what its drumrolls throw, over its own half. */
+  private async second(own: Otanim | null): Promise<void> {
+    const { files } = this
+    const again = (layer: Layer | null) => layer && new Layer(layer.file, layer.texture)
+    files[HEADER_2P] = own ? new Layer(own, await pictureOf(own)) : again(files[HEADER])
+    files[THROWN_2P] = again(files[THROWN])
+    for (const { thrown, cut } of this.halves) {
+      const view = files[thrown]?.view
+      if (view && cut) view.mask = view.addChild(new Graphics().rect(cut.x, cut.y, cut.w, cut.h).fill(0xffffff))
+    }
   }
 
   /**
@@ -310,11 +347,11 @@ export class Backdrop {
   /** A play starts over: the dancers hop in again and the bands are as they were. */
   restart(): void {
     this.troupe = new Troupe(this.choice.troupe)
-    this.thrown.length = 0
+    for (const { thrown } of this.bands) thrown.length = 0
     this.out.length = 0
   }
 
-  /** A note was judged: one of the characters of the chart's own backdrop comes out for it. */
+  /** A note of 1P's was judged: one of the characters of the chart's own backdrop comes out for it. */
   judged(missed: boolean, bpm: number): void {
     const layer = this.files[CHIBI]
     if (!layer) return
@@ -323,16 +360,17 @@ export class Backdrop {
     this.out.push({ clip: clips[this.pick() % clips.length], at: this.seconds, rate: Math.abs(bpm) > 0 ? Math.abs(bpm) / 120 : 1 })
   }
 
-  /** A drumroll's hit throws one of the file's clips. */
-  throw(): void {
+  /** A seat's drumroll hit throws one of the file's clips. */
+  throw(seat: Seat): void {
     const layer = this.files[THROWN]
-    if (!layer || layer.file.clips.length === 0) return
+    const band = this.bands[seat - 1]
+    if (!band || !layer || layer.file.clips.length === 0) return
     const { clips } = layer.file
     const clip = clips[this.pick() % clips.length]
     const [width, height] = this.choice.scatter ?? [375, 15]
     const x = this.spread(width)
     const y = this.spread(height)
-    this.thrown.push({ clip, at: this.seconds, x, y })
+    band.thrown.push({ clip, at: this.seconds, x, y })
   }
 
   /** Any scatter does: xorshift from a fixed seed. */
@@ -351,28 +389,35 @@ export class Backdrop {
 
   /**
    * Moves everything on to `now`, seconds of a clock that only runs while the play does, and
-   * shows what stands behind the lane. Returns how light the band over the lane is: 1, or less
-   * under a player missing notes (the caller lays the dark over it; the header is what goes dark, so not a picture).
+   * shows what stands behind the lanes. `players`: the seats', 1P first, whom everything but 2P's
+   * own band follows. Returns how light each seat's band is: 1, or less under a player missing
+   * notes (the caller lays the dark over it; the header is what goes dark, so not a picture).
    */
-  draw(now: number, follow: Follow): number {
+  draw(now: number, players: readonly [Follow, ...Follow[]]): { shade: number; area: Rect }[] {
+    const [follow] = players
     const step = clamp(now - (this.shown ?? now), 0, 1)
     this.shown = now
     this.seconds += step
     const change = step / FADE
-    const wanted = follow.dark ? DARK : 1
-    this.shade += clamp(wanted - this.shade, -change * (1 - DARK), change * (1 - DARK))
-    if (follow.clear && this.clearAlpha <= 0) this.clearFrom = this.seconds
-    this.clearAlpha = clamp(this.clearAlpha + (follow.clear ? change : -change), 0, 1)
-    const { seconds, clearAlpha, covered, files } = this
+    if (follow.clear && this.bands[0].clear <= 0) this.clearFrom = this.seconds
+    this.bands.forEach((band, i) => {
+      const { dark, clear } = players[i] ?? follow
+      band.shade += clamp((dark ? DARK : 1) - band.shade, -change * (1 - DARK), change * (1 - DARK))
+      band.clear = clamp(band.clear + (clear ? change : -change), 0, 1)
+    })
+    const { seconds, covered, files, halves, bands } = this
+    const clearAlpha = bands[0].clear
     for (const layer of files) layer?.begin()
 
-    const header = files[HEADER]
-    if (header && !covered) {
+    halves.forEach(({ header: slot, band }, i) => {
+      const header = files[slot]
+      if (!header || covered) return
+      const cleared = bands[i].clear
       // A header's clear clip runs in step with its normal one, which it covers when it is all there.
-      if (header.named('clear').length === 0 || clearAlpha < 1) header.drawNamed('normal', seconds, UPPER, 1)
-      header.drawNamed('clear', seconds, UPPER, clearAlpha)
-      header.drawNamed('top', seconds, UPPER, 1)
-    }
+      if (header.named('clear').length === 0 || cleared < 1) header.drawNamed('normal', seconds, band, 1)
+      header.drawNamed('clear', seconds, band, cleared)
+      header.drawNamed('top', seconds, band, 1)
+    })
     const characters = files[CHIBI]
     if (characters) {
       let kept = 0
@@ -385,19 +430,19 @@ export class Backdrop {
       if (!clear || clearAlpha < 1) files[SCENE]?.drawNamed('normal', seconds, LOWER, 1)
       clear?.drawNamed('clear', seconds - this.clearFrom, LOWER, clearAlpha)
     }
-    const thrower = files[THROWN]
-    if (thrower) {
+    halves.forEach(({ thrown: slot, moved }, i) => {
+      const thrower = files[slot]
+      if (!thrower) return
+      const { thrown } = bands[i]
       let kept = 0
-      for (const thrown of this.thrown) {
-        if (seconds - thrown.at <= framesOf(thrown.clip) / thrown.clip.fps) this.thrown[kept++] = thrown
+      for (const one of thrown) if (seconds - one.at <= framesOf(one.clip) / one.clip.fps) thrown[kept++] = one
+      thrown.length = kept
+      for (const one of thrown) {
+        this.spot.x = one.x
+        this.spot.y = one.y + moved
+        thrower.draw(one.clip, seconds - one.at, this.spot, 1)
       }
-      this.thrown.length = kept
-      for (const thrown of this.thrown) {
-        this.spot.x = thrown.x
-        this.spot.y = thrown.y
-        thrower.draw(thrown.clip, seconds - thrown.at, this.spot, 1)
-      }
-    }
+    })
     this.troupe.follow(follow)
     // The rig's frames are pictures of their own: none is eased into the next.
     for (let slot = 0; slot < 5; slot++) {
@@ -429,7 +474,7 @@ export class Backdrop {
     }
 
     for (const layer of files) layer?.end()
-    return covered ? 1 : this.shade
+    return bands.map(({ shade }, i) => ({ shade: covered ? 1 : shade, area: halves[i].band }))
   }
 
   destroy(): void {
@@ -437,7 +482,7 @@ export class Backdrop {
     this.dots.length = 0
     for (const layer of this.files) layer?.destroy()
     this.files.fill(null)
-    this.thrown.length = 0
+    for (const { thrown } of this.bands) thrown.length = 0
     this.out.length = 0
     this.view.destroy()
   }

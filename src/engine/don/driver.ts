@@ -1,6 +1,6 @@
 // Which motion the play calls for, the Don's tint and where it stands: the game's DonLaneDriver
 // (OurTaikoPlay Runtime/Chara/DonLaneDriver.cs, after YataiDON's Player and its chara), for one
-// 1P lane. It decides; a DonBody shows it.
+// seat's lane. It decides; a DonBody shows it.
 //
 // What is not as the game has it:
 // - The game finds a long note by its index; a judged note comes here without one, so a balloon
@@ -122,7 +122,7 @@ export class DonDriver {
 
     if (event.judgment === Judgment.Roll) {
       if (event.kind === Kind.Balloon) {
-        this.counter = { end: event.end, lastHit: state.time, popped: event.needed > 0 && event.hits >= event.needed }
+        this.counter = { end: event.end, lastHit: state.time, popped: event.popped }
         this.balloonHit(event, state.time)
       } else if (event.kind === Kind.Kusudama) this.kusudamaHit(event)
       return
@@ -145,7 +145,7 @@ export class DonDriver {
       this.balloonCounting = false
     }
     this.balloonCounting = true
-    this.balloonPopped = event.hits >= event.needed
+    this.balloonPopped = event.popped
     if (this.balloonIdle) {
       this.balloonIdle = false
       this.body.setAnim('BalloonLoop')
@@ -176,7 +176,7 @@ export class DonDriver {
       this.body.setAnim('Kusu1PNoBeat')
       this.body.setAnim('Kusu1PIn')
     } else this.body.setAnim('Kusu1PLoop')
-    if (event.hits >= event.needed) this.endKusudama()
+    if (event.popped) this.endKusudama()
   }
 
   /**
@@ -221,7 +221,7 @@ export class DonDriver {
       }
     }
     this.updateBalloon(state.time)
-    this.updateKusudama(state.time)
+    this.updateKusudama(state)
     // BalloonCounterView.ShowTime
     const counter = this.counter
     if (counter && ((!counter.popped && state.time > counter.end) || (counter.popped && state.time - counter.lastHit >= popFadeSeconds)))
@@ -250,9 +250,9 @@ export class DonDriver {
     }
   }
 
-  /** Ends the kusudama once its time is over (a broken one ended at the hit that broke it). */
-  private updateKusudama(time: number): void {
-    if (this.kusudama !== null && time > this.kusudama) this.endKusudama()
+  /** Ends the kusudama once its time is over, or the other seat broke it (this one's own hit has ended it). */
+  private updateKusudama({ time, ballBroken }: DonState): void {
+    if (this.kusudama !== null && (ballBroken || time > this.kusudama)) this.endKusudama()
   }
 
   /** Player::spawn_ending_anim: a cleared play without a 不可 cheers. */

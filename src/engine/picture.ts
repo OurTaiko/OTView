@@ -3,7 +3,7 @@
 // it is a PNG, a JPEG or a WebP.
 
 import { Container, ImageSource, Rectangle, Sprite, Texture } from 'pixi.js'
-import { DESIGN_H, DESIGN_W } from './lane'
+import { DESIGN_H, DESIGN_W } from './layout'
 
 /** The widest or tallest picture read, the longest side it is kept at, and the most bytes of its file: the game's. */
 const SIDE_READ = 8192

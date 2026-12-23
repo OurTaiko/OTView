@@ -12,6 +12,8 @@ export type DonState = {
   clear: boolean
   full: boolean
   combo: number
+  /** The kusudama's ball that was hit last is broken, whichever seat did it. */
+  ballBroken: boolean
 }
 
 /** One judged note, as the play reports it. */
@@ -22,9 +24,9 @@ export type DonJudged = {
   missed: boolean
   /** The note's kind as the game numbers them: 1 don, 2 ka, 3 big don, 4 big ka, 5 roll, 6 big roll, 7 balloon, 9 kusudama, 12 mine, 15 ad-lib, 16 kadon. */
   kind: number
-  /** For a long note: hits so far, the hits a balloon/kusudama needs, and its end time. */
-  hits: number
-  needed: number
+  /** This hit popped the balloon, or broke the kusudama. */
+  popped: boolean
+  /** A long note's end time. */
   end: number
 }
 

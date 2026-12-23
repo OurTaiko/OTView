@@ -40,16 +40,15 @@ export class Painter {
   }
 
   /**
-   * A texture over a rectangle. A negative width mirrors it about the rectangle's left edge + |w|.
+   * A texture over a rectangle from (x, y); a negative width mirrors it in its place, and a
+   * negative height turns it upside down there.
    * `add`: its light is added to what is under it (the game's UI Additive material).
    */
   put(texture: Texture, x: number, y: number, w: number, h: number, alpha = 1, tint = 0xffffff, add = false): void {
     if (alpha <= 0 || w === 0 || h === 0) return
     const sprite = this.next(texture, alpha, tint, add)
-    const mirrored = w < 0
-    const width = Math.abs(w)
-    sprite.scale.set((mirrored ? -width : width) / texture.width, h / texture.height)
-    sprite.position.set(mirrored ? x + width : x, y)
+    sprite.scale.set(w / texture.width, h / texture.height)
+    sprite.position.set(w < 0 ? x - w : x, h < 0 ? y - h : y)
   }
 
   /**
@@ -119,6 +118,24 @@ export class Sheet {
     const w = this.width / columns
     const h = this.height / rows
     return this.part((index % columns) * w, Math.floor(index / columns) * h, w, h)
+  }
+}
+
+/** A whole number in the digits of a sheet of ten: digit `i` of `n` has its left edge at `left(i, n)`. */
+export function number(
+  painter: Painter,
+  digits: Sheet,
+  value: number,
+  left: (i: number, n: number) => number,
+  top: number,
+  w: number,
+  h: number,
+  alpha = 1,
+  tint = 0xffffff,
+): void {
+  const text = String(Math.max(Math.trunc(value), 0))
+  for (let i = 0; i < text.length; i++) {
+    painter.put(digits.cell(text.charCodeAt(i) - 48, 10, 10), left(i, text.length), top, w, h, alpha, tint)
   }
 }
 

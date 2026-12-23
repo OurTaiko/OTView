@@ -6,7 +6,7 @@
 import { Container, Sprite, Texture } from 'pixi.js'
 import { clipFrame, sample, type Clip, type ClipLayer } from './clip'
 import type { Result } from './core'
-import { DESIGN_W, LANE_HEIGHT, LANE_TOP } from './lane'
+import { DESIGN_W, LANE_HEIGHT, LANE_TOP, type SeatLayout } from './layout'
 import type { Skin } from './skin'
 import { endingSounds, rankIcons, type ClipName } from './skin-files'
 
@@ -107,9 +107,8 @@ class ClipFigure {
   }
 }
 
-/** Where the badge's clip is about: PlayScoreRank at (152, 118) up from the lane's top left. */
+/** Where the badge's clip is about across the lane (the layout says how high). */
 const RANK_X = 152
-const RANK_Y = LANE_TOP - 118
 /** The icon's box (the HUD's ScoreRank, 208 square, keeping the icon's shape). */
 const RANK_BOX = 208
 
@@ -127,6 +126,7 @@ export class RankBadge {
 
   constructor(
     private readonly skin: Skin,
+    private readonly layout: SeatLayout,
     private kiwami: number,
   ) {}
 
@@ -135,7 +135,7 @@ export class RankBadge {
     this.asked ??= (async () => {
       const [clip, ...icons] = await Promise.all([this.skin.clip('PlayScoreRank'), ...rankIcons.map((name) => this.skin.picture(name))])
       if (this.view.destroyed) return
-      const figure = new ClipFigure(clip, RANK_X, RANK_Y, RANK_BOX)
+      const figure = new ClipFigure(clip, RANK_X, LANE_TOP + this.layout.down + this.layout.rank, RANK_BOX)
       rankIcons.forEach((name, i) => figure.set(name, icons[i]))
       this.figure = figure
       this.view.addChild(figure.view)
@@ -185,7 +185,7 @@ export class RankBadge {
 const ENDING_X = 0.6296875 * DESIGN_W
 const ENDING_Y = LANE_TOP + LANE_HEIGHT * (1 - 0.58522725)
 
-/** The ending of the play's crown over the lane (EndingView), from the play's end. */
+/** The ending of a seat's crown over its lane (EndingView), from the play's end. */
 export class Ending {
   readonly view = new Container()
   private figure: ClipFigure | null = null
@@ -193,6 +193,7 @@ export class Ending {
 
   constructor(
     private readonly skin: Skin,
+    private readonly layout: SeatLayout,
     readonly crown: Crown,
   ) {
     this.view.visible = false
@@ -205,7 +206,7 @@ export class Ending {
       const names = [...new Set(clip.layers.flatMap((layer) => (layer.sprite ?? []).map(([, name]) => name)))].filter((name): name is string => name !== null)
       const textures = await Promise.all(names.map((name) => this.skin.picture(name)))
       if (this.view.destroyed) return
-      const figure = new ClipFigure(clip, ENDING_X, ENDING_Y)
+      const figure = new ClipFigure(clip, ENDING_X, ENDING_Y + this.layout.down)
       names.forEach((name, i) => figure.set(name, textures[i]))
       this.figure = figure
       this.view.addChild(figure.view)

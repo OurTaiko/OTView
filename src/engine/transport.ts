@@ -6,8 +6,8 @@
 // Pausing remembers where; going on, seeking and changing the rate are all the same thing: stop
 // what sounds, set the place, start again from there.
 //
-// Each sound has one voice, as the game's (AudioBus.OneShot rewinds the sample rather than start
-// another): a don cuts off the don before it, so a fast run of them never piles up past full scale.
+// Each sound of a seat has one voice, as the game's (AudioBus.OneShot rewinds the sample rather
+// than start another): a don cuts off the don before it, so a fast run of them never piles up past full scale.
 // The cut is sudden, as the game's: BASSmix would ramp a rewound sample in, but skips that when the
 // sound begins below -42 dB, which every sound of the skin does, and it never ramps the old one out.
 //
@@ -18,6 +18,7 @@
 // Muted (a test run, or no audio at all), nothing is heard and the clock is the page's own.
 
 import type { Sound } from './core'
+import type { Seat } from './seat'
 import { decodeOgg, isOgg } from './decode'
 
 /** How far ahead of the clock sounds are handed to the audio thread, and how often. */
@@ -35,6 +36,10 @@ function cut(voice: AudioBufferSourceNode, at: number): void {
   }
 }
 
+/** A seat's own voice for a sound: two who strike at once are both heard, neither cutting the other off. */
+type Voice = `${Seat}:${number}`
+const voiceOf = ({ sound, seat = 1 }: Pick<Sound, 'sound' | 'seat'>): Voice => `${seat}:${sound}`
+
 export type Volumes = { master: number; music: number; effects: number }
 
 export class Transport {
@@ -48,10 +53,10 @@ export class Transport {
   /** The chart times the song fades out between (under the ending), linearly; null for none. */
   private fade: [number, number] | null = null
   private sounds: Sound[] = []
-  private readonly buffers = new Map<number, AudioBuffer>()
-  private scheduled: { node: AudioBufferSourceNode; sound: number; at: number }[] = []
-  /** The last voice of each sound, which the next of that sound cuts off. */
-  private readonly voices = new Map<number, AudioBufferSourceNode>()
+  private readonly buffers = new Map<Voice, AudioBuffer>()
+  private scheduled: { node: AudioBufferSourceNode; voice: Voice; at: number }[] = []
+  /** What each voice sang last, which the next of it cuts off. */
+  private readonly voices = new Map<Voice, AudioBufferSourceNode>()
   private next = 0
   private timer: number | null = null
 
@@ -117,7 +122,7 @@ export class Transport {
     return this.music?.duration ?? 0
   }
 
-  /** What the play makes heard, in order of time, and each sound's buffer by its number. */
+  /** What the play makes heard, in order of time. */
   setSounds(sounds: Sound[]): void {
     this.sounds = sounds
     if (!this.running || !this.context) return
@@ -127,21 +132,23 @@ export class Transport {
       planned.node.onended = null
       planned.node.stop()
       planned.node.disconnect()
-      if (this.voices.get(planned.sound) === planned.node) this.voices.delete(planned.sound)
+      if (this.voices.get(planned.voice) === planned.node) this.voices.delete(planned.voice)
     }
     this.scheduled = this.scheduled.filter(({ at }) => at <= now)
     this.next = this.firstFrom(this.place + (now - this.anchor) * this.speed)
     this.schedule()
   }
 
-  setBuffer(sound: number, buffer: AudioBuffer): void {
-    this.buffers.set(sound, buffer)
+  /** What a seat's sound of a number is. */
+  setBuffer(sound: number, buffer: AudioBuffer, seat: Seat = 1): void {
+    this.buffers.set(voiceOf({ sound, seat }), buffer)
   }
 
   /** A sound now, as soon as the audio can have it: a press that was not known ahead. */
-  strike(sound: number): void {
-    const buffer = this.buffers.get(sound)
-    if (this.context && buffer) this.sing(this.context, sound, buffer, this.context.currentTime)
+  strike(sound: number, seat: Seat = 1): void {
+    const voice = voiceOf({ sound, seat })
+    const buffer = this.buffers.get(voice)
+    if (this.context && buffer) this.sing(this.context, voice, buffer, this.context.currentTime)
   }
 
   setVolumes(volumes: Partial<Volumes>, effectsOn = this.effectsOn): void {
@@ -306,31 +313,32 @@ export class Transport {
     const now = context.currentTime
     const until = this.place + (now + AHEAD - this.anchor) * this.speed
     while (this.next < this.sounds.length && this.sounds[this.next].time <= until) {
-      const { time, sound } = this.sounds[this.next]
+      const { time, ...sound } = this.sounds[this.next]
       this.next += 1
-      const buffer = this.buffers.get(sound)
+      const voice = voiceOf(sound)
+      const buffer = this.buffers.get(voice)
       const when = this.anchor + (time - this.place) / this.speed
       if (!buffer || when < now) continue
-      this.sing(context, sound, buffer, when)
+      this.sing(context, voice, buffer, when)
     }
   }
 
-  /** A sound at audio time `at`, cutting off the last of its kind. */
-  private sing(context: AudioContext, sound: number, buffer: AudioBuffer, at: number): void {
+  /** A sound at audio time `at`, cutting off the last of its voice. */
+  private sing(context: AudioContext, voice: Voice, buffer: AudioBuffer, at: number): void {
     if (!this.effectsGain) return
     const node = context.createBufferSource()
     node.buffer = buffer
     node.connect(this.effectsGain)
-    const before = this.voices.get(sound)
+    const before = this.voices.get(voice)
     if (before) cut(before, at)
     node.start(at)
-    this.voices.set(sound, node)
-    const planned = { node, sound, at }
+    this.voices.set(voice, node)
+    const planned = { node, voice, at }
     this.scheduled.push(planned)
     node.onended = () => {
       const index = this.scheduled.indexOf(planned)
       if (index >= 0) this.scheduled.splice(index, 1)
-      if (this.voices.get(sound) === node) this.voices.delete(sound)
+      if (this.voices.get(voice) === node) this.voices.delete(voice)
     }
   }
 
@@ -367,19 +375,20 @@ export class Transport {
         else node.start(-position / rate, 0)
       }
     }
-    const voices = new Map<number, AudioBufferSourceNode>()
+    const voices = new Map<Voice, AudioBufferSourceNode>()
     for (let i = this.firstFrom(from); i < this.sounds.length && this.sounds[i].time < to; i++) {
-      const { time, sound } = this.sounds[i]
-      const buffer = this.buffers.get(sound)
+      const { time, ...sound } = this.sounds[i]
+      const voice = voiceOf(sound)
+      const buffer = this.buffers.get(voice)
       if (!buffer) continue
       const node = offline.createBufferSource()
       node.buffer = buffer
       node.connect(effects)
       const when = (time - from) / rate
-      const before = voices.get(sound)
+      const before = voices.get(voice)
       if (before) cut(before, when)
       node.start(when)
-      voices.set(sound, node)
+      voices.set(voice, node)
     }
     return offline.startRendering()
   }

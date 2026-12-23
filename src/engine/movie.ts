@@ -8,7 +8,7 @@
 // plays a file it will not decode that way, the element is set to each frame and waited for.
 
 import { Container, ImageSource, Sprite, Texture } from 'pixi.js'
-import { DESIGN_H, DESIGN_W } from './lane'
+import { DESIGN_H, DESIGN_W } from './layout'
 
 export type Movie = {
   file: Blob

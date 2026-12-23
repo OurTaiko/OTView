@@ -2,7 +2,7 @@
 // the time, the speed, the settings, fullscreen; the keys and the gestures on the picture; making
 // a video of the play. All of it is ordinary HTML over the canvas; the player draws nothing of it.
 
-import type { Fonts } from '../engine/lane'
+import type { Fonts } from '../engine/lettering'
 import type { HandsMode, HandsView, Player } from '../engine/player'
 import { canListFonts, fontsOf, keepFont, keptFont, readFont, systemFonts, type OwnFont } from './font'
 import type { Words } from './strings'
