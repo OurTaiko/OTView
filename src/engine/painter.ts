@@ -108,6 +108,15 @@ export class Sheet {
     return rect ? this.part(rect.x, rect.y, rect.w, rect.h) : null
   }
 
+  /**
+   * A named sprite that is the same all the way across, to be stretched: only its inner columns,
+   * as the outer ones would blend with the sprites beside it in the sheet.
+   */
+  strip(name: string): Texture | null {
+    const rect = this.sprites.get(name)
+    return rect ? this.part(rect.x + 3, rect.y, rect.w - 6, rect.h) : null
+  }
+
   has(name: string): boolean {
     return this.sprites.has(name)
   }

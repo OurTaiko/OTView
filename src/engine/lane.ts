@@ -22,6 +22,8 @@ export { DESIGN_H, DESIGN_W } from './layout'
 const NOTE_SIZE = 192
 /** Where a note's text is under its middle. */
 const MOJI_DROP = 209 - 14 + 24 - NOTE_SIZE / 2
+/** How far a roll's body goes on under its tail, so that nothing shows between them. */
+const ROLL_LAP = NOTE_SIZE / 128
 const GAUGE_CELLS = 50
 const GAUGE_CELL = 21
 const GAUGE_LEFT = 738
@@ -434,8 +436,8 @@ export class Lane {
       }
       const big = note.kind === Kind.BigRoll
       // The body between head and tail; a roll with a vertical SCROLL is drawn level here.
-      const body = atlas.sprite(big ? 'RollBodyBig' : 'RollBodySmall')
-      if (body && shown.tailX > x) out.put(body, x, y - half, shown.tailX - x, NOTE_SIZE)
+      const body = atlas.strip(big ? 'RollBodyBig' : 'RollBodySmall')
+      if (body && shown.tailX > x) out.put(body, x, y - half, shown.tailX - x + ROLL_LAP, NOTE_SIZE)
       this.sprite(atlas, big ? 'RollTailBig' : 'RollTailSmall', shown.tailX, shown.tailY - half)
       this.sprite(atlas, head(big ? 'Note6' : 'Note5', big), x - half, y - half)
       text(note.moji, x, y, shown)
