@@ -1097,9 +1097,34 @@ export class Player {
    * has none (nothing says which hand strikes).
    */
   setHands(mode: HandsMode, view: HandsView = this.handsView): void {
+    if (mode === this.handsMode && view === this.handsView) return
     this.handsMode = mode
     this.handsView = view
     this.placeHands()
+  }
+
+  /** Free camera: move the virtual hands camera in its own frame, in metres. */
+  moveCamera(forward: number, right: number, up = 0): void {
+    this.hands?.hands.moveCamera?.(forward, right, up)
+    this.redraw()
+  }
+
+  /** Free camera: turn the virtual hands camera by yaw and pitch, in radians. */
+  orbitCamera(yaw: number, pitch: number): void {
+    this.hands?.hands.orbitCamera?.(yaw, pitch)
+    this.redraw()
+  }
+
+  /** Free camera: change the virtual hands camera's field of view, in degrees. */
+  zoomCamera(delta: number): void {
+    this.hands?.hands.zoomCamera?.(delta)
+    this.redraw()
+  }
+
+  /** Free camera: return the angle and FOV to the current view's, keeping its position. */
+  resetCamera(): void {
+    this.hands?.hands.resetCamera?.()
+    this.redraw()
   }
 
   private placeHands(): void {

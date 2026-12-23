@@ -33,6 +33,7 @@ export type Settings = {
   /** How a recorded play's virtual hands are shown, and from where. */
   hands: HandsMode
   handsView: HandsView
+  freeCamera: boolean
   stats: boolean
   autoplay: boolean
   guideSeen: boolean
@@ -46,6 +47,7 @@ export type Settings = {
 
 /** The order the hands' button goes through. */
 const HANDS_MODES: HandsMode[] = ['corner', 'full', 'off']
+const CAMERA_KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyR', 'ShiftLeft', 'ShiftRight', 'ControlLeft', 'ControlRight'])
 
 /** The frame rates a video can be made at. */
 const VIDEO_FPS = [30, 60, 120]
@@ -62,6 +64,7 @@ const defaults: Settings = {
   don: true,
   hands: 'corner',
   handsView: 'player',
+  freeCamera: false,
   stats: false,
   autoplay: false,
   guideSeen: false,
@@ -214,6 +217,9 @@ export class Controls {
   /** What is about the hands: shown for a recorded play. */
   private handsFields: HTMLElement[] = []
   private readonly handsSelect = el('select')
+  /** Keys held for the free camera's WASD movement. */
+  private readonly cameraKeys = new Set<string>()
+  private cameraClock = 0
   private readonly fontSelect = el('select')
   private readonly fontNote = el('small')
   /** The system's families, once the browser has said them. */
@@ -353,7 +359,7 @@ export class Controls {
       Object.assign(input, { type: 'range', min: String(min), max: String(max), step: String(step), value: String(value) })
       return input
     }
-    const toggle = (key: 'hitSounds' | 'stage' | 'don' | 'stats' | 'autoplay', label: string) => {
+    const toggle = (key: 'hitSounds' | 'stage' | 'don' | 'stats' | 'autoplay' | 'freeCamera', label: string, hint = '') => {
       const input = el('input', 'otp-switch')
       input.type = 'checkbox'
       input.checked = s[key]
@@ -362,7 +368,7 @@ export class Controls {
         s[key] = input.checked
         this.apply()
       })
-      return field(label, input)
+      return field(label, input, hint)
     }
 
     const spreadOut = el('output', '', s.spread.toFixed(1))
@@ -460,6 +466,9 @@ export class Controls {
       s.handsView,
       (view) => (s.handsView = view as HandsView),
     )
+    const freeCamera = toggle('freeCamera', w.freeCamera, w.freeCameraHint)
+    freeCamera.hidden = true
+    this.handsFields.push(freeCamera)
     toggle('stats', w.stats)
     toggle('autoplay', w.autoplay)
     const help = el('button', 'otp-link', w.help)
@@ -774,6 +783,7 @@ export class Controls {
     window.clearTimeout(this.toastTimer)
     window.clearTimeout(this.idleTimer)
     window.clearTimeout(this.resumeAfterWheel)
+    this.cameraKeys.clear()
     this.player = null
     this.fontAsked++
     if (this.ownFont) document.fonts.delete(this.ownFont.face)
@@ -856,6 +866,12 @@ export class Controls {
     player.setVisible('stage', s.stage)
     player.setVisible('don', s.don)
     player.setHands(s.hands, s.handsView)
+    if (!s.freeCamera || s.hands === 'off') this.cameraKeys.clear()
+  }
+
+  /** Whether the free camera should take the picture's pointer and movement keys. */
+  private freeCameraActive(): boolean {
+    return this.settings.freeCamera && this.settings.hands !== 'off' && (this.player?.state.hands ?? false)
   }
 
   private setVolume(volume: number): void {
@@ -1041,6 +1057,20 @@ export class Controls {
     this.raf = requestAnimationFrame(this.frame)
     const player = this.player
     if (!player) return
+    const now = performance.now()
+    const dt = Math.min(Math.max((now - this.cameraClock) / 1000, 0), 0.05)
+    this.cameraClock = now
+    if (this.freeCameraActive()) {
+      const keys = this.cameraKeys
+      const forward = (keys.has('KeyW') ? 1 : 0) - (keys.has('KeyS') ? 1 : 0)
+      const right = (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0)
+      if (forward !== 0 || right !== 0) {
+        const speed = keys.has('ShiftLeft') || keys.has('ShiftRight') ? 3 : keys.has('ControlLeft') || keys.has('ControlRight') ? 0.3 : 1
+        const step = 1.8 * speed * dt
+        player.moveCamera(forward * step, right * step, 0)
+        player.redraw()
+      }
+    }
     this.showDownloads(player)
     const [begin, end] = [player.begin, player.end]
     const time = player.time
@@ -1195,7 +1225,9 @@ export class Controls {
   private listenPicture(): void {
     const shield = this.shield
     type Down = { x: number; time: number; id: number; wasPlaying: boolean; wasIdle: boolean; closes: boolean }
+    type CameraDrag = { id: number; button: number; x: number; y: number }
     let down: Down | null = null
+    let cameraDrag: CameraDrag | null = null
     let tappedAt = -Infinity
     /** Where along the picture's width the pointer is. */
     const along = (event: PointerEvent) => {
@@ -1223,6 +1255,14 @@ export class Controls {
     let holdTimer = 0
     shield.addEventListener('pointerdown', (event) => {
       const player = this.player
+      if (this.freeCameraActive()) {
+        if (!player || (event.button !== 0 && event.button !== 2) || cameraDrag) return
+        capture(shield, event)
+        cameraDrag = { id: event.pointerId, button: event.button, x: event.clientX, y: event.clientY }
+        this.root.focus({ preventScroll: true })
+        event.preventDefault()
+        return
+      }
       // (one finger at a time)
       if (!player || event.button !== 0 || down) return
       capture(shield, event)
@@ -1243,6 +1283,17 @@ export class Controls {
     })
     shield.addEventListener('pointermove', (event) => {
       const player = this.player
+      if (cameraDrag) {
+        if (event.pointerId !== cameraDrag.id) return
+        const dx = event.clientX - cameraDrag.x
+        const dy = event.clientY - cameraDrag.y
+        cameraDrag.x = event.clientX
+        cameraDrag.y = event.clientY
+        if (cameraDrag.button === 0) player?.orbitCamera(-dx * 0.005, -dy * 0.005)
+        else player?.zoomCamera(dy * 0.15)
+        event.preventDefault()
+        return
+      }
       if (!down || !player || event.pointerId !== down.id || held) return
       const moved = along(event) - down.x
       if (!dragging && Math.abs(moved) < 10) return
@@ -1260,6 +1311,10 @@ export class Controls {
     })
     const up = (event: PointerEvent) => {
       const player = this.player
+      if (cameraDrag && event.pointerId === cameraDrag.id) {
+        cameraDrag = null
+        return
+      }
       if (!down || !player || event.pointerId !== down.id) return
       window.clearTimeout(holdTimer)
       const was = down
@@ -1281,6 +1336,7 @@ export class Controls {
     shield.addEventListener('pointerup', up)
     shield.addEventListener('pointercancel', up)
     shield.addEventListener('dblclick', () => {
+      if (this.freeCameraActive()) return
       if (!this.touch) void this.fullscreen()
     })
     shield.addEventListener('contextmenu', (event) => event.preventDefault())
@@ -1291,6 +1347,10 @@ export class Controls {
       (event) => {
         const player = this.player
         if (!player) return
+        if (this.freeCameraActive()) {
+          event.preventDefault()
+          return
+        }
         const sideways = Math.abs(event.deltaX) > Math.abs(event.deltaY)
         if (!sideways && !this.full && window.parent !== window) return
         event.preventDefault()
@@ -1320,6 +1380,17 @@ export class Controls {
     window.addEventListener('keydown', (event) => {
       const player = this.player
       const target = event.target as HTMLElement
+      if (player && this.freeCameraActive() && this.hears(target) && !typing(target) && !this.dialogs.some(dialog => dialog.open) && CAMERA_KEYS.has(event.code)) {
+        if (event.code === 'KeyR') {
+          if (event.ctrlKey || event.metaKey || event.altKey) return
+          if (!event.repeat) player.resetCamera()
+        } else {
+          this.cameraKeys.add(event.code)
+        }
+        event.preventDefault()
+        event.stopPropagation()
+        return
+      }
       if (!player || event.metaKey || event.ctrlKey || event.altKey || !this.hears(target)) return
       if (typing(target) && event.key !== 'Escape') return
       if (this.guide.open) return
@@ -1385,6 +1456,10 @@ export class Controls {
     window.addEventListener(
       'keyup',
       (event) => {
+        if (this.cameraKeys.delete(event.code)) {
+          event.preventDefault()
+          return
+        }
         if (event.key !== 'ArrowRight') return
         // (a hold that began in the player ends wherever the key comes up)
         const held = rightHeld
@@ -1401,6 +1476,7 @@ export class Controls {
         window.clearTimeout(rightTimer)
         if (rightHeld) this.hold(false)
         rightHeld = false
+        this.cameraKeys.clear()
       },
       outside,
     )

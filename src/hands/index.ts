@@ -15,6 +15,7 @@ import {
   CircleGeometry,
   Color,
   DirectionalLight,
+  Euler,
   Fog,
   Frustum,
   Matrix4,
@@ -85,6 +86,12 @@ class ThreeHands implements Hands {
   private strokes: Strokes = [[], []]
   /** The times of each key's presses, for the light on the drum. */
   private keys: { time: number }[][] = [[], [], [], []]
+  /** Free camera angles, kept apart from its position. */
+  private yaw = 0
+  private pitch = 0
+  private defaultYaw = 0
+  private defaultPitch = 0
+  private defaultFov = 50
 
   constructor(
     private readonly renderer: WebGLRenderer,
@@ -138,6 +145,47 @@ class ThreeHands implements Hands {
     this.camera.lookAt(...to)
     this.camera.fov = fov
     this.camera.near = near
+    this.camera.updateProjectionMatrix()
+    this.camera.updateMatrixWorld(true)
+    const direction = new Vector3()
+    this.camera.getWorldDirection(direction)
+    this.yaw = Math.atan2(-direction.x, -direction.z)
+    this.pitch = Math.asin(Math.min(1, Math.max(-1, direction.y)))
+    this.defaultYaw = this.yaw
+    this.defaultPitch = this.pitch
+    this.defaultFov = fov
+  }
+
+  moveCamera(forward: number, right: number, up: number): void {
+    const direction = new Vector3()
+    this.camera.getWorldDirection(direction)
+    const side = new Vector3().crossVectors(direction, this.camera.up).normalize()
+    this.camera.position
+      .addScaledVector(direction, forward)
+      .addScaledVector(side, right)
+      .addScaledVector(this.camera.up, up)
+    this.camera.updateMatrixWorld(true)
+  }
+
+  orbitCamera(yaw: number, pitch: number): void {
+    this.yaw += yaw
+    const limit = Math.PI * 0.48
+    this.pitch = Math.min(limit, Math.max(-limit, this.pitch + pitch))
+    this.camera.quaternion.setFromEuler(new Euler(this.pitch, this.yaw, 0, 'YXZ'))
+    this.camera.updateMatrixWorld(true)
+  }
+
+  zoomCamera(delta: number): void {
+    this.camera.fov = Math.min(120, Math.max(10, this.camera.fov + delta))
+    this.camera.updateProjectionMatrix()
+    this.camera.updateMatrixWorld(true)
+  }
+
+  resetCamera(): void {
+    this.yaw = this.defaultYaw
+    this.pitch = this.defaultPitch
+    this.camera.fov = this.defaultFov
+    this.camera.quaternion.setFromEuler(new Euler(this.pitch, this.yaw, 0, 'YXZ'))
     this.camera.updateProjectionMatrix()
     this.camera.updateMatrixWorld(true)
   }

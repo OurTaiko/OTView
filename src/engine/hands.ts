@@ -32,6 +32,14 @@ export interface Hands {
   resize(width: number, height: number): void
   /** Draws the play as it is at a chart time; `screen` is the picture for the cabinet's screen, if there is one. */
   draw(time: number, screen: HTMLCanvasElement | null): void
+  /** Free camera, in the camera's own frame: metres forward/right/up. */
+  moveCamera?(forward: number, right: number, up: number): void
+  /** Free camera: turn by yaw and pitch, in radians. */
+  orbitCamera?(yaw: number, pitch: number): void
+  /** Free camera: change the field of view by a number of degrees. */
+  zoomCamera?(delta: number): void
+  /** Free camera: return to the last view's angle and FOV, keeping its position. */
+  resetCamera?(): void
   dispose(): void
 }
 
