@@ -276,13 +276,13 @@ export class Lane {
   }
 
   /**
-   * A chart with branches shows the route played: its lane colour (none on the normal route) and
+   * A chart with branches shows the route: its lane colour (none on the normal route) and
    * its label at the lane's right end.
    */
   private branch(frame: Frame, effects: Effects, time: number): void {
     const out = this.lane
     const label = (route: number) => this.picture(['branch/normal.png', 'branch/expert.png', 'branch/master.png'][route]).texture
-    const colour = [null, 'branch/expert_bg.png', 'branch/master_bg.png'][frame.route]
+    const colour = [null, 'branch/expert_bg.png', 'branch/master_bg.png'][frame.laneRoute]
     const [x, y, w, h] = [1606.5, LANE_TOP + 64.5, 264, 84]
     // A change of route (BranchChange.anim): a nudge, then the old label slides out as the new
     // one comes in, down for a better route and up for a worse one.
@@ -308,7 +308,7 @@ export class Lane {
     )
     let towards = 1
     if (change) {
-      towards = frame.route > change.before ? 1 : -1
+      towards = frame.laneRoute > change.before ? 1 : -1
       const offset =
         curve(
           [
@@ -328,7 +328,7 @@ export class Lane {
         ],
         t,
       ) * towards
-    out.put(label(frame.route), x, y + offset, w, h, arriving)
+    out.put(label(frame.laneRoute), x, y + offset, w, h, arriving)
   }
 
   /** Over the drum, whether a branch went to a better route or a worse one. */
@@ -336,7 +336,7 @@ export class Lane {
     const changed = effects.branchChanged
     if (!changed || time < changed.at || time - changed.at >= 1.392) return
     const t = time - changed.at
-    const badge = this.picture(frame.route > changed.before ? 'branch/level_up.png' : 'branch/level_down.png').texture
+    const badge = this.picture(frame.laneRoute > changed.before ? 'branch/level_up.png' : 'branch/level_down.png').texture
     const scale = curve(
       [
         [0, 1],

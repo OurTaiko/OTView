@@ -168,7 +168,7 @@ export class Effects {
   constructor(frame: Frame) {
     this.score = frame.score
     this.combo = frame.combo
-    this.branch = frame.route
+    this.branch = frame.laneRoute
     this.cells = cells(frame.gauge)
     this.fullSince = frame.full ? Number.NEGATIVE_INFINITY : null
   }
@@ -246,7 +246,7 @@ export class Effects {
   rebase(frame: Frame, find: (note: number) => number | null): void {
     this.score = frame.score
     this.combo = frame.combo
-    this.branch = frame.route
+    this.branch = frame.laneRoute
     this.cells = cells(frame.gauge)
     if (this.cell && this.cell.cell !== this.cells) this.cell = null
     this.fullSince = frame.full ? (this.fullSince ?? Number.NEGATIVE_INFINITY) : null
@@ -277,9 +277,9 @@ export class Effects {
       this.cells = lit
     }
     this.fullSince = frame.full ? (this.fullSince ?? time) : null
-    if (frame.route !== this.branch) {
+    if (frame.laneRoute !== this.branch) {
       this.branchChanged = { before: this.branch, at: time }
-      this.branch = frame.route
+      this.branch = frame.laneRoute
     }
     if (this.flying.length && time - this.flying[0].start >= ARC_SECONDS) {
       for (const note of this.flying) {

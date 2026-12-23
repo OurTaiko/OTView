@@ -153,8 +153,9 @@ export type Frame = {
   clearLine: number
   clear: boolean
   full: boolean
-  /** 0 normal, 1 expert, 2 master. */
+  /** 0 normal, 1 expert, 2 master: the route played, and the one the lane shows, normal outside the chart's branches. */
   route: number
+  laneRoute: number
   gogo: boolean
   gogoStarted: number
   judgeX: number
@@ -584,6 +585,7 @@ export class Core {
       clear: s.isClear,
       full: s.isGaugeFull,
       route: s.currentBranch,
+      laneRoute: s.displayBranchAt(time),
       gogo: s.gogo,
       gogoStarted: s.gogoStarted,
       judgeX,
