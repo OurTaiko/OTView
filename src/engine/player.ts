@@ -674,6 +674,9 @@ export class Player {
     for (const seat of seats.slice(this.views.length)) {
       const view = new SeatView(seat, this.skin, core.infoOf(seat), this.fonts, core.frame(core.at, seat))
       this.views.push(view)
+      // Its Don may have been left in the middle of something when somebody last sat here.
+      const state = this.donState(view)
+      if (state) this.dons.get(seat)?.reset(state)
     }
     if (seats.some((seat) => core.infoOf(seat).notes.some((note) => note.kind === Kind.Kusudama))) this.kusudama.want()
     this.arrange()

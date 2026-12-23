@@ -4,6 +4,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { Don } from '../src/engine/don'
 import { Player } from '../src/engine/player'
 import { comboVoice, secondPictures } from '../src/engine/skin-files'
 
@@ -117,6 +118,27 @@ describe('a chart for two that cannot have the pictures of the second', () => {
 })
 
 describe('two seats', () => {
+  const don = (): Don => ({ canvas: element() as HTMLCanvasElement, running: 'Normal', has: () => true, setMotion() {}, setBpm() {}, draw: () => false, jumped() {}, resize() {} })
+
+  it("have 2P's Don at rest when somebody sits there again", async () => {
+    const player = await made()
+    player.setDon(don())
+    player.setDon(don(), 2)
+    await player.open(two('a', '7008,\n'))
+    const actor = player['dons'].get(2)!
+    const state = { time: 0.5, beat: 1, bpm: 120, gogo: false, clear: false, full: false, combo: 0, ballBroken: false }
+    actor.judged({ judgment: 3, missed: false, kind: 7, popped: false, end: 1.5 }, state)
+    actor.update(state)
+    const holds = () => actor['figure']['holding']
+    expect(holds()).toBe(true)
+    await player.replace(one('b'))
+    await player.replace(two('c'))
+    expect(holds()).toBe(false)
+    // Nor does it take the balloon up again.
+    actor.update(state)
+    expect(holds()).toBe(false)
+  })
+
   it('are called out by a voice each', async () => {
     const player = await made()
     const set = vi.spyOn(player['transport'], 'setBuffer')
