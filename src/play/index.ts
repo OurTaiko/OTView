@@ -1,6 +1,6 @@
 // One play of a taiko chart, judged as OurTaikoPlay judges it: a rewrite of the game's
-// `PlaySession` and what it leans on (the soul gauge, the branch conditions, the 真打 score, one
-// seat's kusudama, the play record). The game's C# (OurTaikoPlay `Runtime/Core`) is the
+// `PlaySession` and what it leans on (the soul gauge, the branch conditions, the 真打 score, the
+// kusudama, the play record), alone or as one of two seats that play together. The game's C# (OurTaikoPlay `Runtime/Core`) is the
 // reference; `tests/play.test.ts` plays the same charts with the same presses through both and
 // compares every step.
 
@@ -10,9 +10,14 @@ import * as lines from 'tjaparser/lines'
 import * as parser from 'tjaparser/parser'
 import { ShinuchiScoring } from 'tjaparser/scoring'
 import * as songInfo from 'tjaparser/songInfo'
+import { Kusudama, shareKusudamas, type SeatNote } from './kusudama'
+import { handPartners } from './partners'
 import { applyRecord, readRecord, type PlayRecord } from './record'
 import { PlaySession } from './session'
+import { Together } from './together'
 
+export { BALL_MATCH_WINDOW, Kusudama, type BallMember, type SeatNote } from './kusudama'
+export { HAND_MATCH_WINDOW } from './partners'
 export { applyRecord, readRecord, type PlayRecord } from './record'
 export {
   AUTO_BALLOON_MAX_RATE,
@@ -29,6 +34,7 @@ export {
   type Judged,
   type Summary,
 } from './session'
+export { Together, type SeatJudged } from './together'
 
 /** A block of a file, read and ready to be played. */
 export type Loaded = {
@@ -113,4 +119,40 @@ export function play(loaded: Loaded, forced: BranchRoute | undefined, rate: numb
 export function practice(loaded: Loaded, start: number, forced: BranchRoute | undefined, rate: number): PlaySession {
   if (loaded.record !== undefined) return play(loaded, forced, rate)
   return PlaySession.practiceAt(loaded.chart, start, forced, rate)
+}
+
+/** The charts of two seats that play together, 1P's then 2P's, and what of them is shared. */
+export type Pair = {
+  /** As they are played together: a kusudama the other seat has none for is a balloon. Its own `Loaded`; those paired are left as they were. */
+  seats: readonly [Loaded, Loaded]
+  /** The notes that share each kusudama ball, in time order. */
+  balls: readonly (readonly SeatNote[])[]
+  /** For each seat's partner notes, the other seat's at the same time. */
+  hands: readonly [ReadonlyMap<number, readonly number[]>, ReadonlyMap<number, readonly number[]>]
+}
+
+/** Two seats' charts of one song (each its own course, side and record) as they are played together. */
+export function pair(first: Loaded, second: Loaded): Pair {
+  const { charts, balls } = shareKusudamas([first.chart, second.chart])
+  return {
+    seats: [
+      { ...first, chart: charts[0] },
+      { ...second, chart: charts[1] },
+    ],
+    balls,
+    hands: [handPartners(charts[0], charts[1]), handPartners(charts[1], charts[0])],
+  }
+}
+
+/** Opens a play of two seats, each as `play` opens one, sharing their kusudama and holding hands. */
+export function playTogether({ seats, balls, hands }: Pair, forced: BranchRoute | undefined, rate: number): Together {
+  const sessions = [play(seats[0], forced, rate), play(seats[1], forced, rate)] as const
+  const shared = balls.map((notes) => {
+    const ball = new Kusudama(notes.map(({ seat, note }) => ({ session: sessions[seat], note })))
+    for (const { session, note } of ball.members) session.shareKusudama(note, ball)
+    return ball
+  })
+  sessions[0].linkHands(sessions[1], hands[0])
+  sessions[1].linkHands(sessions[0], hands[1])
+  return new Together(sessions, shared)
 }
