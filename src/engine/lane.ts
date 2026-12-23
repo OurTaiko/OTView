@@ -6,6 +6,7 @@
 // to the seat's lane; what 2P has elsewhere or in another picture is in its layout (layout.ts).
 
 import { Container, Text, type Texture } from 'pixi.js'
+import { TAIL } from 'tjaparser/moji'
 import { Judgment, Kind, type ChartInfo, type Frame, type Shown } from './core'
 import { ARC_FRAME, ARC_SECONDS, JUDGE_X, JUDGE_Y, arc, cells, stretch, trail, type Effects } from './effects'
 import { judgmentScale } from './judgment'
@@ -54,6 +55,15 @@ function arms({ missedMs }: Shown, time: number, up: boolean): { cel: number; at
   // The lower lane's reach up: turned over above the note, the two in each other's phase.
   if (up) [ly, ry] = [41 - ry, 41 - ly]
   return { cel, at: [[lx, ly], [rx, ry]] }
+}
+
+/**
+ * How a roll lies from its head to its tail: which way across the lane, how long, and how far it
+ * is turned (clockwise) for a tail that is not level with the head (a vertical SCROLL).
+ */
+function rollTurn(across: number, down: number): { towards: 1 | -1; span: number; degrees: number } {
+  const towards = across < 0 ? -1 : 1
+  return { towards, span: Math.hypot(across, down), degrees: (Math.atan2(towards * down, Math.abs(across)) * 180) / Math.PI }
 }
 
 export class Lane {
@@ -374,9 +384,9 @@ export class Lane {
       if (atlas.has(name + other)) return name + other
       return other === 'Angry' && atlas.has(`${name}Alternate`) ? `${name}Alternate` : name
     }
-    const moji: [number, number, number][] = []
-    const text = (frameOf: number, x: number, y: number) => {
-      if (frameOf >= 0) moji.push([frameOf, x, y])
+    const moji: { frame: number; x: number; y: number; roll?: Shown }[] = []
+    const text = (frame: number, x: number, y: number, roll?: Shown) => {
+      if (frame >= 0) moji.push({ frame, x, y, roll })
     }
     for (const shown of frame.notes) {
       const note = this.info.notes[shown.index]
@@ -428,11 +438,23 @@ export class Lane {
       if (body && shown.tailX > x) out.put(body, x, y - half, shown.tailX - x, NOTE_SIZE)
       this.sprite(atlas, big ? 'RollTailBig' : 'RollTailSmall', shown.tailX, shown.tailY - half)
       this.sprite(atlas, head(big ? 'Note6' : 'Note5', big), x - half, y - half)
-      text(note.moji, x, y)
+      text(note.moji, x, y, shown)
     }
-    for (const [frameOf, x, y] of moji) {
-      const texture = texts.sprite(`Moji${frameOf}`)
-      if (texture) this.texts.at(texture, x - texture.width / 2, y + MOJI_DROP - texture.height / 2)
+    for (const { frame, x, y, roll } of moji) {
+      const [texture, at] = [texts.sprite(`Moji${frame}`), y + MOJI_DROP]
+      if (roll) {
+        // A roll's text goes on along all of it (連打ーーっ!!): a strip from the head's text, as
+        // long as the roll and its own width more, and the tail's text over its end. Both turn
+        // with the roll; the head's stays upright.
+        const strip = this.picture('notes/moji_drumroll_mid.png').texture
+        const [across, down] = [roll.tailX - x, roll.tailY - y]
+        const { towards, span, degrees } = rollTurn(across, down)
+        const [length, turn] = [towards * span + strip.width, (degrees * Math.PI) / 180]
+        this.texts.turned(strip, x + (Math.cos(turn) * length) / 2, at + (Math.sin(turn) * length) / 2, length, strip.height, degrees)
+        if (texture) this.texts.at(texture, x - texture.width / 2, at - texture.height / 2)
+        const tail = texts.sprite(`Moji${TAIL}`)
+        if (tail) this.texts.turned(tail, roll.tailX, at + down, tail.width, tail.height, degrees)
+      } else if (texture) this.texts.at(texture, x - texture.width / 2, at - texture.height / 2)
     }
   }
 

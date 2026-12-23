@@ -8,6 +8,7 @@ const range = (count: number, name: (i: number) => string) => Array.from({ lengt
 export const pictures = [
   'notes/notes_atlas.png',
   'notes/moji.png',
+  'notes/moji_drumroll_mid.png',
   'lane/lane_background.png',
   'lane/lane_hit_circle.png',
   'lane/1p_lane_cover.png',
