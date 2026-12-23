@@ -230,6 +230,9 @@ const VIDEO_WAIT_MS = 15000
 const SCRUB_THROUGH = 2
 const SCRUB_STEP = 1 / 60
 
+/** A chart read for the play; `current` throws, and lets go of it, once another was asked for after it. */
+type ChartRead = { core: Core; current: () => void }
+
 export class Player {
   /**
    * Settled once the skin is there, or cannot be had. Nothing needs to wait for it: a chart opened
@@ -259,6 +262,9 @@ export class Player {
   private readonly plates = new Map<Seat, PlateFigure>()
   private donShown = true
   private core: Core | null = null
+  /** The charts asked for so far (open, replace), and the last of them that could be read: that one is to be shown. */
+  private chartsAsked = 0
+  private chartDue = 0
   /** The seats that play, 1P's first; none before a chart is opened. */
   private views: SeatView[] = []
   private titles: Titles | null = null
@@ -599,18 +605,48 @@ export class Player {
     return this.core?.seats.includes(seat) ? this.core.measures(seat) : []
   }
 
-  /** Shows a chart from its start, paused. Throws what the reader says if it cannot be read. */
+  /**
+   * Shows a chart from its start, paused. Throws what the reader says if it cannot be read. Of
+   * several charts asked for at once (here or with `replace`) the last one asked for that can be
+   * read is shown; the others reject with an AbortError.
+   */
   async open(chart: Chart): Promise<ChartInfo> {
+    return this.present(chart, await this.read(chart))
+  }
+
+  /** Reads a chart that is to be shown: of all asked for, the last that can be read is. */
+  private async read(chart: Chart): Promise<ChartRead> {
+    const asked = ++this.chartsAsked
     const core = await Core.open({ ...chart, route: this.route })
-    // Everything is asked for now, whatever is there first.
-    const use = this.fetchFiles(chart)
-    const files = this.filesOf
-    this.drawStage(chart.scene ?? '', core.seats.length > 1)
-    await Promise.all([this.skin.ready, core.seats.length > 1 && this.skin.need(secondPictures)])
-    if (this.destroyed || files !== this.filesOf) {
+    const current = () => {
+      if (!this.destroyed && asked >= this.chartDue) return
       core.dispose()
       throw new DOMException('Another chart was opened, or the player is gone.', 'AbortError')
     }
+    current()
+    this.chartDue = asked
+    return { core, current }
+  }
+
+  /** Waits for pictures a chart read cannot be shown without; what is shown stays as it is until then. */
+  private async pictured({ core, current }: ChartRead, pictures: Promise<void>): Promise<void> {
+    try {
+      await pictures
+    } catch (error) {
+      core.dispose()
+      throw error
+    }
+    current()
+  }
+
+  private async present(chart: Chart, read: ChartRead): Promise<ChartInfo> {
+    const { core } = read
+    // Before anything of the chart shown is taken away: without them it stays.
+    if (core.seats.length > 1) await this.pictured(read, this.skin.need(secondPictures))
+    const use = this.fetchFiles(chart)
+    this.drawStage(chart.scene ?? '', core.seats.length > 1)
+    // The first chart's files are asked for along with the skin, whatever is there first.
+    if (!this.core) await this.pictured(read, this.skin.ready)
     this.transport.pause()
     this.core?.dispose()
     this.core = core
@@ -635,7 +671,10 @@ export class Player {
   private seatAll(core: Core): void {
     const { seats } = core
     for (const view of this.views.splice(seats.length)) view.destroy()
-    for (const seat of seats.slice(this.views.length)) this.views.push(new SeatView(seat, this.skin, core.infoOf(seat), this.fonts, core.frame(core.at, seat)))
+    for (const seat of seats.slice(this.views.length)) {
+      const view = new SeatView(seat, this.skin, core.infoOf(seat), this.fonts, core.frame(core.at, seat))
+      this.views.push(view)
+    }
     if (seats.some((seat) => core.infoOf(seat).notes.some((note) => note.kind === Kind.Kusudama))) this.kusudama.want()
     this.arrange()
     this.shapeBox()
@@ -718,30 +757,18 @@ export class Player {
    * Another chart in the place of the one shown (the text an editor just changed, or another
    * course of it), the play going on as it was: the time, playing or not, the song, the stage, the
    * Don, the rate, the route and what is in the air. Rejects with what the reader says of a chart
-   * it cannot read, and leaves everything as it is. The first chart is opened with it as well. It
-   * takes the page's own play away.
+   * it cannot read, and leaves everything as it is; with an AbortError if another chart was asked
+   * for meanwhile (see `open`). The first chart is opened with it as well. It takes the page's own
+   * play away.
    */
   async replace(chart: Chart): Promise<ChartInfo> {
     if (this.exporting) throw new Error('VIDEO_BUSY')
-    const core = await Core.open({ ...chart, route: this.route })
+    const read = await this.read(chart)
+    if (!this.core) return this.present(chart, read)
+    const { core } = read
+    if (core.seats.length > 1) await this.pictured(read, this.skin.need(secondPictures))
     if (this.outside) this.showPlay(null, this.transport.time)
     const { core: was, views } = this
-    if (!was || !views.length || this.destroyed) {
-      core.dispose()
-      return this.open(chart)
-    }
-    if (core.seats.length > 1) {
-      try {
-        await this.skin.need(secondPictures)
-      } catch (error) {
-        core.dispose()
-        throw error
-      }
-      if (this.destroyed || this.core !== was) {
-        core.dispose()
-        throw new DOMException('Another chart was opened, or the player is gone.', 'AbortError')
-      }
-    }
     core.take(was)
     // To where the frames had come: what is due from there on is shown as it is judged.
     const at = this.transport.playing ? was.at : this.transport.time
