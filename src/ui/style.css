@@ -88,6 +88,11 @@
   width: min(100cqw, 100cqh * 16 / 3);
 }
 
+/* Of two lanes: down to 1920 by 692. */
+.otp-frame.otp-lane.otp-two {
+  width: min(100cqw, 100cqh * 1920 / 692);
+}
+
 .otp-canvas {
   width: 100%;
   height: 100%;
@@ -810,14 +815,20 @@
   border-radius: 10px;
   background: var(--glass);
   box-shadow: 0 0 0 1px var(--line);
-  display: flex;
-  gap: 18px;
+  display: grid;
+  gap: 10px;
   font-size: 13px;
   white-space: nowrap;
   pointer-events: none;
 }
 
-.otp-result div {
+.otp-result-row {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+}
+
+.otp-result-row > div {
   display: grid;
   justify-items: center;
   gap: 2px;
@@ -968,10 +979,17 @@
 
 @container (max-width: 640px) {
   .otp-result {
+    padding: 6px 12px;
+  }
+
+  .otp-result-row {
     display: grid;
     grid-template-columns: repeat(4, auto);
     gap: 4px 14px;
-    padding: 6px 12px;
+  }
+
+  .otp-result-row > strong {
+    grid-column: 1 / -1;
   }
 
   .otp-result b {
