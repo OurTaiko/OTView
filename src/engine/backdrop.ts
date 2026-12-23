@@ -254,6 +254,20 @@ type Out = { clip: Clip; at: number; rate: number }
 
 const clamp = (value: number, low: number, high: number): number => Math.min(Math.max(value, low), high)
 
+/** A file as a layer, or null where there is none to read (`bytes` is null) or it cannot be read, which is told of. */
+async function layerOf(name: string, bytes: Promise<Uint8Array<ArrayBuffer> | null>): Promise<Layer | null> {
+  try {
+    const had = await bytes
+    if (!had) return null
+    const file = await readOtanim(had)
+    return new Layer(file, await pictureOf(file))
+  } catch (error) {
+    // (Stopped with the player: nothing is amiss.)
+    if (!(error instanceof DOMException && error.name === 'AbortError')) console.warn(`backdrop ${name}:`, error)
+    return null
+  }
+}
+
 export class Backdrop {
   /** Everything it draws, in the 1920×1080 design, back to front. */
   readonly view = new Container({ eventMode: 'none', interactiveChildren: false })
@@ -296,19 +310,13 @@ export class Backdrop {
       : await source.choose(preset, two)
     const backdrop = new Backdrop(choice, two ? TOGETHER : ALONE)
     // 2P's own header where the set has one, else the same.
-    const own = two && choice.header ? source(`header/${choice.header}_2p`).then(readOtanim).catch(() => null) : null
+    const own = two && choice.header ? layerOf(`header/${choice.header}_2p`, source(`header/${choice.header}_2p`).catch(() => null)) : null
     await Promise.all(
       filesOf(choice).map(async ([slot, name]) => {
-        try {
-          const file = await readOtanim(await source(name))
-          backdrop.files[slot] = new Layer(file, await pictureOf(file))
-        } catch (error) {
-          // (Stopped with the player: nothing is amiss.)
-          if (!(error instanceof DOMException && error.name === 'AbortError')) console.warn(`backdrop ${name}:`, error)
-        }
+        backdrop.files[slot] = await layerOf(name, source(name))
       }),
     )
-    if (two) await backdrop.second(await own)
+    if (two) backdrop.second(await own)
     backdrop.warm()
     for (const slot of ORDER) {
       const layer = backdrop.files[slot]
@@ -318,10 +326,10 @@ export class Backdrop {
   }
 
   /** 2P's layers: its header, and what its drumrolls throw, over its own half. */
-  private async second(own: Otanim | null): Promise<void> {
+  private second(own: Layer | null): void {
     const { files } = this
     const again = (layer: Layer | null) => layer && new Layer(layer.file, layer.texture)
-    files[HEADER_2P] = own ? new Layer(own, await pictureOf(own)) : again(files[HEADER])
+    files[HEADER_2P] = own ?? again(files[HEADER])
     files[THROWN_2P] = again(files[THROWN])
     for (const { thrown, cut } of this.halves) {
       const view = files[thrown]?.view
