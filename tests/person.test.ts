@@ -6,6 +6,7 @@ import { clone } from 'three/addons/utils/SkeletonUtils.js'
 import { describe, expect, it } from 'vitest'
 import { HandsCamera } from '../src/hands/camera'
 import { drums } from '../src/hands/drum'
+import { Drummer } from '../src/hands/drummer'
 import { strokesOf } from '../src/hands/motion'
 import { Person, personBones } from '../src/hands/person'
 
@@ -162,6 +163,31 @@ describe("someone else's model", () => {
     person.seenByThemselves = false
     expect(seen()).toEqual(whole)
     person.dispose()
+  })
+
+  it('is seen by itself from its own seat only, the other whole', () => {
+    const model = doll()
+    const [one, two] = ([1, 2] as const).map((seat) => new Drummer(new Person(clone(model), drums[seat]), seat))
+    /** The meshes in sight that have a head. */
+    const headed = ({ person }: Drummer) => {
+      let count = 0
+      person.view.traverse((part) => {
+        if (part instanceof SkinnedMesh && part.visible && (part.material as MeshStandardMaterial).colorWrite && !(part.material as MeshStandardMaterial).vertexColors) count++
+      })
+      return count > 0
+    }
+    const camera = new HandsCamera()
+    const looked = () => {
+      for (const drummer of [one, two]) drummer.pose(0, camera)
+      return [headed(one), headed(two)]
+    }
+    camera.setView('player', false, 1, true)
+    expect(looked()).toEqual([false, true])
+    camera.setView('player', true, 2, true)
+    expect(looked()).toEqual([true, false])
+    camera.setView('side', false, 2, true)
+    expect(looked()).toEqual([true, true])
+    for (const { person } of [one, two]) person.dispose()
   })
 
   it('sees itself so only from where its head is', () => {

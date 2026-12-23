@@ -37,7 +37,7 @@ import type { Seat } from '../engine/seat'
 import { Cabinet, screenBox } from './cabinet'
 import { HandsCamera } from './camera'
 import { drums } from './drum'
-import { lastBefore, strokesOf, type Strokes } from './motion'
+import { Drummer } from './drummer'
 import { Person, modelOf } from './person'
 
 export type { HandPress, Hands, HandsView, People } from '../engine/hands'
@@ -64,34 +64,6 @@ const LAMP = {
   two: { from: new Vector3(0, 2.95, 1.35), to: new Vector3(0, 0.85, -0.1) },
 }
 
-/** Someone at their drum, and what they play. */
-class Drummer {
-  private strokes: Strokes = [[], []]
-  /** The times of each key's presses, for the light on the drum. */
-  private keys: { time: number }[][] = [[], [], [], []]
-
-  constructor(readonly person: Person) {}
-
-  play(presses: readonly HandPress[]): void {
-    this.strokes = strokesOf(presses)
-    this.keys = [[], [], [], []]
-    for (const { time, key } of presses) this.keys[key]?.push({ time })
-    for (const times of this.keys) times.sort((a, b) => a.time - b.time)
-  }
-
-  pose(time: number): void {
-    this.person.pose(this.strokes, time)
-  }
-
-  /** The seconds since each key was last pressed, -1 for never. */
-  since(time: number): number[] {
-    return this.keys.map((times) => {
-      const last = times[lastBefore(times, time)]
-      return last ? time - last.time : -1
-    })
-  }
-}
-
 class ThreeHands implements Hands {
   readonly canvas: HTMLCanvasElement
   private readonly scene = new Scene()
@@ -112,8 +84,8 @@ class ThreeHands implements Hands {
     second: Person | null,
   ) {
     this.canvas = renderer.domElement
-    this.first = new Drummer(person)
-    this.second = second && new Drummer(second)
+    this.first = new Drummer(person, 1)
+    this.second = second && new Drummer(second, 2)
     this.camera = new HandsCamera({ 1: person.eyes, 2: second?.eyes })
     const { scene } = this
     scene.background = new Color(0x28242e)
@@ -204,13 +176,9 @@ class ThreeHands implements Hands {
   }
 
   draw(time: number, screen: HTMLCanvasElement | null): void {
-    const { first, second, both, seat, camera } = this
-    first.person.seenByThemselves = camera.inHead && seat === 1
-    first.pose(time)
-    if (second && both) {
-      second.person.seenByThemselves = camera.inHead && seat === 2
-      second.pose(time)
-    }
+    const { first, second, both, camera } = this
+    first.pose(time, camera)
+    if (both) second?.pose(time, camera)
     this.cabinet.light(second ? [first.since(time), second.since(time)] : [first.since(time)])
     this.cabinet.show(screen)
     this.renderer.render(this.scene, this.camera.camera)

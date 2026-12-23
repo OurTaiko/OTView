@@ -69,6 +69,7 @@ export class HandsCamera {
   readonly camera = new PerspectiveCamera(50, 16 / 9, NEAR, 20)
   private readonly frustum = new Frustum()
   private view: HandsView = 'player'
+  private seat: Seat = 1
   private shot = shots.player.whole
 
   /** `own`: where the eyes of each seat's person are, if their model says. */
@@ -81,6 +82,7 @@ export class HandsCamera {
   /** To a view's own place, before a seat's drum; `two` where someone is at the other as well. */
   setView(view: HandsView, close: boolean, seat: Seat = 1, two = false): void {
     this.view = view
+    this.seat = seat
     this.shot = shotOf(view, close, seat, two)
     const own = this.own[seat]
     if (own && view === 'player') this.shot = { ...this.shot, from: drums[seat].before(0, own.up + OVER_EYES.up, own.away + OVER_EYES.away).toArray() }
@@ -91,6 +93,11 @@ export class HandsCamera {
   /** Whether it is where the person's head is, and sees what they would of themselves. */
   get inHead(): boolean {
     return this.view === 'player' && this.camera.position.distanceTo(new Vector3(...this.shot.from)) < OUT_OF_HEAD
+  }
+
+  /** Whether that person is the one at a seat. */
+  inHeadOf(seat: Seat): boolean {
+    return this.inHead && seat === this.seat
   }
 
   /** Looks the way the view does again, as wide as it does, from where the camera stands. */
