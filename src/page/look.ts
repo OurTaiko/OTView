@@ -1,6 +1,7 @@
 // The catalog of what a Don can wear, and the look this page dresses it in.
 
 import type { DonCatalog, DonLook, DonRoot } from '@don3d/catalog'
+import type { Seat } from '../engine/seat'
 
 /** Parts of a look by the catalog's ids, as the page's address gives them. */
 export type DonLookChoice = {
@@ -13,7 +14,7 @@ export type DonLookChoice = {
   /** Makeup and the background the Don stands in. */
   paint?: string
   background?: string
-  /** Body, face and rim as "#RRGGBB"; 1P's without them. */
+  /** Body, face and rim as "#RRGGBB"; the seat's without them. */
   colors?: readonly string[]
 }
 
@@ -50,11 +51,12 @@ function id(text: string | undefined): number | null {
 /**
  * The look to draw. Nobody is signed in here, so it starts as a guest's: the game's
  * DonLook.Default(0) and the plain Don of the website, which is costume 0 (the Don itself) with no
- * companion, no makeup, no background, in 1P's colours (the catalog's defaultColors.p1). `choice`
- * replaces parts of it; a number the catalog does not have is the plain part (resolveDonLook).
+ * companion, no makeup, no background, in its seat's colours (the catalog's defaultColors: null is
+ * 1P's). `choice` replaces parts of it; a number the catalog does not have is the plain part
+ * (resolveDonLook).
  */
-export function chooseLook(choice: DonLookChoice = {}): DonLook {
-  const look: DonLook = { costume: true, cos: 0, head: 0, body: 0, puchi: 0, paint: 0, background: 0, colors: null }
+export function chooseLook(choice: DonLookChoice, catalog: DonCatalog, seat: Seat): DonLook {
+  const look: DonLook = { costume: true, cos: 0, head: 0, body: 0, puchi: 0, paint: 0, background: 0, colors: seat === 2 ? catalog.defaultColors.p2 : null }
   const costume = id(choice.costume)
   const head = id(choice.head)
   const body = id(choice.body)

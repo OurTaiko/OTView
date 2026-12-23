@@ -6,6 +6,9 @@
 //   &audio=<url>                     its song; left out, the WAVE the chart names beside it
 //   &course=Oni                      the course; left out, the hardest the file has
 //   &replay=<url of a play record>   shows that play instead of the chart playing itself
+//   &course2=Hard  &replay2=<url>    2P plays along on a second lane: either is enough (the course
+//                                    is 1P's, or the chart plays itself, where one is left out)
+//   &side=p1|p2|single  &side2=      the seat's block of a course written for two
 //   &t=<seconds>                     where to start
 //   &autoplay  &mute  &lang=ja|en|zh  &stage=0  &don=0
 //   &distributionRoot=<distribution root, e.g. https://distrib.ourtaiko.org/>
@@ -13,7 +16,7 @@
 //
 // Opened without a chart it asks for files, which never leave the browser.
 
-import { Controls, Core, Player, wordsFor, type RemoteFile, type Song } from './index'
+import { Controls, Core, Player, wordsFor, type RemoteFile, type Seat, type Second, type Side, type Song } from './index'
 import { gameFonts } from './page/fonts'
 
 const query = new URLSearchParams(location.search)
@@ -44,18 +47,31 @@ function hardest(song: Song): string {
   return found?.course ?? 'Oni'
 }
 
+const sideOf = (name: string): Side | undefined => (['p1', 'p2', 'single'] as const).find((side) => side === query.get(name))
+
+/** What the address says of 2P; null where nobody sits there. */
+function secondOf(first: string, replay: string | null): Second | null {
+  if (!query.has('course2') && !replay) return null
+  return { course: query.get('course2') || first, side: sideOf('side2'), replay }
+}
+
 type Given = {
   chart: string
+  /** 1P's record, and 2P's. */
   replay: string | null
+  replay2?: string | null
   /** The song, by where it is, or as a file that was chosen. */
   music: RemoteFile | ArrayBuffer | null
 }
 
-async function show(player: Player, { chart: text, replay, music }: Given): Promise<void> {
+async function show(player: Player, { chart: text, replay, replay2 = null, music }: Given): Promise<void> {
   controls.setLoading(true)
   const song = await Core.song(text)
   const chosen = music instanceof ArrayBuffer
-  const info = await player.open({ text, course: hardest(song), replay, files: chosen ? undefined : { music } })
+  const course = hardest(song)
+  const second = secondOf(course, replay2)
+  if (second) seatTwo(player)
+  const info = await player.open({ text, course, side: sideOf('side'), replay, second: second ?? undefined, files: chosen ? undefined : { music } })
   document.title = info.title ? `${info.title} · OTView` : 'OTView'
   controls.opened()
   const from = Number(query.get('t'))
@@ -78,17 +94,19 @@ async function fetchBytes(url: string): Promise<ArrayBuffer> {
 
 async function fromAddresses(player: Player, chartUrl: string): Promise<void> {
   const base = new URL(chartUrl, location.href)
-  const replayUrl = query.get('replay')
-  const [chartBytes, replay] = await Promise.all([
-    fetchBytes(base.href),
-    replayUrl ? fetch(new URL(replayUrl, location.href)).then((response) => (response.ok ? response.text() : null)) : null,
-  ])
+  const record = async (name: string) => {
+    const url = query.get(name)
+    if (!url) return null
+    const response = await fetch(new URL(url, location.href))
+    return response.ok ? response.text() : null
+  }
+  const [chartBytes, replay, replay2] = await Promise.all([fetchBytes(base.href), record('replay'), record('replay2')])
   const chart = decodeChart(chartBytes)
   const named = query.get('audio')
   const wave = named ?? (await Core.song(chart)).wave
   // The WAVE is a file beside the chart.
   const url = named ? new URL(named, location.href) : new URL(wave.split('/').map(encodeURIComponent).join('/'), base)
-  await show(player, { chart, replay, music: wave ? { urls: [url.href] } : null })
+  await show(player, { chart, replay, replay2, music: wave ? { urls: [url.href] } : null })
 }
 
 /** Asks for a chart's files: chosen or dropped, read here and sent nowhere. */
@@ -108,13 +126,15 @@ function askForFiles(player: Player): void {
   const take = async (files: File[]) => {
     const chart = files.find((file) => /\.tja$/i.test(file.name))
     if (!chart) return
-    const record = files.find((file) => /\.json$/i.test(file.name))
-    const song = files.find((file) => file !== chart && file !== record)
+    // Two records are 1P's and 2P's, by their names.
+    const records = files.filter((file) => /\.json$/i.test(file.name)).sort((a, b) => a.name.localeCompare(b.name))
+    const song = files.find((file) => file !== chart && !records.includes(file))
     veil.hidden = true
     await show(player, {
       chart: decodeChart(await chart.arrayBuffer()),
       music: song ? await song.arrayBuffer() : null,
-      replay: record ? await record.text() : null,
+      replay: records[0] ? await records[0].text() : null,
+      replay2: records[1] ? await records[1].text() : null,
     }).catch(failed)
   }
   choose.addEventListener('click', () => input.click())
@@ -132,6 +152,27 @@ function askForFiles(player: Player): void {
   root.append(veil)
 }
 
+/** A seat's Don; it arrives when it arrives, and the lane does not wait for it. */
+function giveDon(player: Player, seat: Seat): void {
+  if (query.has('don') && !flag('don')) return
+  // 1P's look, by the catalog's ids; what is left out is the plain Don's.
+  const parts = seat === 1 ? ['costume', 'head', 'body', 'puchi'] : []
+  const look = Object.fromEntries(parts.flatMap((part) => (query.get(part) ? [[part, query.get(part) as string]] : [])))
+  import('./page/don')
+    .then(({ makeDon }) => makeDon(look, seat))
+    .then(
+      (don) => player.setDon(don, seat),
+      (error: unknown) => console.warn('The Don could not be loaded.', error),
+    )
+}
+
+let seated = false
+/** 2P sits down, once. */
+function seatTwo(player: Player): void {
+  if (!seated) giveDon(player, 2)
+  seated = true
+}
+
 async function main(): Promise<void> {
   const player = await Player.create(root, {
     assets,
@@ -143,17 +184,7 @@ async function main(): Promise<void> {
     hands: async (download, person) => (await import('./hands')).createHands({ assets, download, person }),
   })
   controls.attach(player)
-  if (!query.has('don') || flag('don')) {
-    // The Don's look, by the catalog's ids; what is left out is the plain Don's.
-    const look = Object.fromEntries(['costume', 'head', 'body', 'puchi'].flatMap((part) => (query.get(part) ? [[part, query.get(part) as string]] : [])))
-    // It arrives when it arrives; the lane does not wait for it.
-    import('./page/don')
-      .then(({ makeDon }) => makeDon(look))
-      .then(
-        (don) => player.setDon(don),
-        (error: unknown) => console.warn('The Don could not be loaded.', error),
-      )
-  }
+  giveDon(player, 1)
   // For whoever tests the page from its console.
   Object.assign(window, { player })
   const chart = query.get('chart')
