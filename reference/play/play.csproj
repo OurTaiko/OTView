@@ -23,6 +23,7 @@
   <ItemGroup>
     <Compile Include="Program.cs" />
     <Compile Include="PlayWire.cs" />
+    <Compile Include="PairWire.cs" />
     <Compile Include="ReplayWire.cs" />
     <Compile Include="PlayOptions.cs" />
     <Compile Include="$(TjaParser)/Runtime/**/*.cs" LinkBase="Runtime" />
@@ -32,6 +33,7 @@
     <Compile Include="$(OurTaikoPlay)/Assets/OurTaiko/Runtime/Core/SoulGaugeRules.cs" LinkBase="Core" />
     <Compile Include="$(OurTaikoPlay)/Assets/OurTaiko/Runtime/Core/BranchConditions.cs" LinkBase="Core" />
     <Compile Include="$(OurTaikoPlay)/Assets/OurTaiko/Runtime/Core/Kusudama.cs" LinkBase="Core" />
+    <Compile Include="$(OurTaikoPlay)/Assets/OurTaiko/Runtime/Core/PartnerNotes.cs" LinkBase="Core" />
     <Compile Include="$(OurTaikoPlay)/Assets/OurTaiko/Runtime/Core/NoteExpression.cs" LinkBase="Core" />
     <Compile Include="$(OurTaikoPlay)/Assets/OurTaiko/Runtime/Core/TimingStatistics.cs" LinkBase="Core" />
     <Compile Include="$(OurTaikoPlay)/Assets/OurTaiko/Runtime/Core/PlaySettings.cs" LinkBase="Core" />
