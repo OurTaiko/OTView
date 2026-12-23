@@ -6,6 +6,7 @@
 // to the seat's lane; what 2P has elsewhere or in another picture is in its layout (layout.ts).
 
 import { Container, Text, type Texture } from 'pixi.js'
+import { TAIL } from 'tjaparser/moji'
 import { Judgment, Kind, type ChartInfo, type Frame, type Shown } from './core'
 import { ARC_FRAME, ARC_SECONDS, JUDGE_X, JUDGE_Y, arc, cells, stretch, trail, type Effects } from './effects'
 import { judgmentScale } from './judgment'
@@ -21,6 +22,8 @@ export { DESIGN_H, DESIGN_W } from './layout'
 const NOTE_SIZE = 192
 /** Where a note's text is under its middle. */
 const MOJI_DROP = 209 - 14 + 24 - NOTE_SIZE / 2
+/** How far a roll's body goes on under its tail, so that nothing shows between them. */
+const ROLL_LAP = NOTE_SIZE / 128
 const GAUGE_CELLS = 50
 const GAUGE_CELL = 21
 const GAUGE_LEFT = 738
@@ -54,6 +57,15 @@ function arms({ missedMs }: Shown, time: number, up: boolean): { cel: number; at
   // The lower lane's reach up: turned over above the note, the two in each other's phase.
   if (up) [ly, ry] = [41 - ry, 41 - ly]
   return { cel, at: [[lx, ly], [rx, ry]] }
+}
+
+/**
+ * How a roll lies from its head to its tail: which way across the lane, how long, and how far it
+ * is turned (clockwise) for a tail that is not level with the head (a vertical SCROLL).
+ */
+function rollTurn(across: number, down: number): { towards: 1 | -1; span: number; degrees: number } {
+  const towards = across < 0 ? -1 : 1
+  return { towards, span: Math.hypot(across, down), degrees: (Math.atan2(towards * down, Math.abs(across)) * 180) / Math.PI }
 }
 
 export class Lane {
@@ -276,13 +288,13 @@ export class Lane {
   }
 
   /**
-   * A chart with branches shows the route played: its lane colour (none on the normal route) and
+   * A chart with branches shows the route: its lane colour (none on the normal route) and
    * its label at the lane's right end.
    */
   private branch(frame: Frame, effects: Effects, time: number): void {
     const out = this.lane
     const label = (route: number) => this.picture(['branch/normal.png', 'branch/expert.png', 'branch/master.png'][route]).texture
-    const colour = [null, 'branch/expert_bg.png', 'branch/master_bg.png'][frame.route]
+    const colour = [null, 'branch/expert_bg.png', 'branch/master_bg.png'][frame.laneRoute]
     const [x, y, w, h] = [1606.5, LANE_TOP + 64.5, 264, 84]
     // A change of route (BranchChange.anim): a nudge, then the old label slides out as the new
     // one comes in, down for a better route and up for a worse one.
@@ -308,7 +320,7 @@ export class Lane {
     )
     let towards = 1
     if (change) {
-      towards = frame.route > change.before ? 1 : -1
+      towards = frame.laneRoute > change.before ? 1 : -1
       const offset =
         curve(
           [
@@ -328,7 +340,7 @@ export class Lane {
         ],
         t,
       ) * towards
-    out.put(label(frame.route), x, y + offset, w, h, arriving)
+    out.put(label(frame.laneRoute), x, y + offset, w, h, arriving)
   }
 
   /** Over the drum, whether a branch went to a better route or a worse one. */
@@ -336,7 +348,7 @@ export class Lane {
     const changed = effects.branchChanged
     if (!changed || time < changed.at || time - changed.at >= 1.392) return
     const t = time - changed.at
-    const badge = this.picture(frame.route > changed.before ? 'branch/level_up.png' : 'branch/level_down.png').texture
+    const badge = this.picture(frame.laneRoute > changed.before ? 'branch/level_up.png' : 'branch/level_down.png').texture
     const scale = curve(
       [
         [0, 1],
@@ -374,9 +386,9 @@ export class Lane {
       if (atlas.has(name + other)) return name + other
       return other === 'Angry' && atlas.has(`${name}Alternate`) ? `${name}Alternate` : name
     }
-    const moji: [number, number, number][] = []
-    const text = (frameOf: number, x: number, y: number) => {
-      if (frameOf >= 0) moji.push([frameOf, x, y])
+    const moji: { frame: number; x: number; y: number; roll?: Shown }[] = []
+    const text = (frame: number, x: number, y: number, roll?: Shown) => {
+      if (frame >= 0) moji.push({ frame, x, y, roll })
     }
     for (const shown of frame.notes) {
       const note = this.info.notes[shown.index]
@@ -423,16 +435,33 @@ export class Lane {
         continue
       }
       const big = note.kind === Kind.BigRoll
-      // The body between head and tail; a roll with a vertical SCROLL is drawn level here.
-      const body = atlas.sprite(big ? 'RollBodyBig' : 'RollBodySmall')
-      if (body && shown.tailX > x) out.put(body, x, y - half, shown.tailX - x, NOTE_SIZE)
-      this.sprite(atlas, big ? 'RollTailBig' : 'RollTailSmall', shown.tailX, shown.tailY - half)
+      // The body from the head to under the tail, and the tail: both turned toward it, the head upright.
+      const { towards, span, degrees } = rollTurn(shown.tailX - x, shown.tailY - y)
+      const turn = (degrees * Math.PI) / 180
+      const [dx, dy] = [towards * Math.cos(turn), towards * Math.sin(turn)]
+      const body = atlas.strip(big ? 'RollBodyBig' : 'RollBodySmall')
+      const length = span + ROLL_LAP
+      if (body) out.turned(body, x + (dx * length) / 2, y + (dy * length) / 2, towards * length, NOTE_SIZE, degrees)
+      const tail = atlas.sprite(big ? 'RollTailBig' : 'RollTailSmall')
+      if (tail) out.turned(tail, shown.tailX + (dx * tail.width) / 2, shown.tailY + (dy * tail.width) / 2, towards * tail.width, NOTE_SIZE, degrees)
       this.sprite(atlas, head(big ? 'Note6' : 'Note5', big), x - half, y - half)
-      text(note.moji, x, y)
+      text(note.moji, x, y, shown)
     }
-    for (const [frameOf, x, y] of moji) {
-      const texture = texts.sprite(`Moji${frameOf}`)
-      if (texture) this.texts.at(texture, x - texture.width / 2, y + MOJI_DROP - texture.height / 2)
+    for (const { frame, x, y, roll } of moji) {
+      const [texture, at] = [texts.sprite(`Moji${frame}`), y + MOJI_DROP]
+      if (roll) {
+        // A roll's text goes on along all of it (連打ーーっ!!): a strip from the head's text, as
+        // long as the roll and its own width more, and the tail's text over its end. Both turn
+        // with the roll; the head's stays upright.
+        const strip = this.picture('notes/moji_drumroll_mid.png').texture
+        const [across, down] = [roll.tailX - x, roll.tailY - y]
+        const { towards, span, degrees } = rollTurn(across, down)
+        const [length, turn] = [towards * span + strip.width, (degrees * Math.PI) / 180]
+        this.texts.turned(strip, x + (Math.cos(turn) * length) / 2, at + (Math.sin(turn) * length) / 2, length, strip.height, degrees)
+        if (texture) this.texts.at(texture, x - texture.width / 2, at - texture.height / 2)
+        const tail = texts.sprite(`Moji${TAIL}`)
+        if (tail) this.texts.turned(tail, roll.tailX, at + down, tail.width, tail.height, degrees)
+      } else if (texture) this.texts.at(texture, x - texture.width / 2, at - texture.height / 2)
     }
   }
 

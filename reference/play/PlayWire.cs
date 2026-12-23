@@ -8,7 +8,7 @@ namespace OTView;
 public static class PlayWire
 {
     // The numbers before the events, and the numbers of one event.
-    public const int Header = 27, EventSize = 6;
+    public const int Header = 28, EventSize = 6;
     // Why a play did not open: the kind of exception, or a recorded play that cannot be read.
     public const int Format = 1, NotSupported = 2, Argument = 3, Other = 4, Replay = 5;
 
@@ -149,6 +149,8 @@ public static class PlayWire
         answer[24] = s.BpmAt(time); answer[25] = s.NoteExpressionFrame(time);
         // What the last branch judgement measured.
         answer[26] = s.LastBranchValue;
+        // The route the lane's label shows.
+        answer[27] = (int)s.DisplayBranchAt(time);
         seat.Events.CopyTo(answer, Header);
         seat.Events.Clear();
         return answer;

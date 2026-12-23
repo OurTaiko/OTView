@@ -361,6 +361,22 @@ export class PlaySession {
   }
 
   /**
+   * The route the lane's label and colour show at a time. A branch can be decided before it
+   * starts, so that its notes can be drawn; the lane follows the branch itself, and is Normal
+   * wherever there is none.
+   */
+  displayBranchAt(time: number): BranchRoute {
+    const { branches } = this.chart
+    for (let i = branches.length - 1; i >= 0; i--) {
+      const branch = branches[i]
+      if (time < branch.time || time >= branch.endTime) continue
+      const decided = this.selected[branch.id]
+      return decided !== UNDECIDED ? (decided as BranchRoute) : resolveRoute(branch, this.forced ?? BranchRoute.Normal)
+    }
+    return BranchRoute.Normal
+  }
+
+  /**
    * Whether GOGO is on at a time, and when it last started: the latest #GOGOSTART / #GOGOEND
    * reached on the played route.
    */

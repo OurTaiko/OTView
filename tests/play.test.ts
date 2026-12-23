@@ -320,7 +320,7 @@ class Answers {
 }
 
 // The numbers of one answer of a play (reference/play/PlayWire.cs).
-const HEADER = 27
+const HEADER = 28
 const EVENT = 6
 const EVENTS_AT = 17
 const FIELDS = [
@@ -351,6 +351,7 @@ const FIELDS = [
   'bpmAt',
   'faceAt',
   'lastBranchValue',
+  'displayBranchAt',
 ]
 
 /** The game's play as its answers tell it, one step at a time. */
@@ -454,6 +455,7 @@ function difference(sharp: Sharp, session: PlaySession, time: number, auto: bool
   mine[24] = s.bpmAt(time)
   mine[25] = s.faceAt(time)
   mine[26] = s.lastBranchValue
+  mine[27] = s.displayBranchAt(time)
   for (let i = 0; i < HEADER; i++) {
     if (!same(sharp.header[i], mine[i])) return `${FIELDS[i]} is ${written(sharp.header[i])} in C#, ${written(mine[i])} here`
   }
