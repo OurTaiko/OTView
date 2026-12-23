@@ -29,7 +29,7 @@ import { Core, Kind, type ChartInfo, type ChartNote, type Frame, type Judged, ty
 import { DonActor, type Don, type DonState } from './don'
 import { Effects } from './effects'
 import { Ending, RankBadge, crownOf, endingHeard, type Crown } from './finale'
-import { HandsFigure, type Hands, type HandsMode, type HandsView } from './hands'
+import { HandsFigure, type CameraMove, type Hands, type HandsMode, type HandsView } from './hands'
 import { DESIGN_H, DESIGN_W, FALLBACK, type Fonts, LANE_TOP, Lane } from './lane'
 import { LyricsFigure } from './lyrics/figure'
 import { readLyrics } from './lyrics/read'
@@ -45,7 +45,7 @@ import { Transport, type Volumes } from './transport'
 import { VideoWriter, type Video } from './video'
 
 export { handsViews } from './hands'
-export type { HandPress, Hands, HandsMode, HandsView } from './hands'
+export type { CameraMove, HandPress, Hands, HandsMode, HandsView } from './hands'
 export { nameplateFrame } from './plate'
 export type { Nameplate } from './plate'
 export type { Movie } from './movie'
@@ -298,6 +298,7 @@ export class Player {
   private handsMade: Promise<void> | null = null
   private handsMode: HandsMode = 'off'
   private handsView: HandsView = 'player'
+  private freeCamera = false
 
   private constructor(
     private readonly app: Application,
@@ -1097,34 +1098,32 @@ export class Player {
    * has none (nothing says which hand strikes).
    */
   setHands(mode: HandsMode, view: HandsView = this.handsView): void {
-    if (mode === this.handsMode && view === this.handsView) return
     this.handsMode = mode
     this.handsView = view
     this.placeHands()
   }
 
-  /** Free camera: move the virtual hands camera in its own frame, in metres. */
-  moveCamera(forward: number, right: number, up = 0): void {
-    this.hands?.hands.moveCamera?.(forward, right, up)
-    this.redraw()
+  /** Whether the hands' camera can be moved from its view's place (`moveCamera`). No longer: it goes back there. */
+  setFreeCamera(on: boolean): void {
+    if (on === this.freeCamera) return
+    this.freeCamera = on
+    if (on) return
+    this.hands?.resetCamera()
+    this.dirty = true
   }
 
-  /** Free camera: turn the virtual hands camera by yaw and pitch, in radians. */
-  orbitCamera(yaw: number, pitch: number): void {
-    this.hands?.hands.orbitCamera?.(yaw, pitch)
-    this.redraw()
+  /** Moves the free camera from where it is. Another view, or showing the hands another way, begins from that view's place. */
+  moveCamera(by: CameraMove): void {
+    if (!this.freeCamera || this.exporting) return
+    this.hands?.hands.moveCamera?.(by)
+    this.dirty = true
   }
 
-  /** Free camera: change the virtual hands camera's field of view, in degrees. */
-  zoomCamera(delta: number): void {
-    this.hands?.hands.zoomCamera?.(delta)
-    this.redraw()
-  }
-
-  /** Free camera: return the angle and FOV to the current view's, keeping its position. */
-  resetCamera(): void {
-    this.hands?.hands.resetCamera?.()
-    this.redraw()
+  /** Turns the free camera the way its view looks again, and as wide, from where it stands. */
+  aimCamera(): void {
+    if (!this.freeCamera || this.exporting) return
+    this.hands?.hands.aimCamera?.()
+    this.dirty = true
   }
 
   private placeHands(): void {

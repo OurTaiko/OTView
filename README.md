@@ -31,7 +31,7 @@
 | 读谱 | `external/TJAParser-TypeScript`（子模块） | [TJAParser-TypeScript](https://github.com/OurTaiko/TJAParser-TypeScript)：C# TJAParser 的 TypeScript 版，代码里叫 `tjaparser`。直接编译它的源码，发布的包里已经带上，使用方不用另装 |
 | 判定 | `src/play/` | 游戏 `PlaySession` 的 TypeScript 版：判定窗口、长音符、Kadon、Ad-Lib、地雷、分歧条件、真打计分、魂槽、练习起点、回放记录。回放要和游戏判得一样，所以整套都在 |
 | 引擎 | `src/engine/` | 不知道页面长什么样。`core.ts` 把一张谱和它的一次游玩带到任意时间；`player.ts` 把各样拼起来；`transport.ts` 是唯一的时钟（Web Audio）；`lane.ts`、`effects.ts` 画轨道和特效；`backdrop.ts`、`otanim.ts` 画背景与舞台（游戏的 `.otanim`）；`lyrics/` 读歌词文件并画歌词，`movie.ts` 和 `picture.ts` 是谱面自己的背景视频和图片；`don.ts`、`don/` 决定咚做什么动作、站在哪，并把它的画布放进场景；咚本身不在这里，是页面传进来的（见下） |
-| 虚拟手元 | `src/hands/`、`src/engine/hands.ts` | 回放里每次击打由一个 3D 的人打出来（three.js）。`motion.ts` 由记录算出每只手的动作（单独的击打用手臂，连续交互时逐渐改用手腕；同一只手极快的两下认作滚奏、kd 或 dk，画成一次挥棒打两下，界线在 `ROLLS`），`drum.ts` 是鼓面和棒的位置，`person.ts` 是人（手臂、身体），`grip.ts` 是握棒，`cabinet.ts` 是机台，`art.ts` 是印在上面的图案，`shapes.ts` 是它用到的外形（看板沿着图案的边缘裁出来）；`engine/hands.ts` 把它的画布放进画面。包的另一个入口 `otview/hands` |
+| 虚拟手元 | `src/hands/`、`src/engine/hands.ts` | 回放里每次击打由一个 3D 的人打出来（three.js）。`motion.ts` 由记录算出每只手的动作（单独的击打用手臂，连续交互时逐渐改用手腕；同一只手极快的两下认作滚奏、kd 或 dk，画成一次挥棒打两下，界线在 `ROLLS`），`drum.ts` 是鼓面和棒的位置，`person.ts` 是人（手臂、身体），`grip.ts` 是握棒，`cabinet.ts` 是机台，`art.ts` 是印在上面的图案，`shapes.ts` 是它用到的外形（看板沿着图案的边缘裁出来），`camera.ts` 是镜头（各视角的位置、自由视角、看不看得见机台屏幕）；`engine/hands.ts` 把它的画布放进画面。包的另一个入口 `otview/hands` |
 | 控制条 | `src/ui/` | 控制条、设置、快捷键、手势、三种语言；全是盖在画布上的普通 HTML |
 | 包的入口 | `src/index.ts` | 包对外给的东西：`Player`、`Controls`、`wordsFor`、`Don` 等 |
 | 本仓库的页面 | `src/main.ts`、`src/page/`、`index.html` | 读地址参数、取谱面和音频、做一只咚传给播放器。不进包 |
@@ -79,7 +79,8 @@
   没有左右手的数据，所以没有手元。
   握棒按模型的皮肤算：棒斜穿掌心，拇指和食指捏住作支点，其余三指包住，抬起时松开一点；载入时算一次。三档：画面右下角的小窗、全画面（谱面放在机台的屏幕上）、关；四个视角。
   全画面时一帧画两次谱面场景：先画一次给机台屏幕当贴图，再画最终画面。人站在左边（1P）的鼓前。
-  设置里有“自由视角”：开启后 WASD 移动镜头，左键拖动旋转，右键拖动调 FOV，Shift 加速，Ctrl 减速，R 把当前视角的方向和 FOV 恢复为默认值（镜头位置不变）。
+  设置里可以开“自由视角”（要鼠标，触屏的手势不变）：WASD 移动，Shift 快、C 慢，左键拖动旋转，右键拖动调 FOV，R 恢复方向和 FOV（位置不变）。
+  单击播放、滚轮跳转等照旧，只有拖动和长按让给镜头。关掉它、换视角或换显示方式，镜头就回到该视角原来的位置。加减速不用 Ctrl：Ctrl+W 会关掉网页。
 - **控制条按播放器自己的大小排，不按窗口。** 窄于 480 像素时音量收进设置、重播按钮不出现；宽不到 480 或高不到 360 时，
   倍速、设置、指南、导出不再挤在画面里，从页面底部弹出（`<dialog>`），这时也不自动弹操作指南。
   手指和鼠标的手势不同：点一下显示或收起按钮（还没开始播时是播放），双击两侧退、进 5 秒，双击中间播放、暂停，左右滑动调进度，长按 2 倍速；
@@ -254,6 +255,7 @@ player.setHands('corner', 'player') // 'off' | 'corner' | 'full'；视角 'playe
 ```
 
 给了 `hands`，打开回放时控制条上就有它的按钮，设置里有显示方式和视角（默认小窗、第一人称），`Controls` 会自己调 `setHands`。
+自由视角在播放器这边是 `setFreeCamera(on)`、`moveCamera({ forward, right, yaw, pitch, zoom })`、`aimCamera()`，也由 `Controls` 调；自己做 `Hands` 的话 `moveCamera`、`aimCamera` 可以不给，镜头就只有四个视角。
 不给就没有，其余不变。做出来的手元归播放器，`player.destroy()` 会一起销毁。
 
 离开页面时 `controls.destroy()`、`player.destroy()`，再 `don.dispose()`（咚和名牌是网站的，播放器不销毁它们）。

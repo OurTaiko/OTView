@@ -20,6 +20,12 @@ export type HandsView = (typeof handsViews)[number]
 /** Not shown, in the picture's corner, or the whole picture. */
 export type HandsMode = 'off' | 'corner' | 'full'
 
+/**
+ * How the camera is moved from where it is, by its own directions: metres forward and to the right,
+ * radians to the left (`yaw`) and up (`pitch`), and degrees more of the view (`zoom`).
+ */
+export type CameraMove = { forward?: number; right?: number; yaw?: number; pitch?: number; zoom?: number }
+
 export interface Hands {
   /** What was drawn; it must keep its picture until it is read as a texture. */
   readonly canvas: HTMLCanvasElement
@@ -27,19 +33,15 @@ export interface Hands {
   play(presses: readonly HandPress[]): void
   /** `close`: near the drum, for a small picture beside the lane; else with the cabinet's screen in sight where that can be. */
   setView(view: HandsView, close: boolean): void
+  /** Moves the camera from where it is; `setView` puts it back. Left out where the camera only has its views. */
+  moveCamera?(by: CameraMove): void
+  /** Turns the camera the way its view looks again, and as wide, from where it stands. */
+  aimCamera?(): void
   /** Whether the cabinet's screen is in sight, and `draw` should be given the lane's picture for it. */
   readonly showsScreen: boolean
   resize(width: number, height: number): void
   /** Draws the play as it is at a chart time; `screen` is the picture for the cabinet's screen, if there is one. */
   draw(time: number, screen: HTMLCanvasElement | null): void
-  /** Free camera, in the camera's own frame: metres forward/right/up. */
-  moveCamera?(forward: number, right: number, up: number): void
-  /** Free camera: turn by yaw and pitch, in radians. */
-  orbitCamera?(yaw: number, pitch: number): void
-  /** Free camera: change the field of view by a number of degrees. */
-  zoomCamera?(delta: number): void
-  /** Free camera: return to the last view's angle and FOV, keeping its position. */
-  resetCamera?(): void
   dispose(): void
 }
 
@@ -56,6 +58,7 @@ export class HandsFigure {
   private readonly frameLine = new Graphics()
   private readonly cut = new Graphics()
   private mode: HandsMode = 'off'
+  private seen: HandsView = 'player'
   private size: [number, number] = [0, 0]
 
   constructor(readonly hands: Hands) {
@@ -70,12 +73,20 @@ export class HandsFigure {
   }
 
   setMode(mode: HandsMode, view: HandsView = 'player'): void {
+    // A camera that was moved stays where it is until it is to stand elsewhere.
+    const moves = mode !== this.mode || view !== this.seen
     this.mode = mode
-    this.hands.setView(view, mode === 'corner')
+    this.seen = view
+    if (moves) this.resetCamera()
     this.view.visible = mode !== 'off'
     const corner = mode === 'corner'
     this.sprite.mask = corner ? this.cut : null
     this.cut.visible = this.frameLine.visible = corner
+  }
+
+  /** The camera goes back to its view's own place. */
+  resetCamera(): void {
+    this.hands.setView(this.seen, this.mode === 'corner')
   }
 
   /** Whether nothing of the lane's own picture is seen. */
