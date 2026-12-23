@@ -68,7 +68,7 @@ describe('a play judged outside', () => {
     play.auto = true
     expect(core.auto).toBe(true)
     const drum = core.rest().filter(({ sound }) => sound < 2)
-    expect(drum[0]).toEqual({ time: 1, sound: 0 })
+    expect(drum[0]).toEqual({ time: 1, sound: 0, seat: 1 })
     expect(drum).toHaveLength(14)
   })
 

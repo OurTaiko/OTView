@@ -7,15 +7,37 @@
 // So going to a time (`seek`) opens the play again and judges it silently up to there, which
 // takes well under a frame.
 //
+// One seat plays, or two together (`Open.second`): 1P and 2P, each its own course, options, route
+// and result, on one clock and sharing their kusudama. What is asked of a seat is 1P's unless the
+// seat is named.
+//
 // A play can also be judged outside, by the page (`show`): the core then only asks it on.
 
-import { BranchRoute, NoteKind, type TaikoChart, isAdlib, isBalloon, isKa, isLong } from 'tjaparser/chart'
+import { BranchRoute, NoteKind, type TaikoChart, isAdlib, isKa, isLong } from 'tjaparser/chart'
 import * as lines from 'tjaparser/lines'
 import * as scroll from 'tjaparser/scroll'
 import * as songInfo from 'tjaparser/songInfo'
-import { Face, type Judged as PlayJudged, Judgment, type Loaded, type PlaySession, type Side, load, loadRead, loadReplay, play } from '../play'
+import {
+  Face,
+  type Judged as PlayJudged,
+  Judgment,
+  type Kusudama,
+  type Loaded,
+  type Pair,
+  type PlaySession,
+  type SeatJudged,
+  type Side,
+  load,
+  loadRead,
+  loadReplay,
+  pair,
+  play,
+  playTogether,
+} from '../play'
+import type { Seat } from './seat'
 
 export { Judgment }
+export type { Seat }
 
 // The game's layout (1920×1080), as far as placing notes needs it: the judge's home, the lane's
 // left edge, a note's size.
@@ -46,11 +68,12 @@ export type ChartInfo = {
   hash: string
   replay: boolean
   branches: boolean
-  /** The chart times a play runs between; the ending is played after `end`. */
+  /** The chart times the whole play runs between, the same for both seats; the ending is played after `end`. */
   begin: number
   end: number
   /** The 真打 kiwami line (ShinuchiScoring), which the score ranks are shares of. */
   kiwami: number
+  /** With two seats, a kusudama the other one has none for is a balloon here, as it is played. */
   notes: ChartNote[]
 }
 
@@ -66,6 +89,8 @@ export type Song = {
 
 /** A note that got a result, or a hit on a long note. */
 export type Judged = {
+  seat: Seat
+  /** Which of that seat's notes. */
   note: number
   /** 0 良, 1 可, 2 不可, 3 a long note's hit. */
   judgment: number
@@ -74,17 +99,47 @@ export type Judged = {
   exploded: boolean
   /** How late the press was, in chart ms. */
   offsetMs: number | null
-  /** The hits its long note has had after this step. */
+  /** The seat's hits its long note has had after this step. */
   hits: number
+  /** This hit popped the balloon, or broke the kusudama (for both seats, but only the one that did is told). */
+  popped: boolean
 }
-/** A press of the drum. */
-export type Press = { ka: boolean; right: boolean }
+/** A press of the drum; of 1P's where no seat is said. */
+export type Press = { ka: boolean; right: boolean; seat?: Seat }
 export type Step = { judged: Judged[]; presses: Press[] }
 
 export type Bar = { x: number; y: number; branch: boolean }
-export type Shown = { index: number; x: number; y: number; tailX: number; tailY: number; hits: number }
+export type Shown = {
+  index: number
+  x: number
+  y: number
+  tailX: number
+  tailY: number
+  hits: number
+  /** A partner note (手つなぎ) that holds hands: the other seat shows one at its time. */
+  hands: boolean
+  /** Milliseconds since the window of a note nobody hit passed; −1 for one that was not missed. */
+  missedMs: number
+  /** A kusudama whose ball was hit, by either seat: the ball is up in its place. */
+  struck: boolean
+}
 
-/** What the lane shows at a time, and the play's numbers as they stand. */
+/** The kusudama's ball that was hit last, one for the whole play. */
+export type Ball = {
+  /** The hits of every seat, and how many break it: the counts of those on the routes played. */
+  hits: number
+  required: number
+  remaining: number
+  /** The chart times of its first hit, its last and the one that broke it. */
+  firstAt: number
+  lastAt: number
+  brokenAt: number | null
+  brokenBy: Seat | null
+  /** Whether a seat can still hit it. */
+  rolling: boolean
+}
+
+/** What a seat's lane shows at a time, in the 1P lane's place, and the play's numbers as they stand. */
 export type Frame = {
   score: number
   combo: number
@@ -111,12 +166,12 @@ export type Frame = {
   bars: Bar[]
   /** The notes to draw, the last one first so that the earliest ends on top. */
   notes: Shown[]
-  /** Hits so far on a long note, by index. */
+  /** The seat's hits so far on a long note, by index. */
   hitsOf(index: number): number
 }
 
-/** 0 don, 1 ka, 2 a balloon popping, 3 the kusudama opening, and 1000 + n the combo n called out (the player adds 4 and 5, the ending's sound and voice). */
-export type Sound = { time: number; sound: number }
+/** 0 don, 1 ka, 2 a balloon popping, 3 the kusudama opening, and 1000 + n the combo n called out (the player adds 4 and 5, the ending's sound and voice). The core's are each of a seat. */
+export type Sound = { time: number; sound: number; seat?: Seat }
 
 export type Result = {
   score: number
@@ -143,7 +198,22 @@ export type Result = {
  * `rate` is the playback rate the play is judged at. `read`: the chart itself, where the page has
  * read it already; the text is not read again then (nor a `replay` taken: that changes the chart).
  */
-export type Open = { text: string; course: string; side?: Side; read?: TaikoChart; replay?: string | null; route?: number; rate?: number }
+export type Open = {
+  text: string
+  course: string
+  side?: Side
+  read?: TaikoChart
+  replay?: string | null
+  route?: number
+  rate?: number
+  /** 2P, beside the 1P seat that the rest describes. */
+  second?: Second
+}
+/**
+ * The other seat of a play for two, on the same text: its course, and its recorded play (none: it
+ * plays itself). Without a `side`, each seat has its own where the course has that (the game's SeatBlocks).
+ */
+export type Second = { course: string; side?: Side; read?: TaikoChart; replay?: string | null }
 export type { Side }
 
 /**
@@ -174,6 +244,11 @@ function plain(subtitle: string): string {
   return subtitle.replace(/^(?:--)+/, '').replace(/^(?:\+\+)+/, '')
 }
 
+/** What the one seat of a play judged. */
+function told(judged: readonly PlayJudged[]): SeatJudged[] {
+  return judged.map((event) => ({ ...event, seat: 0 }))
+}
+
 const faces = new Map<Face, number>([
   [Face.Rest, 0],
   [Face.Open, 1],
@@ -181,55 +256,96 @@ const faces = new Map<Face, number>([
   [Face.Closed, 3],
 ])
 
-export class Core {
+function loadedOf(text: string, { course, side, read, replay }: Second): Loaded {
+  return replay ? loadReplay(text, course, replay, side) : read ? loadRead(read) : load(text, course, side)
+}
+
+/** When a chart's first note is (∞ without one), and when its last is over. */
+function span({ notes }: TaikoChart): { first: number; last: number } {
+  let first = Infinity
+  let last = 0
+  for (const note of notes) {
+    first = Math.min(first, note.time)
+    last = Math.max(last, note.time, note.endTime)
+  }
+  return { first, last }
+}
+
+function infoOf({ chart, hash, record, scoring }: Loaded, begin: number, end: number): ChartInfo {
+  return {
+    title: chart.title,
+    subtitle: plain(chart.subtitle),
+    course: chart.course,
+    level: chart.level,
+    difficulty: songInfo.difficultyOf(chart.course) ?? null,
+    hash,
+    replay: record !== undefined,
+    branches: chart.branches.length > 0,
+    begin,
+    end,
+    kiwami: scoring.kiwamiThreshold,
+    notes: chart.notes.map((note) => ({ kind: note.kind, time: note.time, end: note.endTime, hits: note.balloonHits, moji: note.moji })),
+  }
+}
+
+/** What stays of a seat while its play is opened again and again, and what is shown of that. */
+type SeatState = {
+  readonly seat: Seat
   readonly info: ChartInfo
-  private readonly loaded: Loaded
-  private readonly clocks: scroll.ScrollClockTimeline
-  private session: PlaySession
+  readonly loaded: Loaded
+  readonly clocks: scroll.ScrollClockTimeline
+  session: PlaySession
+  /** The first note that may still be drawn. */
+  drawFrom: number
+  whole: Result | null
+}
+
+/** A play as it is brought on: of one seat, or of two together. */
+type Play = { sessions: readonly PlaySession[]; advance(time: number): SeatJudged[] }
+
+export class Core {
+  /** The seats that play: 1P, or both. */
+  readonly seats: readonly Seat[]
+  private readonly states: readonly SeatState[]
+  /** The two seats' charts as they are played together; null for one seat. */
+  private readonly pair: Pair | null
+  private play: Play
   /** The route every branch is shown on; undefined judges the chart's conditions. */
   private route: BranchRoute | undefined
   private rate: number
   /** How many times as far apart the notes are drawn (the viewer's scroll speed). */
   private spread = 1
-  /** The first note that may still be drawn. */
-  private drawFrom = 0
-  /** When the last note is over. */
-  private readonly last: number
-  private whole: Result | null = null
-  /** The page's own play, while that is shown; `session` is its then. */
+  /** The page's own play, while that is shown; the seat's session is its then. */
   private guest: OutsidePlay | null = null
   /** The furthest the play was brought to. */
   private reached = -Infinity
 
-  private constructor({ text, course, side, read, replay, route = -1, rate = 1 }: Open) {
-    this.loaded = replay ? loadReplay(text, course, replay, side) : read ? loadRead(read) : load(text, course, side)
+  private constructor({ text, second, route = -1, rate = 1, ...first }: Open) {
     this.route = routeOf(route)
     this.rate = rate
-    this.session = this.reopened()
-    const chart = this.loaded.chart
-    this.clocks = new scroll.ScrollClockTimeline(chart)
-    let first = Infinity
-    let last = 0
-    for (const note of chart.notes) {
-      if (note.time < first) first = note.time
-      if (note.time > last) last = note.time
-      if (note.endTime > last) last = note.endTime
+    if (second) {
+      // Each seat its own side where the course has it, else the single one, else 1P's.
+      this.pair = pair(loadedOf(text, { ...first, side: first.side ?? 'p1' }), loadedOf(text, { ...second, side: second.side ?? 'p2' }))
+    } else {
+      this.pair = null
     }
-    this.last = last
-    this.info = {
-      title: chart.title,
-      subtitle: plain(chart.subtitle),
-      course: chart.course,
-      level: chart.level,
-      difficulty: songInfo.difficultyOf(chart.course) ?? null,
-      hash: this.loaded.hash,
-      replay: this.replay,
-      branches: chart.branches.length > 0,
-      begin: Number.isFinite(first) ? Math.min(first - LEAD_IN, 0) : 0,
-      end: last + END_AFTER,
-      kiwami: this.loaded.scoring.kiwamiThreshold,
-      notes: chart.notes.map((note) => ({ kind: note.kind, time: note.time, end: note.endTime, hits: note.balloonHits, moji: note.moji })),
-    }
+    const loaded: readonly Loaded[] = this.pair ? this.pair.seats : [loadedOf(text, first)]
+    const spans = loaded.map(({ chart }) => span(chart))
+    // A play begins with the seat whose notes come first, and is over when both seats' are.
+    const start = Math.min(...spans.map((seat) => seat.first))
+    const begin = Number.isFinite(start) ? Math.min(start - LEAD_IN, 0) : 0
+    const end = Math.max(...spans.map((seat) => seat.last)) + END_AFTER
+    this.play = this.opened(loaded)
+    this.states = loaded.map((seat, i) => ({
+      seat: i === 0 ? 1 : 2,
+      info: infoOf(seat, begin, end),
+      loaded: seat,
+      clocks: new scroll.ScrollClockTimeline(seat.chart),
+      session: this.play.sessions[i],
+      drawFrom: 0,
+      whole: null,
+    }))
+    this.seats = this.states.map(({ seat }) => seat)
     this.seek(-LEAD_IN)
   }
 
@@ -256,30 +372,53 @@ export class Core {
 
   dispose(): void {}
 
-  private get replay(): boolean {
-    return this.loaded.record !== undefined
+  private of(seat: Seat): SeatState {
+    const state = this.states[seat - 1]
+    if (!state) throw new RangeError(`There is no seat ${seat} in this play.`)
+    return state
   }
 
-  /** A recorded play is always judged by the chart's conditions. */
-  private reopened(): PlaySession {
-    return play(this.loaded, this.replay ? undefined : this.route, this.rate)
+  get info(): ChartInfo {
+    return this.of(1).info
+  }
+
+  infoOf(seat: Seat): ChartInfo {
+    return this.of(seat).info
+  }
+
+  /** The play from its start. A recorded one is always judged by the chart's conditions. */
+  private opened(loaded: readonly Loaded[]): Play {
+    if (this.pair) return playTogether(this.pair, this.route, this.rate)
+    const session = play(loaded[0], this.route, this.rate)
+    return { sessions: [session], advance: (time) => told(session.advance(time, !session.recorded)) }
+  }
+
+  private reopened(): Play {
+    return this.opened(this.states.map(({ loaded }) => loaded))
+  }
+
+  private put(play: Play): void {
+    this.play = play
+    this.states.forEach((state, i) => {
+      state.session = play.sessions[i]
+      state.drawFrom = 0
+    })
   }
 
   /** The play at a time, with everything before it judged and nothing shown of that. No longer the page's own play. */
   seek(time: number): void {
     this.guest = null
-    this.session = this.reopened()
-    this.session.advance(time, !this.replay)
-    this.session.presses.length = 0
-    this.drawFrom = 0
+    this.put(this.reopened())
+    this.play.advance(time)
+    for (const { session } of this.states) session.presses.length = 0
     this.reached = time
   }
 
-  /** The page's own play from here on, as far as it is. */
+  /** The page's own play from here on, as far as it is. It is of one seat: a play of two takes none. */
   show(play: OutsidePlay): void {
+    if (this.pair) throw new Error("A play for two seats cannot show the page's own play.")
     this.guest = play
-    this.session = play.session
-    this.drawFrom = 0
+    this.put({ sessions: [play.session], advance: (time) => told(play.advance(time)) })
   }
 
   get outside(): OutsidePlay | null {
@@ -291,24 +430,30 @@ export class Core {
     return this.guest?.reached ?? this.reached
   }
 
-  /** Whether the chart plays itself. */
+  /** Whether the chart plays itself (at the 1P seat). */
   get auto(): boolean {
-    return this.guest ? this.guest.auto : !this.replay
+    return this.autoOf(1)
+  }
+
+  autoOf(seat: Seat): boolean {
+    return this.guest ? this.guest.auto : !this.of(seat).session.recorded
   }
 
   /** What the page's own play will make heard from here on: nothing, unless it is left to itself. */
   rest(): Sound[] {
     const { guest } = this
-    return guest?.auto ? this.listen(guest.again(), guest.reached, true).heard : []
+    if (!guest?.auto) return []
+    const session = guest.again()
+    return this.listen({ sessions: [session], advance: (time) => told(session.advance(time, true)) }, guest.reached).heard
   }
 
-  /** What the play comes to as it stands. */
-  standing(): Result {
-    return this.resultOf(this.session, [])
+  /** What a seat's play comes to as it stands. */
+  standing(seat: Seat = 1): Result {
+    return this.resultOf(this.of(seat).session, [])
   }
 
   /**
-   * Another fixed route or playback rate; the play is then at `time` as if it had been played
+   * Another fixed route (of the seats that play themselves) or playback rate; the play is then at `time` as if it had been played
    * that way from the start.
    */
   retune(route: number, rate: number, time: number): void {
@@ -329,71 +474,102 @@ export class Core {
 
   /** Brings the play on to a time: what that judged, and the recorded presses made by then. */
   advance(time: number): Step {
-    const session = this.session
-    const judged = this.guest ? this.guest.advance(time) : session.advance(time, !this.replay)
+    const judged = this.play.advance(time).map((event) => this.toldOf(event))
     this.reached = Math.max(this.reached, time)
-    const step: Step = { judged: [], presses: [] }
-    for (const [ka, right] of session.presses) step.presses.push({ ka, right })
-    session.presses.length = 0
-    step.judged = this.told(judged)
-    return step
+    const presses: Press[] = []
+    for (const { seat, session } of this.states) {
+      for (const [ka, right] of session.presses) presses.push({ ka, right, seat })
+      session.presses.length = 0
+    }
+    return { judged, presses }
   }
 
-  /** What the play shown just judged, as the picture takes it. */
+  private toldOf({ seat: index, note, judgment, missed, exploded, offsetMs, popped }: SeatJudged): Judged {
+    const { seat, session } = this.states[index]
+    return { seat, note, judgment, missed, exploded, offsetMs: offsetMs ?? null, hits: session.longHits[note], popped }
+  }
+
+  /** What the page's own play just judged, as the picture takes it. */
   told(judged: readonly PlayJudged[]): Judged[] {
-    const { session } = this
-    return judged.map((event) => ({
-      note: event.note,
-      judgment: event.judgment,
-      missed: event.missed,
-      exploded: event.exploded,
-      offsetMs: event.offsetMs ?? null,
-      hits: session.longHits[event.note],
-    }))
+    return told(judged).map((event) => this.toldOf(event))
   }
 
-  frame(time: number): Frame {
-    const s = this.session
-    const chart = this.loaded.chart
+  /** The kusudama's ball that was hit last, whichever seat's lane it is of; null before any was. */
+  ball(time: number): Ball | null {
+    let last: Kusudama | null = null
+    for (const { session } of this.states) {
+      for (const note of session.kusudamaNotes) {
+        const ball = session.kusudamaOf(note)
+        if (ball?.lastAt !== undefined && ball.lastAt > (last?.lastAt ?? -Infinity)) last = ball
+      }
+    }
+    if (last?.firstAt === undefined || last.lastAt === undefined) return null
+    const { hits, required, firstAt, lastAt, brokenAt, brokenBy } = last
+    return {
+      hits,
+      required,
+      remaining: Math.max(0, required - hits),
+      firstAt,
+      lastAt,
+      brokenAt: brokenAt ?? null,
+      brokenBy: this.states.find(({ session }) => session === brokenBy)?.seat ?? null,
+      rolling: last.rolling(time),
+    }
+  }
+
+  frame(time: number, seat: Seat = 1): Frame {
+    const state = this.of(seat)
+    const { session: s, clocks } = state
+    const chart = s.chart
     const judgeX = JUDGE_X + s.judgeShift[0]
     const judgeY = JUDGE_Y + s.judgeShift[1]
     const travel = scroll.MEASURE_WIDTH * this.spread
     const bars: Bar[] = []
     for (const bar of chart.bars) {
       if (!bar.display || !s.isShown(bar)) continue
-      const [dx, dy] = scroll.distance(bar, time, this.clocks, travel)
+      const [dx, dy] = scroll.distance(bar, time, clocks, travel)
       const x = judgeX + dx
       if (x >= LANE_LEFT && x <= DESIGN_W) bars.push({ x, y: judgeY + dy, branch: bar.isBranchStart })
     }
     // Notes that are over (hit, or scrolled out) leave the front of the list for good.
     const notes = chart.notes
-    while (this.drawFrom < notes.length) {
-      const i = this.drawFrom
+    while (state.drawFrom < notes.length) {
+      const i = state.drawFrom
       const note = notes[i]
       const over = s.isShown(note) ? time > Math.max(note.endTime, note.time) + 2 || s.gone[i] : time > note.endTime
       if (!over) break
-      this.drawFrom += 1
+      state.drawFrom += 1
     }
     const shown: Shown[] = []
     const skipped = (this.guest?.from ?? -Infinity) - 1e-7
-    for (let i = notes.length - 1; i >= this.drawFrom; i--) {
+    for (let i = notes.length - 1; i >= state.drawFrom; i--) {
       const note = notes[i]
       const long = isLong(note)
       // What a play from the middle passed over is not there at all.
       if ((long ? note.endTime : note.time) < skipped) continue
       if (s.gone[i] || !s.isShown(note) || isAdlib(note) || !note.display || !scroll.appeared(note, time) || (long && time > note.endTime)) continue
-      const [dx, dy] = scroll.distance(note, time, this.clocks, travel)
+      const [dx, dy] = scroll.distance(note, time, clocks, travel)
       const x = judgeX + dx
       const y = judgeY + dy
       let tailX = x
       let tailY = y
       if (long) {
-        const [tx, ty] = scroll.tailDistance(note, time, this.clocks, travel)
+        const [tx, ty] = scroll.tailDistance(note, time, clocks, travel)
         tailX = judgeX + tx
         tailY = judgeY + ty
       }
       if (Math.min(x, tailX) > DESIGN_W + NOTE_SIZE || Math.max(x, tailX) < -NOTE_SIZE * 2) continue
-      shown.push({ index: i, x, y, tailX, tailY, hits: s.longHits[i] })
+      shown.push({
+        index: i,
+        x,
+        y,
+        tailX,
+        tailY,
+        hits: s.longHits[i],
+        hands: s.holdsHands(i),
+        missedMs: s.missedMs(i, time),
+        struck: (s.kusudamaOf(i)?.hits ?? 0) > 0,
+      })
     }
     return {
       score: s.score,
@@ -421,65 +597,69 @@ export class Core {
     }
   }
 
-  /** The chart's beat at a time on the route played (the game's PlaySession.BeatAt). */
-  beatAt(time: number): number {
-    return this.session.beatAt(time)
+  /** The chart's beat at a time on the route a seat plays (the game's PlaySession.BeatAt). */
+  beatAt(time: number, seat: Seat = 1): number {
+    return this.of(seat).session.beatAt(time)
   }
 
-  /** The times of the bar lines on the route shown, in order. */
-  measures(): number[] {
+  /** The times of the bar lines on the route a seat is shown, in order. */
+  measures(seat: Seat = 1): number[] {
+    const { session } = this.of(seat)
     const times: number[] = []
-    for (const bar of this.loaded.chart.bars) if (this.session.isShown(bar)) times.push(bar.time)
+    for (const bar of session.chart.bars) if (session.isShown(bar)) times.push(bar.time)
     times.sort((a, b) => a - b)
     return times.filter((time, i) => i === 0 || time !== times[i - 1])
   }
 
   /**
    * Everything the play will make heard, from its start to its end, in order. Found by playing
-   * it through once, which also leaves `result`. The play being shown is not touched.
+   * it through once, which also leaves each seat's `result`. The play being shown is not touched.
    */
   timeline(): Sound[] {
-    const session = play(this.loaded, this.replay ? undefined : this.route, this.rate)
-    let time = 0
-    for (const note of this.loaded.chart.notes) if (note.time < time) time = note.time
-    time -= LEAD_IN
-    session.advance(time, false)
+    const play = this.reopened()
+    const time = Math.min(0, ...this.states.map(({ loaded }) => span(loaded.chart).first)) - LEAD_IN
+    play.advance(time)
     // A recorded play's presses are heard when they were made.
-    const pressed = (this.loaded.record?.inputs ?? []).map(([ms, kind]): Sound => ({ time: ms / 1000, sound: kind === 0 || kind === 3 ? 1 : 0 }))
-    const { heard, gogos } = this.listen(session, time, !this.replay)
-    this.whole = this.resultOf(session, gogos)
+    const pressed = this.states.flatMap(({ seat, loaded }) =>
+      (loaded.record?.inputs ?? []).map(([ms, kind]): Sound => ({ time: ms / 1000, sound: kind === 0 || kind === 3 ? 1 : 0, seat })),
+    )
+    const { heard, gogos } = this.listen(play, time)
+    this.states.forEach((state, i) => {
+      state.whole = this.resultOf(play.sessions[i], gogos[i])
+    })
     return [...pressed, ...heard].sort((a, b) => a.time - b.time)
   }
 
-  /** Plays a session on from `time` to the end: what it makes heard, and its stretches of GOGO. */
-  private listen(session: PlaySession, time: number, auto: boolean): { heard: Sound[]; gogos: [number, number][] } {
-    const chart = this.loaded.chart
-    const end = this.last + END_AFTER
+  /** Plays on from `time` to the end: what that makes heard, and each seat's stretches of GOGO. */
+  private listen(play: Play, time: number): { heard: Sound[]; gogos: [number, number][][] } {
+    const { end } = this.info
     const heard: Sound[] = []
-    let combo = session.combo
-    const gogos: [number, number][] = []
-    let gogo = false
+    const { sessions } = play
+    const combos = sessions.map(({ combo }) => combo)
+    const gogos: [number, number][][] = sessions.map(() => [])
+    const on = sessions.map(() => false)
     while (time < end) {
       time += LISTEN_STEP
-      for (const event of session.advance(time, auto)) {
-        const note = chart.notes[event.note]
+      for (const event of play.advance(time)) {
+        const { seat, session } = this.states[event.seat]
+        const note = session.chart.notes[event.note]
         const roll = event.judgment === Judgment.Roll
         // The chart playing itself strikes a note on its time, and a long one as it goes.
-        if (auto && !event.missed) heard.push({ time: roll ? time : note.time, sound: isKa(note) ? 1 : 0 })
-        if (roll && isBalloon(note) && session.longHits[event.note] === note.balloonHits) {
-          heard.push({ time, sound: note.kind === NoteKind.Kusudama ? 3 : 2 })
+        if (!sessions[event.seat].recorded && !event.missed) heard.push({ time: roll ? time : note.time, sound: isKa(note) ? 1 : 0, seat })
+        if (event.popped) heard.push({ time, sound: note.kind === NoteKind.Kusudama ? 3 : 2, seat })
+      }
+      sessions.forEach((session, i) => {
+        session.presses.length = 0
+        if (session.gogo !== on[i]) {
+          on[i] = session.gogo
+          if (session.gogo) gogos[i].push([session.gogoStarted, end])
+          else if (gogos[i].length > 0) gogos[i][gogos[i].length - 1][1] = time
         }
-      }
-      session.presses.length = 0
-      if (session.gogo !== gogo) {
-        gogo = session.gogo
-        if (gogo) gogos.push([session.gogoStarted, end])
-        else if (gogos.length > 0) gogos[gogos.length - 1][1] = time
-      }
-      if (session.combo !== combo) {
-        combo = session.combo
-        if (combo === 50 || (combo > 0 && combo % 100 === 0)) heard.push({ time, sound: 1000 + combo })
-      }
+        if (session.combo !== combos[i]) {
+          combos[i] = session.combo
+          if (session.combo === 50 || (session.combo > 0 && session.combo % 100 === 0)) heard.push({ time, sound: 1000 + session.combo, seat: this.states[i].seat })
+        }
+      })
     }
     return { heard: heard.sort((a, b) => a.time - b.time), gogos }
   }
@@ -506,15 +686,15 @@ export class Core {
   }
 
   /**
-   * Every press of a recorded play, in the order recorded, in chart seconds and with the game's
+   * Every press of a seat's recorded play, in the order recorded, in chart seconds and with the game's
    * keys (0 left ka, 1 left don, 2 right don, 3 right ka); none when the chart plays itself.
    */
-  presses(): { time: number; key: number }[] {
-    return (this.loaded.record?.inputs ?? []).map(([ms, key]) => ({ time: ms / 1000, key }))
+  presses(seat: Seat = 1): { time: number; key: number }[] {
+    return (this.of(seat).loaded.record?.inputs ?? []).map(([ms, key]) => ({ time: ms / 1000, key }))
   }
 
-  /** What the whole play comes to; null before `timeline` has run. */
-  result(): Result | null {
-    return this.whole
+  /** What a seat's whole play comes to; null before `timeline` has run. */
+  result(seat: Seat = 1): Result | null {
+    return this.of(seat).whole
   }
 }
