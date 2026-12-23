@@ -20,3 +20,24 @@ pnpm build:person
 ```
 
 需要 `unzip` 和 ImageMagick；源文件（约 280 MB）下载到 `reference/out/makehuman/`，不进仓库。
+
+## 换成别的人物
+
+`createHands({ assets, person })` 的 `person`（用播放器时是 `player.setPerson`）是另一个人物模型的地址。取不到或用不了时，
+控制台有一条警告，仍由 `player.glb` 来打。模型要这样做：
+
+- 一个 glTF 2.0 的 `.glb`，贴图都在文件里（PNG、JPEG、WebP），不用 Draco、Meshopt、KTX2 压缩。
+- 单位是米，脚底在 y = 0，站在原点，面朝 −Z；手臂的静止姿势随意（T、A 都可以），手指伸直。
+- 有一副蒙皮的骨架，骨骼名和 `player.glb` 相同（MakeHuman 默认骨架的名字，`.` 写成 `_`）。必须有的：
+  `spine04`、`spine03`、`spine02`、`spine01`、`neck01`、`neck02`、`head`，以及左右各一套（`_L`、`_R`）
+  `upperarm01`、`upperarm02`、`lowerarm01`、`lowerarm02`、`wrist`、`metacarpal1`～`metacarpal4`、
+  `finger1-1`～`finger5-3`（1 是拇指）。`src/hands/person.ts` 的 `personBones` 就是这份名单。多出来的骨骼跟着上一级走。
+  文件里别的节点和网格不能和它们重名，否则 three.js 会给其中一个改名，就找不到骨骼了。
+- 这些骨骼静止时没有旋转和缩放，只有位移。Blender 导出的骨骼通常带旋转，要先去掉。
+
+另外可以有（没有也能用）：
+
+- 每根手指最后一节的 `extras.tail`：指尖相对这根骨骼的位置 `[x, y, z]`。没有就按前一节的长度估。
+- 场景的 `extras.away`：离鼓多远（米），没有就是 0.565；手臂短的人要站近一点。
+- 场景的 `extras.eyes`：眼睛离地多高（米）。同时把脖子以上的网格单独放进名叫 `head_mesh` 的节点，
+  玩家视角就从这双眼睛的位置看，不画头（影子还在）；否则玩家视角的位置和 `player.glb` 一样。

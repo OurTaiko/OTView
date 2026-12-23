@@ -203,8 +203,9 @@ export class Grip {
     const [thumb, ...fingers] = [1, 2, 3, 4, 5].map((n): Finger => {
       const bones = [1, 2, 3].map((joint) => bone(`finger${n}-${joint}`))
       const points = bones.map(at)
-      const [x, y, z] = bones[2].userData.tail as [number, number, number]
-      points.push(points[2].clone().add(new Vector3(x, y, z)))
+      // Where the last bone ends: said by the model, else as far on as a fingertip is.
+      const tail = bones[2].userData.tail as [number, number, number] | undefined
+      points.push(points[2].clone().add(tail ? new Vector3(...tail) : points[2].clone().sub(points[1]).multiplyScalar(0.8)))
       return { bones, points, skin: bones.map(flesh) }
     })
     this.bones = [thumb, ...fingers].flatMap(({ bones }) => bones)

@@ -83,11 +83,12 @@ export type PlayerOptions = {
    */
   don?: Don | null
   /**
-   * Makes the virtual hands (`createHands` of `otview/hands`): asked once, when a recorded play is
-   * first to be shown with them (setHands). They are the player's from then on, and go with it.
-   * Without it there are none. What it is given fetches a file along with the player's own.
+   * Makes the virtual hands (`createHands` of `otview/hands`): asked when a recorded play is
+   * first to be shown with them (setHands), and again for another person (setPerson). They are the
+   * player's from then on, and go with it. Without it there are none. What it is given fetches a
+   * file along with the player's own, and is the person who strikes; null is the package's own.
    */
-  hands?: (download: Download) => Promise<Hands>
+  hands?: (download: Download, person: RemoteFile | null) => Promise<Hands>
 }
 
 export type Chart = {
@@ -296,6 +297,9 @@ export class Player {
   private hands: HandsFigure | null = null
   /** The hands while they are made (and after); null until they are first wanted, or if that failed. */
   private handsMade: Promise<void> | null = null
+  /** Who is to strike, and a stop for the hands of whoever was before. */
+  private person: RemoteFile | null = null
+  private handsOf = new AbortController()
   private handsMode: HandsMode = 'off'
   private handsView: HandsView = 'player'
   private freeCamera = false
@@ -1103,6 +1107,24 @@ export class Player {
     this.placeHands()
   }
 
+  /**
+   * Who strikes in the virtual hands: the address of a model (the package's hands/README.md), or
+   * null for the package's own person. Whoever it is stays from chart to chart, as the Don does.
+   * Hands of another person are other hands: made again, at once where they are shown.
+   */
+  setPerson(person: RemoteFile | null): void {
+    if (this.destroyed) return
+    const who = (file: RemoteFile | null) => file && (file.sha256 ?? file.urls.join('\n'))
+    if (who(person) === who(this.person)) return
+    this.person = person
+    this.handsOf.abort()
+    this.handsOf = new AbortController()
+    this.handsMade = null
+    this.hands?.destroy()
+    this.hands = null
+    this.placeHands()
+  }
+
   /** Whether the hands' camera can be moved from its view's place (`moveCamera`). No longer: it goes back there. */
   setFreeCamera(on: boolean): void {
     if (on === this.freeCamera) return
@@ -1143,15 +1165,17 @@ export class Player {
 
   private async makeHands(): Promise<void> {
     if (!this.options.hands) return
+    const { signal } = this.handsOf
+    const download: Download = (file, options) => this.downloads.get(file, { ...options, signal })
     try {
-      const hands = await this.options.hands(this.downloads.get)
-      if (this.destroyed) return hands.dispose()
+      const hands = await this.options.hands(download, this.person)
+      if (this.destroyed || signal.aborted) return hands.dispose()
       this.hands = new HandsFigure(hands)
       this.handsLayer.addChild(this.hands.view)
       if (this.core) hands.play(this.core.presses())
       this.placeHands()
     } catch (error) {
-      if (!this.destroyed) console.warn('The virtual hands could not be loaded; the play goes on without them.', error)
+      if (!this.destroyed && !signal.aborted) console.warn('The virtual hands could not be loaded; the play goes on without them.', error)
     }
   }
 

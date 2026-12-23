@@ -250,10 +250,13 @@ player.amendPlay(() => {}) // 改这一局接下来怎么走（比如交给谱�
 ```ts
 const player = await Player.create(host, {
   assets, // 包里的 hands/ 也要放在它下面：<assets>hands/（约 1.1 MB）
-  hands: async () => (await import('otview/hands')).createHands({ assets }),
+  hands: async (download, person) => (await import('otview/hands')).createHands({ assets, download, person }),
 })
 player.setHands('corner', 'player') // 'off' | 'corner' | 'full'；视角 'player' | 'shoulder' | 'side' | 'cabinet'
 ```
+
+打鼓的人可以换：`player.setPerson({ urls, size, sha256 })` 给另一个人物模型的地址，`null` 换回包里自带的人；模型的要求见 [hands/README.md](hands/README.md)。
+和咚、名牌一样由页面单独设，换谱、换回放都不变；换了人，手元会重新做一次。
 
 给了 `hands`，打开回放时控制条上就有它的按钮，设置里有显示方式和视角（默认小窗、第一人称），`Controls` 会自己调 `setHands`。
 不给就没有，其余不变。做出来的手元归播放器，`player.destroy()` 会一起销毁。

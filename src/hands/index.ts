@@ -5,7 +5,7 @@
 //
 //   const player = await Player.create(host, {
 //     assets,
-//     hands: async (download) => (await import('otview/hands')).createHands({ assets, download }),
+//     hands: async (download, person) => (await import('otview/hands')).createHands({ assets, download, person }),
 //   })
 //
 // `assets` is where the package's `hands` folder is served, as `${assets}hands/`.
@@ -27,7 +27,7 @@ import {
   WebGLRenderer,
 } from 'three'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
-import { type Download, Downloads } from '../engine/downloads'
+import { type Download, Downloads, type RemoteFile } from '../engine/downloads'
 import type { CameraMove, HandPress, Hands, HandsView } from '../engine/hands'
 import { Cabinet, screenBox } from './cabinet'
 import { HandsCamera } from './camera'
@@ -41,12 +41,19 @@ export type HandsOptions = {
   assets: string
   /** What the player hands over to fetch the files with, so that they count in its progress. */
   download?: Download
+  /**
+   * The person who plays, a model built as the package's hands/README.md says; none is the
+   * package's own, who also plays where the model cannot be had or used.
+   */
+  person?: RemoteFile | null
+  /** Told that `person` could not be had or used, and why; without it the console is. */
+  onPersonFailed?: (error: unknown) => void
 }
 
 class ThreeHands implements Hands {
   readonly canvas: HTMLCanvasElement
   private readonly scene = new Scene()
-  private readonly camera = new HandsCamera()
+  private readonly camera: HandsCamera
   private readonly floor: Mesh<CircleGeometry, MeshStandardMaterial>
   private readonly sun: SpotLight
   private strokes: Strokes = [[], []]
@@ -59,6 +66,7 @@ class ThreeHands implements Hands {
     private readonly person: Person,
   ) {
     this.canvas = renderer.domElement
+    this.camera = new HandsCamera(person.eyes)
     const { scene } = this
     scene.background = new Color(0x28242e)
     scene.fog = new Fog(0x28242e, 4.4, 8.3)
@@ -120,6 +128,7 @@ class ThreeHands implements Hands {
   }
 
   draw(time: number, screen: HTMLCanvasElement | null): void {
+    this.person.headless = this.camera.inHead
     this.person.pose(this.strokes, time)
     this.cabinet.light(
       this.keys.map((times) => {
@@ -145,10 +154,19 @@ class ThreeHands implements Hands {
 }
 
 /** Fetches the person and the marks and builds the cabinet; rejects where there is no WebGL. */
-export async function createHands({ assets, download = new Downloads().get }: HandsOptions): Promise<Hands> {
+export async function createHands({ assets, download = new Downloads().get, person: own, onPersonFailed }: HandsOptions): Promise<Hands> {
   const file = (name: string) => download(`${assets}hands/${name}`)
   const picture = async (name: string) => createImageBitmap(new Blob([await file(name)]))
-  const [person, play, net] = await Promise.all([file('player.glb').then(Person.load), picture('play.png'), picture('net.png')])
+  const packaged = () => file('player.glb').then(Person.load)
+  const someone = own
+    ? download(own).then(Person.load).catch((error: unknown) => {
+        if (error instanceof DOMException && error.name === 'AbortError') throw error
+        if (onPersonFailed) onPersonFailed(error)
+        else console.warn("The person's own model could not be used; the package's plays instead.", error)
+        return packaged()
+      })
+    : packaged()
+  const [person, play, net] = await Promise.all([someone, picture('play.png'), picture('net.png')])
   const renderer = new WebGLRenderer({ antialias: true, powerPreference: 'high-performance', preserveDrawingBuffer: true })
   renderer.toneMapping = NeutralToneMapping
   renderer.toneMappingExposure = 1
