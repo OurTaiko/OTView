@@ -435,10 +435,15 @@ export class Lane {
         continue
       }
       const big = note.kind === Kind.BigRoll
-      // The body between head and tail; a roll with a vertical SCROLL is drawn level here.
+      // The body from the head to under the tail, and the tail: both turned toward it, the head upright.
+      const { towards, span, degrees } = rollTurn(shown.tailX - x, shown.tailY - y)
+      const turn = (degrees * Math.PI) / 180
+      const [dx, dy] = [towards * Math.cos(turn), towards * Math.sin(turn)]
       const body = atlas.strip(big ? 'RollBodyBig' : 'RollBodySmall')
-      if (body && shown.tailX > x) out.put(body, x, y - half, shown.tailX - x + ROLL_LAP, NOTE_SIZE)
-      this.sprite(atlas, big ? 'RollTailBig' : 'RollTailSmall', shown.tailX, shown.tailY - half)
+      const length = span + ROLL_LAP
+      if (body) out.turned(body, x + (dx * length) / 2, y + (dy * length) / 2, towards * length, NOTE_SIZE, degrees)
+      const tail = atlas.sprite(big ? 'RollTailBig' : 'RollTailSmall')
+      if (tail) out.turned(tail, shown.tailX + (dx * tail.width) / 2, shown.tailY + (dy * tail.width) / 2, towards * tail.width, NOTE_SIZE, degrees)
       this.sprite(atlas, head(big ? 'Note6' : 'Note5', big), x - half, y - half)
       text(note.moji, x, y, shown)
     }
