@@ -1,37 +1,49 @@
-// The drum's place and its face, and where the sticks strike it: shared by the cabinet, which
-// builds it, and the person, who plays it. Metres; +y up, the screen towards -z, the person at +z.
+// The two drums' places and their faces, and where the sticks strike them: shared by the cabinet,
+// which builds them, and the people, who play them. Metres; +y up, the screen towards -z, the
+// people at +z.
 
 import { Matrix4, Vector3 } from 'three'
+import type { Seat } from '../engine/seat'
 import { varied, type Reach, type Stroke } from './motion'
 
 /** How far the faces look up, and outward from each other, as the cabinet's drawings have them. */
 export const TILT = (35 * Math.PI) / 180
 const SPLAY = (10 * Math.PI) / 180
-/** The seats' drums beside the middle of the cabinet. */
-export const DRUM_X = 0.385
+/** How far the drums are beside the middle of the cabinet, and up. */
+const BESIDE = 0.385
+const HEIGHT = 1.025
 /** The skin's flat part, and out to where it turns down over the rim. */
 export const FACE_RADIUS = 0.212
 export const RIM_RADIUS = 0.232
 
-/** The turn about the upright of what faces a drum squarely: the left one's (-1) or the right one's (1). */
-export const turnOf = (side: number): number => side * SPLAY
-/** The centre of a face. */
-const centreOf = (side: number) => new Vector3(side * DRUM_X, 1.025, 0)
-/** From a face's own axes (x across, y along, z out) to the world. */
-export const faceOf = (side: number): Matrix4 =>
-  new Matrix4().makeRotationY(turnOf(side)).multiply(new Matrix4().makeRotationX(-TILT)).setPosition(centreOf(side))
+/** One of the drums: where it is and how it faces. Whoever plays it stands squarely before it. */
+export class Drum {
+  /** The turn about the upright of what faces it squarely. */
+  readonly turn: number
+  /** The middle of its face. */
+  readonly centre: Vector3
+  /** From its face's own axes to the world: right and up along the face, and out of it. */
+  readonly face: Matrix4
+  readonly across = new Vector3()
+  readonly along = new Vector3()
+  readonly out = new Vector3()
 
-/** The face that is played, the left one: its centre, right and up along it, and out of it. */
-export const centre = centreOf(-1)
-export const faceMatrix = faceOf(-1)
-export const across = new Vector3()
-export const along = new Vector3()
-export const out = new Vector3()
-faceMatrix.extractBasis(across, along, out)
+  /** `side`: of the cabinet, -1 the left and 1 the right. */
+  constructor(readonly side: -1 | 1) {
+    this.turn = side * SPLAY
+    this.centre = new Vector3(side * BESIDE, HEIGHT, 0)
+    this.face = new Matrix4().makeRotationY(this.turn).multiply(new Matrix4().makeRotationX(-TILT)).setPosition(this.centre)
+    this.face.extractBasis(this.across, this.along, this.out)
+  }
 
-/** A place before the played drum, by the drum's own right, up from the floor and out from under its face. */
-export const before = (right: number, up: number, away: number): Vector3 =>
-  new Vector3(right, 0, away).applyAxisAngle(new Vector3(0, 1, 0), turnOf(-1)).add(new Vector3(centre.x, up, centre.z))
+  /** A place before it, by its own right, up from the floor and out from under its face. */
+  before(right: number, up: number, away: number): Vector3 {
+    return new Vector3(right, 0, away).applyAxisAngle(new Vector3(0, 1, 0), this.turn).add(new Vector3(this.centre.x, up, this.centre.z))
+  }
+}
+
+/** Each seat's drum. */
+export const drums: Readonly<Record<Seat, Drum>> = { 1: new Drum(-1), 2: new Drum(1) }
 
 /** From the stick's tip to the middle of the hand, and to its other end. */
 export const GRIP = 0.262
@@ -79,12 +91,12 @@ const from = new Vector3()
 const to = new Vector3()
 const axis = new Vector3()
 
-/** The stick in the world for a hand's reach. */
-export function holdStick(reach: Reach, hand: number, pose: StickPose): StickPose {
+/** The stick in the world for a hand's reach over a drum. */
+export function holdStick(reach: Reach, hand: number, { face, across, along, out }: Drum, pose: StickPose): StickPose {
   const side = hand ? 1 : -1
   landing(reach.from ?? reach.to, hand, from)
   landing(reach.to ?? reach.from, hand, to)
-  pose.tip.lerpVectors(from, to, reach.across).applyMatrix4(faceMatrix)
+  pose.tip.lerpVectors(from, to, reach.across).applyMatrix4(face)
   // As it strikes.
   const yaw = side * mix(inward(reach.from ?? reach.to), inward(reach.to ?? reach.from), reach.across)
   const flat = Math.cos(STRIKE)

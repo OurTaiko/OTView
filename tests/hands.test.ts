@@ -1,9 +1,9 @@
 // The virtual hands' strokes (src/hands/motion.ts) and sticks (src/hands/drum.ts): every recorded hit is struck at its time, on
 // its surface, by its hand, and nothing depends on what was asked before.
 
-import { Matrix4 } from 'three'
+import { Vector3 } from 'three'
 import { describe, expect, it } from 'vitest'
-import { FACE_RADIUS, RIM_RADIUS, faceMatrix, holdStick, out, stickPose } from '../src/hands/drum'
+import { FACE_RADIUS, RIM_RADIUS, drums, holdStick, stickPose } from '../src/hands/drum'
 import { lastBefore, peakFor, reachAt, strokesOf, varied, type Press } from '../src/hands/motion'
 
 const press = (time: number, key: number): Press => ({ time, key })
@@ -161,13 +161,14 @@ describe('rolls', () => {
     const top = (from: number, to: number) => Math.max(...Array.from({ length: 99 }, (_, i) => reachAt(right, from + ((to - from) * (i + 1)) / 100).lift))
     const [, second, third, fourth] = right
     expect(top(third.time, fourth.time)).toBeLessThan(top(second.time, third.time) / 3)
-    const at = (time: number) => holdStick(reachAt(right, time), 1, stickPose()).tip
+    const at = (time: number) => holdStick(reachAt(right, time), 1, drums[1], stickPose()).tip
     expect(at(third.time).distanceTo(at(fourth.time))).toBeLessThan(1e-6)
   })
 })
 
-describe('the stick', () => {
-  const inFace = new Matrix4().copy(faceMatrix).invert()
+describe.each([1, 2] as const)('the stick at seat %i', (seat) => {
+  const drum = drums[seat]
+  const inFace = drum.face.clone().invert()
   // Every key, slow and fast, one hand and both.
   const presses = [0.4, 0.9, 1.0, 1.1, 1.17, 1.24, 1.6, 2.4, 2.47, 2.9].flatMap((time, i) => (i === 6 ? [press(time, 1), press(time, 2)] : [press(time, (i * 3 + 1) % 4)]))
   // And the three rolls, hand after hand.
@@ -180,7 +181,7 @@ describe('the stick', () => {
     let struck = 0
     strokes.forEach((hand, side) => {
       for (const stroke of hand) {
-        const { tip, direction } = holdStick(reachAt(hand, stroke.time), side, stickPose())
+        const { tip, direction } = holdStick(reachAt(hand, stroke.time), side, drum, stickPose())
         const at = tip.clone().applyMatrix4(inFace)
         expect(Math.sign(at.x)).toBe(side ? 1 : -1)
         expect(at.y).toBeGreaterThan(0)
@@ -188,7 +189,7 @@ describe('the stick', () => {
         if (stroke.rim) expect(far).toBeCloseTo(RIM_RADIUS, 4)
         else expect(far).toBeLessThan(FACE_RADIUS * 0.7)
         expect(Math.abs(at.z)).toBeLessThan(0.01)
-        expect(Math.asin(-direction.dot(out))).toBeCloseTo((26 * Math.PI) / 180, 4)
+        expect(Math.asin(-direction.dot(drum.out))).toBeCloseTo((26 * Math.PI) / 180, 4)
         struck++
       }
     })
@@ -198,7 +199,7 @@ describe('the stick', () => {
   it('points up the face, out to the rim, and opens outward as it is raised', () => {
     /** Degrees in from straight up the face, as the player looks down on it. */
     const inward = (hand: number, time: number) => {
-      const { direction } = holdStick(reachAt(strokes[hand], time), hand, stickPose())
+      const { direction } = holdStick(reachAt(strokes[hand], time), hand, drum, stickPose())
       const { x, y } = direction.clone().transformDirection(inFace)
       return (Math.atan2(hand ? -x : x, y) * 180) / Math.PI
     }
@@ -216,10 +217,20 @@ describe('the stick', () => {
   it('never goes through the drum on its way', () => {
     strokes.forEach((hand, side) => {
       for (let time = 0; time < 5.5; time += 1 / 480) {
-        const { tip, grip } = holdStick(reachAt(hand, time), side, stickPose())
+        const { tip, grip } = holdStick(reachAt(hand, time), side, drum, stickPose())
         expect(tip.applyMatrix4(inFace).z).toBeGreaterThan(-0.001)
         expect(grip.applyMatrix4(inFace).z).toBeGreaterThan(0.1)
       }
     })
+  })
+  it('strikes the drum on its side of the cabinet, the right hand on the right', () => {
+    const middle = (hand: number) => {
+      const struck = strokes[hand].map(({ time }) => holdStick(reachAt(strokes[hand], time), hand, drum, stickPose()).tip)
+      return struck.reduce((sum, tip) => sum.add(tip), new Vector3()).divideScalar(struck.length)
+    }
+    const [left, right] = [middle(0), middle(1)]
+    for (const at of [left, right]) expect(at.distanceTo(drum.centre)).toBeLessThan(RIM_RADIUS)
+    expect(Math.sign(drum.centre.x)).toBe(seat === 1 ? -1 : 1)
+    expect(right.x).toBeGreaterThan(left.x)
   })
 })

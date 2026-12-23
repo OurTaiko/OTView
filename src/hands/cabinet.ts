@@ -33,6 +33,7 @@ import {
   Vector3,
 } from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import type { Seat } from '../engine/seat'
 import {
   cardArt,
   chestArt,
@@ -55,7 +56,7 @@ import {
   type CutOut,
   type Marks,
 } from './art'
-import { DRUM_X, FACE_RADIUS, RIM_RADIUS, STICK_LENGTH, STICK_RADIUS, TILT, centre, faceMatrix, faceOf, landing, turnOf } from './drum'
+import { FACE_RADIUS, RIM_RADIUS, STICK_LENGTH, STICK_RADIUS, TILT, drums, landing, type Drum } from './drum'
 import { along, extrude, laid, mirrored, ribbon, sheet, slab, solid, type Point } from './shapes'
 
 const CHEST_TOP = 0.6
@@ -104,12 +105,13 @@ type At = readonly [number, number, number]
 
 export class Cabinet {
   readonly view = new Group()
-  /** Struck places of the left drum by the game's key: left ka, left don, right don, right ka. */
-  private readonly lit: Lit[] = []
+  /** The struck places of each played drum by the game's key: left ka, left don, right don, right ka. */
+  private readonly lit: Lit[][] = []
+  /** What the sticks in the right drum's pocket are made of. */
+  private readonly waiting: Material[] = []
   private readonly lamps: MeshStandardMaterial
   private readonly screen: MeshBasicMaterial
   private picture: CanvasTexture | null = null
-  private readonly skin = new Group()
   private readonly owned = new Set<{ dispose(): void }>()
   private readonly white = this.paint(0xf1ede5, 0.45)
   private readonly red = this.paint(0xc92f22, 0.32)
@@ -117,7 +119,8 @@ export class Cabinet {
   private readonly gold = this.paint(0xd9a63a, 0.35, 0.5)
   private readonly steel = this.paint(0x9a9ca2, 0.35, 0.8)
 
-  constructor(marks: Marks) {
+  /** `seats`: whose drums are played, and light up. */
+  constructor(marks: Marks, seats: readonly Seat[]) {
     const lamp = this.own(lampArt())
     this.lamps = this.own(new MeshStandardMaterial({ map: lamp, emissiveMap: lamp, emissive: 0xffffff, emissiveIntensity: 0.62, roughness: 0.5, side: DoubleSide }))
     // Dark until the lane's picture comes.
@@ -126,14 +129,13 @@ export class Cabinet {
     this.desk(marks)
     this.housing()
     this.boards(marks)
-    const drums = this.drumParts()
-    for (const side of [-1, 1]) {
-      this.pocket(side)
-      this.drum(side, drums)
+    const parts = this.drumParts()
+    for (const drum of [drums[1], drums[2]]) {
+      this.pocket(drum.side)
+      this.drum(drum, parts)
     }
     this.join()
-    this.glows((thing) => this.own(thing))
-    this.view.add(this.skin)
+    for (const seat of seats) this.glows(drums[seat])
   }
 
   private own<T extends { dispose(): void }>(thing: T): T {
@@ -346,7 +348,7 @@ export class Cabinet {
     }
   }
 
-  /** The pocket the sticks wait in, hung over the chest's edge. The left player has theirs in hand. */
+  /** The pocket the sticks wait in, hung over the chest's edge. Whoever plays has theirs in hand. */
   private pocket(side: number): void {
     const x = 0.395
     // It hangs square to the edge, which runs askew there. From here on, z is out from the edge.
@@ -380,6 +382,7 @@ export class Cabinet {
     this.add(new TorusGeometry(0.044, 0.004, 8, 32), hem, [0, foot + 0.215, z], pocket).rotation.x = Math.PI / 2
     if (side < 0) return
     const [wood, grip, cord] = [this.paint(0xdcae6c, 0.55), this.paint(0x2743b8, 0.5), this.paint(0x9a5a2c, 0.8)]
+    this.waiting.push(wood, grip, cord)
     for (const [i, dx] of [-0.0145, 0.0145].entries()) {
       const stick = new Group()
       this.add(new CylinderGeometry(STICK_RADIUS, STICK_RADIUS, STICK_LENGTH, 14), grip, [0, 0, 0], stick)
@@ -415,7 +418,7 @@ export class Cabinet {
     // The cradle: the drum lies in its upper edge, which is the cut through the barrel where its
     // back stands. Its foot and shoulders are carved.
     const at = -0.02
-    const lift = centre.y + at * Math.tan(TILT) - CHEST_TOP
+    const lift = drums[1].centre.y + at * Math.tan(TILT) - CHEST_TOP
     const bed = (x: number) => lift - (BELLY / Math.cos(TILT)) * Math.sqrt(1 - (x / BELLY) ** 2) - 0.003
     const half: Point[] = []
     for (let i = 0; i <= 12; i++) half.push([(i / 12) * 0.186, bed((i / 12) * 0.186)])
@@ -449,10 +452,10 @@ export class Cabinet {
     }
   }
 
-  private drum(side: number, parts: ReturnType<Cabinet['drumParts']>): void {
+  private drum({ face: faces, centre, turn: turned }: Drum, parts: ReturnType<Cabinet['drumParts']>): void {
     const { iron, carved, worked, raise } = parts
     const drum = new Group()
-    drum.applyMatrix4(new Matrix4().multiplyMatrices(faceOf(side), new Matrix4().makeRotationX(Math.PI / 2)))
+    drum.applyMatrix4(new Matrix4().multiplyMatrices(faces, new Matrix4().makeRotationX(Math.PI / 2)))
     this.add(parts.face, parts.hide, [0, 0, 0], drum).rotation.x = -Math.PI / 2
     this.add(parts.rim, parts.leather, [0, 0, 0], drum)
     this.add(parts.barrel, parts.wood, [0, 0, 0], drum)
@@ -486,8 +489,8 @@ export class Cabinet {
 
     // What it lies on is turned as it is.
     const bench = new Group()
-    bench.position.x = side * DRUM_X
-    bench.rotation.y = turnOf(side)
+    bench.position.x = centre.x
+    bench.rotation.y = turned
     const cradle = new Group()
     cradle.position.set(0, CHEST_TOP + 0.007, parts.at)
     this.add(parts.cradle, carved, [0, 0, 0.006], cradle)
@@ -515,26 +518,30 @@ export class Cabinet {
     this.add(solid([[-0.25, rest], [-0.3, 0.688], [-0.332, 0.729], [-0.371, 0.7], [-0.371, rest]], 0.17, 0.003), this.dark, [0, 0, 0], bench)
   }
 
-  /** The light on the struck places: spots on the skin, arcs along the rim. */
-  private glows(own: <T extends { dispose(): void }>(thing: T) => T): void {
-    this.skin.applyMatrix4(faceMatrix)
-    const spot = own(glowArt())
+  /** The light on a drum's struck places: spots on the skin, arcs along the rim. */
+  private glows({ face }: Drum): void {
+    const skin = new Group()
+    skin.applyMatrix4(face)
+    this.view.add(skin)
+    const lit: Lit[] = []
+    this.lit.push(lit)
+    const spot = this.own(glowArt())
     const at = new Vector3()
     for (const key of [0, 1, 2, 3]) {
       const hand = key >= 2 ? 1 : 0
       const rim = key === 0 || key === 3
-      const material = own(
+      const material = this.own(
         new MeshBasicMaterial({ color: rim ? 0x2f9dff : 0xff3a1c, map: rim ? null : spot, transparent: true, opacity: 0, depthWrite: false, toneMapped: false }),
       )
       material.visible = false
       // The rim's arc is the upper quarter of its side.
       const middle = hand ? Math.PI / 4 : (Math.PI * 3) / 4
-      const mesh = new Mesh(own(rim ? new RingGeometry(FACE_RADIUS - 0.012, RIM_RADIUS + 0.012, 40, 1, middle - 0.62, 1.24) : new PlaneGeometry(0.24, 0.24)), material)
+      const mesh = new Mesh(this.own(rim ? new RingGeometry(FACE_RADIUS - 0.012, RIM_RADIUS + 0.012, 40, 1, middle - 0.62, 1.24) : new PlaneGeometry(0.24, 0.24)), material)
       if (!rim) mesh.position.copy(landing({ rim, n: 0, arm: 1 }, hand, at)).setZ(0)
       mesh.position.z = 0.0025
       mesh.renderOrder = 2
-      this.skin.add(mesh)
-      this.lit.push({ material, strength: rim ? 0.95 : 0.85 })
+      skin.add(mesh)
+      lit.push({ material, strength: rim ? 0.95 : 0.85 })
     }
   }
 
@@ -556,18 +563,25 @@ export class Cabinet {
     this.picture.needsUpdate = true
   }
 
-  /** `since`: the seconds since each key was last pressed, by the game's numbers. */
-  light(since: readonly number[]): void {
+  /** Whether the right drum's sticks wait in their pocket: nobody has them in hand. */
+  set sticksWait(on: boolean) {
+    for (const material of this.waiting) material.visible = on
+  }
+
+  /** `since`: for each played drum, the seconds since each key was last pressed, by the game's numbers. */
+  light(since: readonly (readonly number[])[]): void {
     let red = 0
     let blue = 0
-    since.forEach((seconds, key) => {
-      const left = seconds >= 0 && seconds < GLOW ? (1 - seconds / GLOW) ** 1.5 : 0
-      const { material, strength } = this.lit[key]
-      material.visible = left > 0
-      material.opacity = left * strength
-      if (key === 0 || key === 3) blue = Math.max(blue, left)
-      else red = Math.max(red, left)
-    })
+    this.lit.forEach((lit, drum) =>
+      lit.forEach(({ material, strength }, key) => {
+        const seconds = since[drum][key]
+        const left = seconds >= 0 && seconds < GLOW ? (1 - seconds / GLOW) ** 1.5 : 0
+        material.visible = left > 0
+        material.opacity = left * strength
+        if (key === 0 || key === 3) blue = Math.max(blue, left)
+        else red = Math.max(red, left)
+      }),
+    )
     // The lamps beside the screen take on the colour too, faintly.
     this.lamps.emissive.copy(WHITE).lerp(RED, red * 0.6).lerp(BLUE, blue * 0.6)
   }
@@ -612,7 +626,5 @@ const WHITE = new Color(0xffffff)
 const RED = new Color(0xff5a3a)
 const BLUE = new Color(0x58b4ff)
 
-/** The middle of the left drum's face. */
-export const drumCentre = centre
 /** Where the screen's picture is. */
 export const screenBox = new Box3().setFromCenterAndSize(new Vector3(0, SCREEN.y, SCREEN.z), new Vector3(SCREEN.width, SCREEN.height, 0))
