@@ -128,7 +128,7 @@ class ThreeHands implements Hands {
   }
 
   draw(time: number, screen: HTMLCanvasElement | null): void {
-    this.person.headless = this.camera.inHead
+    this.person.seenByThemselves = this.camera.inHead
     this.person.pose(this.strokes, time)
     this.cabinet.light(
       this.keys.map((times) => {

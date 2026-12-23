@@ -24,7 +24,7 @@ function place(name: string): Vector3 {
 }
 
 /** The least that is a person: the bones, and a mesh with a little skin around each. */
-function doll({ without = [], heads = false, extras = {} }: { without?: string[]; heads?: boolean; extras?: object } = {}): Group {
+function doll({ without = [], extras = {} }: { without?: string[]; extras?: object } = {}): Group {
   const model = new Group()
   model.userData = extras
   const bones = personBones.filter((name) => !without.includes(name)).map((name) => {
@@ -53,20 +53,14 @@ function doll({ without = [], heads = false, extras = {} }: { without?: string[]
   model.add(root)
   model.updateMatrixWorld(true)
   const skeleton = new Skeleton(bones)
-  const mesh = (name: string) => {
-    const points = bones.flatMap((bone) => [[0, 0.008, 0], [0, -0.008, 0], [0, 0, 0.008]].map(([x, y, z]) => place(bone.name).add(new Vector3(x, y, z))))
-    const geometry = new BufferGeometry()
-    geometry.setAttribute('position', new Float32BufferAttribute(points.flatMap((p) => p.toArray()), 3))
-    geometry.setAttribute('skinIndex', new Uint16BufferAttribute(points.flatMap((_, i) => [Math.floor(i / 3), 0, 0, 0]), 4))
-    geometry.setAttribute('skinWeight', new Float32BufferAttribute(points.flatMap(() => [1, 0, 0, 0]), 4))
-    const skinned = new SkinnedMesh(geometry, new MeshStandardMaterial())
-    skinned.name = name
-    skinned.bind(skeleton)
-    model.add(skinned)
-    return skinned
-  }
-  mesh('body')
-  if (heads) mesh('head_mesh')
+  const points = bones.flatMap((bone) => [[0, 0.008, 0], [0, -0.008, 0], [0, 0, 0.008]].map(([x, y, z]) => place(bone.name).add(new Vector3(x, y, z))))
+  const geometry = new BufferGeometry()
+  geometry.setAttribute('position', new Float32BufferAttribute(points.flatMap((p) => p.toArray()), 3))
+  geometry.setAttribute('skinIndex', new Uint16BufferAttribute(points.flatMap((_, i) => [Math.floor(i / 3), 0, 0, 0]), 4))
+  geometry.setAttribute('skinWeight', new Float32BufferAttribute(points.flatMap(() => [1, 0, 0, 0]), 4))
+  const skinned = new SkinnedMesh(geometry, new MeshStandardMaterial())
+  skinned.bind(skeleton)
+  model.add(skinned)
   return model
 }
 
@@ -87,22 +81,49 @@ describe("someone else's model", () => {
     expect(() => new Person(turned)).toThrow(/wrist_L.* are turned at rest/)
   })
 
-  it('stands where it says, and is looked from only where its head can be left out', () => {
-    expect(new Person(doll({ extras: { away: 0.45, eyes: 1.2 } })).eyes).toBeNull()
-    const person = new Person(doll({ heads: true, extras: { away: 0.45, eyes: 1.2 } }))
-    expect(person.eyes).toEqual({ up: 1.2, away: 0.45 })
-    const head = person.view.getObjectByName('head_mesh') as SkinnedMesh<BufferGeometry, MeshStandardMaterial>
-    person.headless = true
-    expect(head.material.colorWrite).toBe(false)
-    expect(head.castShadow).toBe(true)
-    person.headless = false
-    expect(head.material.colorWrite).toBe(true)
+  it('stands and is looked from where it says', () => {
+    expect(new Person(doll({ extras: { away: 0.45, eyes: 1.2 } })).eyes).toEqual({ up: 1.2, away: 0.45 })
   })
 
-  it('is seen without its head only from there', () => {
+  it('sees its own hands alone, which fade out before the elbows, and the shadow of all of it', () => {
+    const person = new Person(doll())
+    const meshes: SkinnedMesh<BufferGeometry, MeshStandardMaterial>[] = []
+    person.view.traverse((part) => {
+      if (part instanceof SkinnedMesh) meshes.push(part as SkinnedMesh<BufferGeometry, MeshStandardMaterial>)
+    })
+    /** How much is seen of the skin of each bone that has any in sight. */
+    const seen = () => {
+      const most = new Map<string, number>()
+      for (const { visible, material, geometry, skeleton } of meshes) {
+        if (!visible || !material.colorWrite) continue
+        const { skinIndex, position, color } = geometry.attributes
+        for (let i = 0; i < (geometry.index?.count ?? position.count); i++) {
+          const vertex = geometry.index?.getX(i) ?? i
+          const { name } = skeleton.bones[skinIndex.getX(vertex)]
+          most.set(name, Math.max(most.get(name) ?? 0, material.vertexColors ? color.getW(vertex) : 1))
+        }
+      }
+      return most
+    }
+    const casting = () => meshes.filter((mesh) => mesh.visible && mesh.castShadow)
+    const whole = seen()
+    const shadow = casting()
+    expect([...whole.keys()].sort()).toEqual([...personBones].sort())
+
+    person.seenByThemselves = true
+    const own = seen()
+    expect([...own.keys()].sort()).toEqual(personBones.filter((name) => /^(lowerarm02|wrist|metacarpal|finger)/.test(name)).sort())
+    for (const [name, much] of own) expect(much, name).toBe(1)
+    expect(casting()).toEqual(shadow)
+
+    person.seenByThemselves = false
+    expect(seen()).toEqual(whole)
+    person.dispose()
+  })
+
+  it('sees itself so only from where its head is', () => {
     const camera = new HandsCamera({ up: 1.2, away: 0.45 })
     expect(camera.camera.position.y).toBeCloseTo(1.46, 9)
-    expect(camera.camera.near).toBe(0.05)
     expect(camera.inHead).toBe(true)
     camera.move({ up: 0.5 })
     expect(camera.inHead).toBe(false)

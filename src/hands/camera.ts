@@ -5,8 +5,7 @@ import { Frustum, MathUtils, Matrix4, PerspectiveCamera, Vector3, type Box3 } fr
 import type { CameraMove, HandsView } from '../engine/hands'
 import { before } from './drum'
 
-/** `near`: nothing closer than this is drawn. */
-type Shot = { from: [number, number, number]; to: [number, number, number]; fov: number; near?: number }
+type Shot = { from: [number, number, number]; to: [number, number, number]; fov: number }
 
 /** From where the player's eyes are: up, and away from the drum. */
 const eyes = (up: number, away: number) => before(0, up, away).toArray()
@@ -17,10 +16,10 @@ const cabinet: Shot = { from: [1.72, 1.76, 2.84], to: [-0.08, 1.15, -0.12], fov:
  * and close on the drum, for a small picture beside the lane itself.
  */
 const shots: Record<HandsView, { whole: Shot; close: Shot }> = {
-  // From the player's eyes. The camera is where the head is, which `near` leaves out.
+  // From the player's eyes. The camera is where the head is, so only the arms are then seen (`inHead`).
   player: {
-    whole: { from: eyes(1.66, 0.62), to: before(0.08, 1.13, -0.22).toArray(), fov: 62, near: 0.42 },
-    close: { from: eyes(1.72, 0.46), to: before(0, 1.03, 0.07).toArray(), fov: 43, near: 0.42 },
+    whole: { from: eyes(1.66, 0.62), to: before(0.08, 1.13, -0.22).toArray(), fov: 62 },
+    close: { from: eyes(1.72, 0.46), to: before(0, 1.03, 0.07).toArray(), fov: 43 },
   },
   shoulder: {
     whole: { from: [0.3, 1.92, 1.12], to: [-0.17, 1.14, -0.25], fov: 47 },
@@ -33,8 +32,9 @@ const shots: Record<HandsView, { whole: Shot; close: Shot }> = {
   cabinet: { whole: cabinet, close: cabinet },
 }
 
+/** Nothing closer than this is drawn. */
 const NEAR = 0.05
-/** From a person's own eyes, whose head can be left out: a little over them and behind, to see the hands and the drum. */
+/** From a person's own eyes: a little over them and behind, to see the hands and the drum. */
 const OVER_EYES = { up: 0.26, away: 0.1 }
 /** This far from a view's place the camera is out of the head it may have begun in. */
 const OUT_OF_HEAD = 0.3
@@ -50,7 +50,7 @@ export class HandsCamera {
   private view: HandsView = 'player'
   private shot = shots.player.whole
 
-  /** `own`: where the person's eyes are, if they can be looked from without the head in the way. */
+  /** `own`: where the person's eyes are, if their model says. */
   constructor(private readonly own: { up: number; away: number } | null = null) {
     // Turned about the upright first, so that it never leans to a side.
     this.camera.rotation.order = 'YXZ'
@@ -61,12 +61,12 @@ export class HandsCamera {
   setView(view: HandsView, close: boolean): void {
     this.view = view
     this.shot = shots[view][close ? 'close' : 'whole']
-    if (this.own && view === 'player') this.shot = { ...this.shot, from: eyes(this.own.up + OVER_EYES.up, this.own.away + OVER_EYES.away), near: NEAR }
+    if (this.own && view === 'player') this.shot = { ...this.shot, from: eyes(this.own.up + OVER_EYES.up, this.own.away + OVER_EYES.away) }
     this.camera.position.set(...this.shot.from)
     this.aim()
   }
 
-  /** Whether it is where the person's head is, which is then not to be seen. */
+  /** Whether it is where the person's head is, and sees what they would of themselves. */
   get inHead(): boolean {
     return this.view === 'player' && this.camera.position.distanceTo(new Vector3(...this.shot.from)) < OUT_OF_HEAD
   }
@@ -107,9 +107,7 @@ export class HandsCamera {
   }
 
   private update(): void {
-    const { camera, shot } = this
-    camera.near = this.inHead ? (shot.near ?? NEAR) : NEAR
-    camera.updateProjectionMatrix()
-    camera.updateMatrixWorld(true)
+    this.camera.updateProjectionMatrix()
+    this.camera.updateMatrixWorld(true)
   }
 }

@@ -19,6 +19,7 @@ import {
   Vector3,
 } from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { armsOf } from './arms'
 import { Grip, skinOf } from './grip'
 import { GRIP, STICK_LENGTH, STICK_RADIUS, before, holdStick, stickPose, turnOf, type StickPose } from './drum'
 import { reachAt, type Reach, type Strokes } from './motion'
@@ -177,12 +178,14 @@ function bonesOf(model: Object3D): Map<string, Bone> {
 export class Person {
   readonly view = new Group()
   /**
-   * Where the eyes are, up from the floor and away from the drum: of a model that says so (`eyes`,
-   * its scene's extras) and has its head as meshes of its own, which can be left out to look from there.
+   * Where the eyes are, up from the floor and away from the drum, of a model that says so (`eyes`,
+   * its scene's extras).
    */
   readonly eyes: { up: number; away: number } | null
-  /** The meshes of what is above the neck, as they are worn and as only their shadow is seen. */
-  private readonly head: { mesh: Mesh; worn: Material; bare: Material }[] = []
+  /** The model's meshes, as they are worn and as only their shadow is seen. */
+  private readonly body: { mesh: Mesh; worn: Material; bare: Material }[] = []
+  /** What the person sees of it, in its place. */
+  private readonly own: Mesh[] = []
   private readonly arms: [Arm, Arm]
   private readonly spine: Bone[]
   private readonly neck: Bone[]
@@ -190,20 +193,25 @@ export class Person {
   constructor(model: Object3D) {
     model.updateMatrixWorld(true)
     const bones = bonesOf(model)
+    const skin = skinOf(model)
     model.traverse((part) => {
       if (!(part instanceof Mesh)) return
       part.castShadow = part.receiveShadow = true
       // The bones move it out of the box it was measured in.
       part.frustumCulled = false
-      // (A mesh of several materials comes as a group of meshes, of the mesh's name.)
-      if (part instanceof SkinnedMesh && [part.name, part.parent?.name].some((name) => name === 'head_mesh')) {
-        const worn = part.material as Material
-        this.head.push({ mesh: part, worn, bare: Object.assign(worn.clone(), { colorWrite: false, depthWrite: false }) })
-      }
+      const worn = part.material as Material
+      this.body.push({ mesh: part, worn, bare: Object.assign(worn.clone(), { colorWrite: false, depthWrite: false }) })
     })
+    const arms = ['L', 'R'].map((side) => ({ elbow: bones.get(`lowerarm01_${side}`) as Bone, wrist: bones.get(`wrist_${side}`) as Bone }))
+    for (const { mesh } of this.body) {
+      const own = mesh instanceof SkinnedMesh ? armsOf(mesh, arms) : null
+      if (!own) continue
+      own.castShadow = own.visible = false
+      mesh.parent?.add(own)
+      this.own.push(own)
+    }
     const { away = AWAY, eyes } = model.userData as { away?: number; eyes?: number }
-    this.eyes = eyes !== undefined && this.head.length ? { up: eyes, away } : null
-    const skin = skinOf(model)
+    this.eyes = eyes === undefined ? null : { up: eyes, away }
     this.arms = [new Arm(bones, skin, 0), new Arm(bones, skin, 1)]
     this.spine = SPINE.map((name) => bones.get(name) as Bone)
     this.neck = NECK.map((name) => bones.get(name) as Bone)
@@ -219,9 +227,10 @@ export class Person {
     return new Person(scene)
   }
 
-  /** Leaves out the head for whoever looks from inside it; its shadow stays. */
-  set headless(on: boolean) {
-    for (const { mesh, worn, bare } of this.head) mesh.material = on ? bare : worn
+  /** As the person sees themselves: their arms, and the shadow of all of them. */
+  set seenByThemselves(on: boolean) {
+    for (const { mesh, worn, bare } of this.body) mesh.material = on ? bare : worn
+    for (const mesh of this.own) mesh.visible = on
   }
 
   /** The person at a time. */
@@ -242,8 +251,8 @@ export class Person {
 
   dispose(): void {
     for (const arm of this.arms) arm.dispose()
-    this.headless = false
-    for (const { bare } of this.head) bare.dispose()
+    this.seenByThemselves = false
+    for (const { bare } of this.body) bare.dispose()
     this.view.traverse((part) => {
       if (!(part instanceof Mesh)) return
       part.geometry.dispose()
