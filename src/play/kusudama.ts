@@ -63,7 +63,7 @@ export class Kusudama {
     if (this.broken || required <= 0 || this.hits < required) return false
     this.brokenAt = time
     this.brokenBy = by
-    for (const { session, note } of this.members) session.endKusudama(note)
+    for (const { session, note } of this.members) session.endKusudama(note, time)
     return true
   }
 }

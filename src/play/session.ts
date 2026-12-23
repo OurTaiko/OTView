@@ -308,11 +308,12 @@ export class PlaySession {
     this.kusudamas[note] = ball
   }
 
-  /** The ball broke: the member still in play is done (a route not played stays as it is). */
-  endKusudama(note: number): void {
+  /** The ball broke at a time: the member still in play is done (a route not played stays as it is). */
+  endKusudama(note: number, time: number): void {
     if (!this.isPending(note)) return
     this.resolvedNotes[note] = true
-    this.gone[note] = true
+    // Past its tail it had only ended, whether this seat was brought on to there yet or not.
+    this.gone[note] = time <= this.chart.notes[note].endTime
   }
 
   /** The other seat's play, and which of its partner notes are at the time of each of this one's. */
