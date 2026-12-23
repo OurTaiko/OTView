@@ -78,15 +78,15 @@ describe('the free camera', () => {
     expect(hands.camera.fov).toBe(10)
   })
 
-  it('draws what is close once it has left the head', () => {
+  it('is in the head until it has left it, whichever way it looks', () => {
     const hands = new HandsCamera()
-    const inHead = hands.camera.near
+    expect(hands.inHead).toBe(true)
     hands.move({ yaw: 1 })
-    expect(hands.camera.near).toBe(inHead)
+    expect(hands.inHead).toBe(true)
     hands.move({ forward: 0.4 })
-    expect(hands.camera.near).toBeLessThan(0.1)
+    expect(hands.inHead).toBe(false)
     hands.move({ forward: -0.4 })
-    expect(hands.camera.near).toBe(inHead)
+    expect(hands.inHead).toBe(true)
   })
 })
 
