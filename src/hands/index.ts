@@ -16,25 +16,21 @@ import {
   Color,
   DirectionalLight,
   Fog,
-  Frustum,
-  Matrix4,
   Mesh,
   MeshStandardMaterial,
   NeutralToneMapping,
   PCFShadowMap,
   PMREMGenerator,
-  PerspectiveCamera,
   PointLight,
   Scene,
   SpotLight,
-  Vector3,
   WebGLRenderer,
 } from 'three'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import { type Download, Downloads } from '../engine/downloads'
-import type { HandPress, Hands, HandsView } from '../engine/hands'
-import { Cabinet, screenCentre } from './cabinet'
-import { before } from './drum'
+import type { CameraMove, HandPress, Hands, HandsView } from '../engine/hands'
+import { Cabinet, screenBox } from './cabinet'
+import { HandsCamera } from './camera'
 import { lastBefore, strokesOf, type Strokes } from './motion'
 import { Person } from './person'
 
@@ -47,39 +43,10 @@ export type HandsOptions = {
   download?: Download
 }
 
-/** `near`: nothing closer than this is drawn. */
-type Shot = { from: [number, number, number]; to: [number, number, number]; fov: number; near?: number }
-
-/** From where the player's eyes are: up, and away from the drum. */
-const eyes = (up: number, away: number) => before(0, up, away).toArray()
-
-const cabinet: Shot = { from: [1.72, 1.76, 2.84], to: [-0.08, 1.15, -0.12], fov: 42 }
-/**
- * Where the camera stands for each view, and what it looks at: with the cabinet's screen in sight,
- * and close on the drum, for a small picture beside the lane itself.
- */
-const shots: Record<HandsView, { whole: Shot; close: Shot }> = {
-  // From the player's eyes. The camera is where the head is, which `near` leaves out.
-  player: {
-    whole: { from: eyes(1.66, 0.62), to: before(0.08, 1.13, -0.22).toArray(), fov: 62, near: 0.42 },
-    close: { from: eyes(1.72, 0.46), to: before(0, 1.03, 0.07).toArray(), fov: 43, near: 0.42 },
-  },
-  shoulder: {
-    whole: { from: [0.3, 1.92, 1.12], to: [-0.17, 1.14, -0.25], fov: 47 },
-    close: { from: [0.2, 1.62, 0.72], to: [-0.29, 1.03, 0.06], fov: 40 },
-  },
-  side: {
-    whole: { from: [-1.42, 1.32, 0.42], to: [-0.3, 1.04, 0.14], fov: 40 },
-    close: { from: [-1.3, 1.28, 0.3], to: [-0.3, 1.05, 0.14], fov: 36 },
-  },
-  cabinet: { whole: cabinet, close: cabinet },
-}
-
 class ThreeHands implements Hands {
   readonly canvas: HTMLCanvasElement
   private readonly scene = new Scene()
-  private readonly camera = new PerspectiveCamera(50, 16 / 9, 0.05, 20)
-  private readonly frustum = new Frustum()
+  private readonly camera = new HandsCamera()
   private readonly floor: Mesh<CircleGeometry, MeshStandardMaterial>
   private readonly sun: SpotLight
   private strokes: Strokes = [[], []]
@@ -120,9 +87,8 @@ class ThreeHands implements Hands {
     fill.position.set(2, 1.6, 1.4)
     // What the screen and the bars throw forward.
     const glow = new PointLight(0xffc9a0, 0.5, 2.4, 1.8)
-    glow.position.set(0, 1.4, screenCentre.z + 0.22)
+    glow.position.set(0, 1.4, screenBox.max.z + 0.22)
     scene.add(this.floor, this.sun, this.sun.target, fill, glow, new AmbientLight(0xffffff, 0.35), cabinet.view, person.view)
-    this.setView('player', false)
   }
 
   play(presses: readonly HandPress[]): void {
@@ -133,25 +99,24 @@ class ThreeHands implements Hands {
   }
 
   setView(view: HandsView, close: boolean): void {
-    const { from, to, fov, near = 0.05 } = shots[view][close ? 'close' : 'whole']
-    this.camera.position.set(...from)
-    this.camera.lookAt(...to)
-    this.camera.fov = fov
-    this.camera.near = near
-    this.camera.updateProjectionMatrix()
-    this.camera.updateMatrixWorld(true)
+    this.camera.setView(view, close)
+  }
+
+  moveCamera(by: CameraMove): void {
+    this.camera.move(by)
+  }
+
+  aimCamera(): void {
+    this.camera.aim()
   }
 
   get showsScreen(): boolean {
-    this.frustum.setFromProjectionMatrix(new Matrix4().multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse))
-    // Its lower edge is what comes into sight first.
-    return [-0.35, 0, 0.35].some((x) => this.frustum.containsPoint(new Vector3(x, screenCentre.y - 0.19, screenCentre.z)))
+    return this.camera.sees(screenBox)
   }
 
   resize(width: number, height: number): void {
     this.renderer.setSize(width, height, false)
-    this.camera.aspect = width / height
-    this.camera.updateProjectionMatrix()
+    this.camera.setAspect(width / height)
   }
 
   draw(time: number, screen: HTMLCanvasElement | null): void {
@@ -163,7 +128,7 @@ class ThreeHands implements Hands {
       }),
     )
     this.cabinet.show(screen)
-    this.renderer.render(this.scene, this.camera)
+    this.renderer.render(this.scene, this.camera.camera)
   }
 
   dispose(): void {

@@ -5,6 +5,7 @@
 // (art.ts).
 
 import {
+  Box3,
   type BufferGeometry,
   BoxGeometry,
   CanvasTexture,
@@ -613,4 +614,5 @@ const BLUE = new Color(0x58b4ff)
 
 /** The middle of the left drum's face. */
 export const drumCentre = centre
-export const screenCentre = new Vector3(0, SCREEN.y, SCREEN.z)
+/** Where the screen's picture is. */
+export const screenBox = new Box3().setFromCenterAndSize(new Vector3(0, SCREEN.y, SCREEN.z), new Vector3(SCREEN.width, SCREEN.height, 0))

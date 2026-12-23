@@ -20,6 +20,12 @@ export type HandsView = (typeof handsViews)[number]
 /** Not shown, in the picture's corner, or the whole picture. */
 export type HandsMode = 'off' | 'corner' | 'full'
 
+/**
+ * How the camera is moved from where it is, by its own directions: metres forward and to the right,
+ * and straight up whichever way it looks, radians to the left (`yaw`) and up (`pitch`), and degrees more of the view (`zoom`).
+ */
+export type CameraMove = { forward?: number; right?: number; up?: number; yaw?: number; pitch?: number; zoom?: number }
+
 export interface Hands {
   /** What was drawn; it must keep its picture until it is read as a texture. */
   readonly canvas: HTMLCanvasElement
@@ -27,6 +33,10 @@ export interface Hands {
   play(presses: readonly HandPress[]): void
   /** `close`: near the drum, for a small picture beside the lane; else with the cabinet's screen in sight where that can be. */
   setView(view: HandsView, close: boolean): void
+  /** Moves the camera from where it is; `setView` puts it back. Left out where the camera only has its views. */
+  moveCamera?(by: CameraMove): void
+  /** Turns the camera the way its view looks again, and as wide, from where it stands. */
+  aimCamera?(): void
   /** Whether the cabinet's screen is in sight, and `draw` should be given the lane's picture for it. */
   readonly showsScreen: boolean
   resize(width: number, height: number): void
@@ -48,6 +58,7 @@ export class HandsFigure {
   private readonly frameLine = new Graphics()
   private readonly cut = new Graphics()
   private mode: HandsMode = 'off'
+  private seen: HandsView = 'player'
   private size: [number, number] = [0, 0]
 
   constructor(readonly hands: Hands) {
@@ -62,12 +73,20 @@ export class HandsFigure {
   }
 
   setMode(mode: HandsMode, view: HandsView = 'player'): void {
+    // A camera that was moved stays where it is until it is to stand elsewhere.
+    const moves = mode !== this.mode || view !== this.seen
     this.mode = mode
-    this.hands.setView(view, mode === 'corner')
+    this.seen = view
+    if (moves) this.resetCamera()
     this.view.visible = mode !== 'off'
     const corner = mode === 'corner'
     this.sprite.mask = corner ? this.cut : null
     this.cut.visible = this.frameLine.visible = corner
+  }
+
+  /** The camera goes back to its view's own place. */
+  resetCamera(): void {
+    this.hands.setView(this.seen, this.mode === 'corner')
   }
 
   /** Whether nothing of the lane's own picture is seen. */

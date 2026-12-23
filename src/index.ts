@@ -30,6 +30,7 @@ import './ui/style.css'
 
 export { Player, handsViews, lyricExtensions, nameplateFrame } from './engine/player'
 export type {
+  CameraMove,
   Chart,
   ChartBackdrop,
   ChartFiles,

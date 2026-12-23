@@ -15,6 +15,19 @@ const HOLD_MS = 450
 const IDLE_MS = 2600
 /** Two taps of a finger this close together are one double tap. */
 const DOUBLE_TAP_MS = 300
+/** The free camera's speed, in metres a second, and how much Shift and C change it. */
+const CAMERA_SPEED = 1.8
+const CAMERA_FAST = 3
+const CAMERA_SLOW = 0.3
+/** The keys held to move it. None is used with Ctrl or Cmd: those are the browser's (Ctrl+W closes the page). */
+const CAMERA_KEYS = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyE', 'KeyQ', 'KeyC', 'ShiftLeft', 'ShiftRight']
+/** What a drag of one CSS pixel turns it by, in radians, and widens its view by, in degrees. */
+const CAMERA_TURN = 0.005
+const CAMERA_ZOOM = 0.15
+/** R twice this close together puts it back where its view is from. */
+const CAMERA_HOME_MS = 500
+/** How long its keys are shown over the picture. */
+const CAMERA_HINT_MS = 6000
 /** A player smaller than this (CSS pixels) has no room for its menus: they open over the page. */
 const ROOM = { width: 480, height: 360 }
 
@@ -33,6 +46,8 @@ export type Settings = {
   /** How a recorded play's virtual hands are shown, and from where. */
   hands: HandsMode
   handsView: HandsView
+  /** The mouse and the keys move the hands' camera. */
+  freeCamera: boolean
   stats: boolean
   autoplay: boolean
   guideSeen: boolean
@@ -62,6 +77,7 @@ const defaults: Settings = {
   don: true,
   hands: 'corner',
   handsView: 'player',
+  freeCamera: false,
   stats: false,
   autoplay: false,
   guideSeen: false,
@@ -214,6 +230,13 @@ export class Controls {
   /** What is about the hands: shown for a recorded play. */
   private handsFields: HTMLElement[] = []
   private readonly handsSelect = el('select')
+  /** The free camera's keys that are down, and when they last moved it. */
+  private readonly cameraKeys = new Set<string>()
+  private cameraMoved = 0
+  /** When R last turned it back. */
+  private cameraAimed = -Infinity
+  /** Its keys have been shown since it was turned on. */
+  private cameraTold: boolean
   private readonly fontSelect = el('select')
   private readonly fontNote = el('small')
   /** The system's families, once the browser has said them. */
@@ -231,6 +254,7 @@ export class Controls {
     private readonly options: ControlsOptions = {},
   ) {
     this.settings = readSettings()
+    this.cameraTold = this.settings.freeCamera
     root.classList.add('otp', 'otp-loading')
     root.classList.toggle('otp-touch', matchMedia('(pointer: coarse)').matches)
     root.tabIndex = 0
@@ -319,6 +343,11 @@ export class Controls {
         if (dialog === this.exporter && this.exportStop) event.preventDefault()
       })
     }
+    // The settings say the free camera's keys, but have to close before they are used.
+    this.panel.addEventListener('close', () => {
+      if (this.cameraFree && !this.cameraTold) this.flash(w.freeCameraHint, CAMERA_HINT_MS)
+      this.cameraTold = this.cameraFree
+    })
     for (const popup of [this.menu, this.panel]) {
       const close = button(el('button', 'otp-close'), icons.close, w.close)
       close.addEventListener('click', () => popup.close())
@@ -353,7 +382,7 @@ export class Controls {
       Object.assign(input, { type: 'range', min: String(min), max: String(max), step: String(step), value: String(value) })
       return input
     }
-    const toggle = (key: 'hitSounds' | 'stage' | 'don' | 'stats' | 'autoplay', label: string) => {
+    const toggle = (key: 'hitSounds' | 'stage' | 'don' | 'stats' | 'autoplay' | 'freeCamera', label: string, hint = '') => {
       const input = el('input', 'otp-switch')
       input.type = 'checkbox'
       input.checked = s[key]
@@ -362,7 +391,7 @@ export class Controls {
         s[key] = input.checked
         this.apply()
       })
-      return field(label, input)
+      return field(label, input, hint)
     }
 
     const spreadOut = el('output', '', s.spread.toFixed(1))
@@ -460,6 +489,12 @@ export class Controls {
       s.handsView,
       (view) => (s.handsView = view as HandsView),
     )
+    // It takes a mouse: a finger's gestures stay what they are.
+    if (matchMedia('(any-pointer: fine)').matches) {
+      const row = toggle('freeCamera', w.freeCamera, w.freeCameraHint)
+      row.hidden = true
+      this.handsFields.push(row)
+    }
     toggle('stats', w.stats)
     toggle('autoplay', w.autoplay)
     const help = el('button', 'otp-link', w.help)
@@ -756,6 +791,7 @@ export class Controls {
           [w.guideBar, w.guideBarDo],
           [w.guideFull, w.guideFullDo],
           [w.guideVolume, w.guideVolumeDo],
+          ...(this.player?.state.hands ? [[w.guideCamera, w.freeCameraHint]] : []),
         ]
     this.guideList.replaceChildren(...lines.flatMap(([what, does]) => [el('dt', '', what), el('dd', '', does)]))
     this.open(this.guide)
@@ -831,11 +867,12 @@ export class Controls {
     this.note.textContent = text
   }
 
-  private flash(text: string, hold = false): void {
+  /** A word at the picture's top, for so many milliseconds; Infinity until the next one or until it is taken away. */
+  private flash(text: string, shown = 900): void {
     this.toast.textContent = text
     this.toast.classList.add('on')
     window.clearTimeout(this.toastTimer)
-    if (!hold) this.toastTimer = window.setTimeout(() => this.toast.classList.remove('on'), 900)
+    if (shown < Infinity) this.toastTimer = window.setTimeout(() => this.toast.classList.remove('on'), shown)
   }
 
   /** The settings as they stand go to the player, and are kept. */
@@ -856,6 +893,31 @@ export class Controls {
     player.setVisible('stage', s.stage)
     player.setVisible('don', s.don)
     player.setHands(s.hands, s.handsView)
+    player.setFreeCamera(s.freeCamera)
+  }
+
+  /** The hands are shown, and their camera is the mouse's and the keys' to move. */
+  private get cameraFree(): boolean {
+    return this.settings.freeCamera && this.settings.hands !== 'off' && (this.player?.state.hands ?? false)
+  }
+
+  /** Moves the free camera by the keys that are down. */
+  private flyCamera(player: Player, now: number): void {
+    // (a page that was away for a while does not jump)
+    const seconds = Math.min((now - this.cameraMoved) / 1000, 0.05)
+    this.cameraMoved = now
+    const keys = this.cameraKeys
+    if (keys.size === 0) return
+    if (!this.cameraFree) return keys.clear()
+    const forward = Number(keys.has('KeyW')) - Number(keys.has('KeyS'))
+    const right = Number(keys.has('KeyD')) - Number(keys.has('KeyA'))
+    const up = Number(keys.has('KeyE')) - Number(keys.has('KeyQ'))
+    const ways = Math.hypot(forward, right, up)
+    if (ways === 0) return
+    const fast = keys.has('ShiftLeft') || keys.has('ShiftRight')
+    const speed = CAMERA_SPEED * (fast ? CAMERA_FAST : keys.has('KeyC') ? CAMERA_SLOW : 1)
+    const step = (speed * seconds) / ways
+    player.moveCamera({ forward: forward * step, right: right * step, up: up * step })
   }
 
   private setVolume(volume: number): void {
@@ -1037,10 +1099,11 @@ export class Controls {
   }
 
   /** What changes every frame: the bar and the time, written straight into the page. */
-  private readonly frame = (): void => {
+  private readonly frame = (now: number): void => {
     this.raf = requestAnimationFrame(this.frame)
     const player = this.player
     if (!player) return
+    this.flyCamera(player, now)
     this.showDownloads(player)
     const [begin, end] = [player.begin, player.end]
     const time = player.time
@@ -1096,7 +1159,7 @@ export class Controls {
     if (on && this.heldFrom === null && player.state.playing) {
       this.heldFrom = player.state.rate
       player.setRate(2)
-      this.flash(this.words.twice, true)
+      this.flash(this.words.twice, Infinity)
     } else if (!on && this.heldFrom !== null) {
       player.setRate(this.heldFrom)
       this.heldFrom = null
@@ -1191,10 +1254,13 @@ export class Controls {
    * The picture: a drag or the wheel seeks, a hold is 2×. A click plays and pauses, twice is
    * fullscreen. A finger's tap shows and hides the controls instead, as there is no pointer to
    * wake them with; twice seeks at the sides, and plays and pauses in the middle.
+   * With the free camera a mouse's drag turns it, and the right button's widens its view; the rest stays.
    */
   private listenPicture(): void {
     const shield = this.shield
-    type Down = { x: number; time: number; id: number; wasPlaying: boolean; wasIdle: boolean; closes: boolean }
+    /** Where the free camera's drag last was. */
+    type Point = { x: number; y: number }
+    type Down = { x: number; time: number; id: number; wasPlaying: boolean; wasIdle: boolean; closes: boolean; camera: Point | null; button: number }
     let down: Down | null = null
     let tappedAt = -Infinity
     /** Where along the picture's width the pointer is. */
@@ -1224,7 +1290,8 @@ export class Controls {
     shield.addEventListener('pointerdown', (event) => {
       const player = this.player
       // (one finger at a time)
-      if (!player || event.button !== 0 || down) return
+      const camera = this.cameraFree && event.pointerType !== 'touch'
+      if (!player || down || !(event.button === 0 || (camera && event.button === 2))) return
       capture(shield, event)
       down = {
         x: along(event),
@@ -1233,8 +1300,12 @@ export class Controls {
         wasPlaying: player.state.playing,
         wasIdle: this.root.classList.contains('otp-idle'),
         closes: this.menu.open || this.panel.open,
+        camera: camera ? { x: event.clientX, y: event.clientY } : null,
+        button: event.button,
       }
       dragging = held = false
+      // (a hand that rests before it turns the camera is not a hold)
+      if (camera) return
       holdTimer = window.setTimeout(() => {
         if (!down || dragging) return
         held = true
@@ -1244,6 +1315,14 @@ export class Controls {
     shield.addEventListener('pointermove', (event) => {
       const player = this.player
       if (!down || !player || event.pointerId !== down.id || held) return
+      if (down.camera) {
+        const [x, y] = [event.clientX - down.camera.x, event.clientY - down.camera.y]
+        if (!dragging && Math.hypot(x, y) < 4) return
+        dragging = true
+        down.camera = { x: event.clientX, y: event.clientY }
+        player.moveCamera(down.button === 0 ? { yaw: -x * CAMERA_TURN, pitch: -y * CAMERA_TURN } : { zoom: y * CAMERA_ZOOM })
+        return
+      }
       const moved = along(event) - down.x
       if (!dragging && Math.abs(moved) < 10) return
       if (!dragging) {
@@ -1256,7 +1335,7 @@ export class Controls {
       const to = down.time + (moved / shield.clientWidth) * DRAG_SPAN
       player.scrub(to)
       this.place((Math.min(Math.max(to, player.begin), player.end) - player.begin) / (player.end - player.begin))
-      this.flash(clockText(player.time), true)
+      this.flash(clockText(player.time), Infinity)
     })
     const up = (event: PointerEvent) => {
       const player = this.player
@@ -1265,6 +1344,7 @@ export class Controls {
       const was = down
       down = null
       this.root.classList.remove('otp-moving')
+      if (was.camera && (dragging || was.button !== 0)) return
       if (held) this.hold(false)
       else if (dragging) {
         this.scrubbing = false
@@ -1300,7 +1380,7 @@ export class Controls {
           player.pause()
         }
         player.scrub(player.time + delta * 0.01)
-        this.flash(clockText(player.time), true)
+        this.flash(clockText(player.time), Infinity)
         window.clearTimeout(this.resumeAfterWheel)
         this.resumeAfterWheel = window.setTimeout(() => {
           this.resumeAfterWheel = 0
@@ -1320,9 +1400,12 @@ export class Controls {
     window.addEventListener('keydown', (event) => {
       const player = this.player
       const target = event.target as HTMLElement
+      // While Cmd is down macOS does not say that a letter comes up: the camera would never stop.
+      if (event.metaKey || event.ctrlKey || event.altKey) this.cameraKeys.clear()
       if (!player || event.metaKey || event.ctrlKey || event.altKey || !this.hears(target)) return
       if (typing(target) && event.key !== 'Escape') return
       if (this.guide.open) return
+      if (this.cameraFree && this.cameraKey(player, event)) return
       let used = true
       switch (event.key) {
         case ' ':
@@ -1385,6 +1468,7 @@ export class Controls {
     window.addEventListener(
       'keyup',
       (event) => {
+        this.cameraKeys.delete(event.code)
         if (event.key !== 'ArrowRight') return
         // (a hold that began in the player ends wherever the key comes up)
         const held = rightHeld
@@ -1401,8 +1485,25 @@ export class Controls {
         window.clearTimeout(rightTimer)
         if (rightHeld) this.hold(false)
         rightHeld = false
+        this.cameraKeys.clear()
       },
       outside,
     )
+  }
+
+  /** A key of the free camera's went down: whether it was one. */
+  private cameraKey(player: Player, event: KeyboardEvent): boolean {
+    if (event.code === 'KeyR') {
+      // (held down it repeats: that is one press)
+      if (!event.repeat) {
+        const twice = event.timeStamp - this.cameraAimed < CAMERA_HOME_MS
+        this.cameraAimed = twice ? -Infinity : event.timeStamp
+        if (twice) player.resetCamera()
+        else player.aimCamera()
+      }
+    } else if (CAMERA_KEYS.includes(event.code)) this.cameraKeys.add(event.code)
+    else return false
+    event.preventDefault()
+    return true
   }
 }
