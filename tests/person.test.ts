@@ -1,7 +1,7 @@
 // The person who plays (src/hands/person.ts) as someone else's model: what one has to have, and
 // what one may say of itself.
 
-import { Bone, BufferGeometry, Float32BufferAttribute, Group, MeshStandardMaterial, Skeleton, SkinnedMesh, Uint16BufferAttribute, Vector3 } from 'three'
+import { Bone, BufferGeometry, Float32BufferAttribute, Group, MeshStandardMaterial, Quaternion, Skeleton, SkinnedMesh, Uint16BufferAttribute, Vector3 } from 'three'
 import { clone } from 'three/addons/utils/SkeletonUtils.js'
 import { describe, expect, it } from 'vitest'
 import { HandsCamera } from '../src/hands/camera'
@@ -105,6 +105,25 @@ describe("someone else's model", () => {
       expect(at('wrist_R').sub(at('wrist_L')).dot(drum.across)).toBeGreaterThan(0.05)
       person.dispose()
     }
+  })
+
+  it('bends its elbows the right way, whichever way arms that are all but straight at rest bend', () => {
+    const strokes = strokesOf([{ time: 1, key: 1 }, { time: 1.5, key: 2 }])
+    /** How the forearms are turned with the elbows at rest so far off the line from shoulder to wrist. */
+    const turned = (up: number, forward: number) => {
+      const model = doll()
+      for (const side of ['L', 'R']) {
+        ;(model.getObjectByName(`lowerarm01_${side}`) as Bone).position.add(new Vector3(0, up, -forward))
+        ;(model.getObjectByName(`lowerarm02_${side}`) as Bone).position.sub(new Vector3(0, up, -forward))
+      }
+      const person = new Person(model, drums[1])
+      person.pose(strokes, 1.2)
+      person.view.updateMatrixWorld(true)
+      return ['L', 'R'].map((side) => (person.view.getObjectByName(`lowerarm01_${side}`) as Bone).getWorldQuaternion(new Quaternion()))
+    }
+    const straight = turned(0, 0)
+    for (const [up, forward] of [[0.01, 0], [-0.01, 0], [0, 0.01], [0, -0.01]])
+      turned(up, forward).forEach((turn, nth) => expect(turn.angleTo(straight[nth])).toBeLessThan(0.2))
   })
 
   it('can be two people, who each play their own and see their own hands', () => {

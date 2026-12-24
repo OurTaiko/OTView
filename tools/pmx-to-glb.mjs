@@ -10,6 +10,9 @@
 //   --blend A,B        materials with soft edges, such as brows and lashes: blended, not cut out
 //   --forearm A,B      beginnings of the names, after 左 or 右, of the bones that go with the
 //                      forearm: a cuff that the model's physics move, which there are none of here
+//   --hang A:N,B       beginnings of the names, after 左 or 右, of the bones of cloth that hangs and
+//                      swings, and how many degrees each bends from the one before; without a
+//                      number, as far as the model's own physics let it
 //   --glow N           how much of its color a material gives off itself; 0.3 unless given, as the
 //                      light at the cabinet is dim for a model drawn to be seen without any
 //
@@ -18,7 +21,8 @@
 //
 // The bones get the names the player knows (`personBones`, src/hands/person.ts) and have no
 // rotation at rest. A bone of the model that has no counterpart (hair, skirt) goes with the nearest
-// bone above it that has. Expressions, physics, sphere maps and toon shading are left behind.
+// bone above it that has, unless it is said to hang. Expressions, the rest of the physics, sphere
+// maps and toon shading are left behind.
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -34,12 +38,13 @@ const { values: options, positionals } = parseArgs({
     drop: { type: 'string', default: '' },
     blend: { type: 'string', default: '' },
     forearm: { type: 'string', default: '' },
+    hang: { type: 'string', default: '' },
     glow: { type: 'string', default: '0.3' },
   },
 })
 const [source, out] = positionals
 if (!source || !out || !options.copyright) {
-  console.error('usage: node tools/pmx-to-glb.mjs model.pmx person.glb --copyright TEXT [--scale N] [--away N] [--drop A,B] [--blend A,B] [--forearm A,B] [--glow N]')
+  console.error('usage: node tools/pmx-to-glb.mjs model.pmx person.glb --copyright TEXT [--scale N] [--away N] [--drop A,B] [--blend A,B] [--forearm A,B] [--hang A:N,B] [--glow N]')
   process.exit(1)
 }
 const number = (name) => {
@@ -130,6 +135,8 @@ for (const [side, mark] of [['左', '_L'], ['右', '_R']]) {
   becomes(side + '腕', upper[0])
   // The bones that share out the twist of an arm lie along it: each goes with the half it is on.
   for (const twist of ['腕捩', '腕捩1', '腕捩2', '腕捩3']) becomes(side + twist, upper[1])
+  // A sleeve of its own hangs on a second arm, that inverse kinematics keep along the arm but untwisted.
+  for (const sleeve of ['腕+', '腕IK先']) becomes(side + sleeve, upper[0])
   becomes(side + 'ひじ', lower[0])
   becomes(side + '手捩1', lower[0])
   becomes(side + '手捩2', [lower[0], 0.55], [lower[1], 0.45])
@@ -154,13 +161,31 @@ for (const [side, mark] of [['左', '_L'], ['右', '_R']]) {
     })
   })
 }
-if (missing.size) throw new Error(`the model has no bone ${[...missing].join(', ')}`)
-
-const jointOf = new Map(bones.map(({ name }, index) => [name, index]))
+// Cloth that hangs keeps its bones, under the bone that the one they hang from has become.
+const hanging = []
 const sharesOf = (index) => {
   for (let up = index; up >= 0; up = model.bones[up].parent) if (shares.has(up)) return shares.get(up)
   return [['root', 1]]
 }
+const mostOf = (index) => sharesOf(index).reduce((most, share) => (share[1] > most[1] ? share : most))[0]
+const cloths = names('hang').map((cloth) => cloth.split(':'))
+const bodyOf = new Map(model.bodies.flatMap((body, index) => (body.moves ? [[body.bone, index]] : [])))
+model.bones.forEach(({ name, parent, position }, index) => {
+  const cloth = cloths.find(([start]) => ['左', '右', ''].some((side) => name.startsWith(side + start)))
+  const body = bodyOf.get(index)
+  if (!cloth || body === undefined) return
+  const under = mostOf(parent)
+  // Two bones in one place are one.
+  if (hanging.some((other) => other.name === under) && Math.hypot(...minus(place(position), place(model.bones[parent].position))) < 1e-4) return becomes(name, under)
+  const { shape, size } = model.bodies[body]
+  const held = model.joints.find(({ between }) => between[1] === body && model.bodies[between[0]]?.bone === parent)
+  bone(name, under, place(position))
+  becomes(name, name)
+  hanging.push({ name, index: body, thick: (shape === 1 ? Math.min(...size) : size[0]) * scale, bend: cloth[1] === undefined ? (held?.bend ?? 0) : (Number(cloth[1]) * Math.PI) / 180 })
+})
+if (missing.size) throw new Error(`the model has no bone ${[...missing].join(', ')}`)
+
+const jointOf = new Map(bones.map(({ name }, index) => [name, index]))
 /** The four bones that move a vertex most, and their weights in 255ths. */
 const skinOf = ({ joints, weights }) => {
   const sums = new Map()
@@ -177,6 +202,11 @@ const skinOf = ({ joints, weights }) => {
 }
 
 // ---- the file ----
+
+const drop = new Set(names('drop'))
+const blend = new Set(names('blend'))
+for (const name of [...drop, ...blend])
+  if (!model.materials.some((material) => material.name === name)) throw new Error(`the model has no material ${name}`)
 
 const chunks = []
 let length = 0
@@ -227,6 +257,59 @@ gltf.scenes[0].nodes.push(gltf.nodes.push({ name: 'body', mesh: 0, skin: 0 }) - 
 if (options.away !== undefined) gltf.scenes[0].extras.away = number('away')
 if (boneIndex.has('左目')) gltf.scenes[0].extras.eyes = Number(at('左目')[1].toFixed(3))
 
+if (hanging.length) {
+  const ofBody = new Map(hanging.map(({ name, index }) => [index, name]))
+  const parents = new Map(bones.map(({ name, parent }) => [name, parent]))
+  const round = (value) => Number(value.toFixed(4))
+  gltf.scenes[0].extras.hanging = {
+    bones: hanging.map(({ name, thick, bend }) => ({ name, thick: round(thick), bend: round(bend) })),
+    // What is sewn together side by side, which their being each other's parent does not say.
+    seams: model.joints
+      .map(({ between }) => between.map((index) => ofBody.get(index)))
+      .filter(([a, b]) => a && b && a !== b && parents.get(a) !== b && parents.get(b) !== a),
+    body: bodyShape(),
+  }
+}
+
+/**
+ * The trunk and the skirt, which what hangs lies on: how far they reach from an upright line, at so
+ * many heights and in so many directions (from +x towards +z), in the root's own space.
+ */
+function bodyShape() {
+  const trunk = new Set(['root', 'spine04', 'spine03', 'spine02', 'spine01'])
+  const ROWS = 40
+  const AROUND = 48
+  const own = model.vertices.map((vertex) => {
+    const sums = vertex.joints.map((joint, nth) => (trunk.has(mostOf(joint)) ? vertex.weights[nth] : 0))
+    return sums.reduce((a, b) => a + b) > 0.5
+  })
+  const points = []
+  let first = 0
+  for (const { color, count, name } of model.materials) {
+    if (color[3] > 0 && !drop.has(name))
+      for (let corner = first; corner < first + count; corner += 3) {
+        const corners = [0, 1, 2].map((nth) => model.indices[corner + nth])
+        if (!corners.every((vertex) => own[vertex])) continue
+        const [a, b, c] = corners.map((vertex) => place(model.vertices[vertex].position))
+        // Close enough together that no cell a triangle crosses is missed.
+        for (let u = 0; u <= 8; u++) for (let v = 0; v <= 8 - u; v++) points.push(a.map((value, axis) => value + ((b[axis] - value) * u + (c[axis] - value) * v) / 8))
+      }
+    first += count
+  }
+  const root = at('下半身')
+  const heights = points.map(([, y]) => y)
+  const bottom = heights.reduce((a, b) => Math.min(a, b))
+  const top = heights.reduce((a, b) => Math.max(a, b))
+  const reach = new Array(ROWS * AROUND).fill(0)
+  for (const [x, y, z] of points) {
+    const row = Math.min(ROWS - 1, Math.floor(((y - bottom) / (top - bottom)) * ROWS))
+    const turn = Math.atan2(z - root[2], x - root[0]) / (2 * Math.PI)
+    const cell = row * AROUND + (Math.floor((turn + 1) * AROUND) % AROUND)
+    reach[cell] = Math.max(reach[cell], Math.hypot(x - root[0], z - root[2]))
+  }
+  return { bottom: Number((bottom - root[1]).toFixed(4)), top: Number((top - root[1]).toFixed(4)), around: AROUND, reach: reach.map((value) => Number(value.toFixed(3))) }
+}
+
 const pictures = new Map()
 /** A picture of the model as a texture: WebP, at most 1024 a side. */
 const textureOf = (index) => {
@@ -241,11 +324,6 @@ const textureOf = (index) => {
   return { index: pictures.get(index) }
 }
 const linear = (value) => (value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4)
-
-const drop = new Set(names('drop'))
-const blend = new Set(names('blend'))
-for (const name of [...drop, ...blend])
-  if (!model.materials.some((material) => material.name === name)) throw new Error(`the model has no material ${name}`)
 
 let start = 0
 let triangles = 0
