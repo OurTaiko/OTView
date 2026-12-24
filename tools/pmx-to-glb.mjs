@@ -21,7 +21,7 @@
 //
 // The bones get the names the player knows (`personBones`, src/hands/person.ts) and have no
 // rotation at rest. The eyes, the hair and the morph that shuts the eyes are kept for the player to
-// move (src/hands/face.ts, hair.ts). A bone of the model that has no counterpart (a skirt) goes with
+// move (src/hands/face.ts, hair.ts), and so are the bones of a wide sleeve that has its own. A bone of the model that has no counterpart (a skirt) goes with
 // the nearest bone above it that has, unless it is said to hang. Other expressions, the rest of the
 // physics, sphere maps and toon shading are left behind.
 import { execFileSync } from 'node:child_process'
@@ -142,14 +142,19 @@ for (const [side, mark] of [['左', '_L'], ['右', '_R']]) {
   becomes(side + '腕', upper[0])
   // The bones that share out the twist of an arm lie along it: each goes with the half it is on.
   for (const twist of ['腕捩', '腕捩1', '腕捩2', '腕捩3']) becomes(side + twist, upper[1])
-  // A sleeve of its own hangs on a second arm, that inverse kinematics keep along the arm but untwisted.
-  for (const sleeve of ['腕+', '腕IK先']) becomes(side + sleeve, upper[0])
+  // A wide sleeve is on a second arm: it goes along the arm, but does not turn about it as the arm does.
+  const sleeve = ['腕+', 'ひじ+'].every((name) => boneIndex.has(side + name)) ? ['sleeve01', 'sleeve02'].map((name) => name + mark) : null
+  if (sleeve) {
+    bone(sleeve[0], 'clavicle' + mark, at(side + '腕'))
+    bone(sleeve[1], sleeve[0], elbowAt)
+    becomes(side + '腕+', sleeve[0])
+    becomes(side + 'ひじ+', sleeve[1])
+  } else becomes(side + 'ひじ+', lower[0]) // a cuff, that swings with the forearm
   becomes(side + 'ひじ', lower[0])
   becomes(side + '手捩1', lower[0])
   becomes(side + '手捩2', [lower[0], 0.55], [lower[1], 0.45])
   becomes(side + '手捩3', lower[1])
   becomes(side + '手捩', lower[1])
-  becomes(side + 'ひじ+', lower[0]) // the sleeves hang from it, and swing with the forearm
   becomes(side + '手首', wrist)
   for (const { name } of model.bones) if (cuffs.some((cuff) => name.startsWith(side + cuff))) becomes(name, lower[0])
 
@@ -175,13 +180,19 @@ const sharesOf = (index) => {
   return [['root', 1]]
 }
 const mostOf = (index) => sharesOf(index).reduce((most, share) => (share[1] > most[1] ? share : most))[0]
+/** What hangs from an arm that has a wide sleeve is a part of the sleeve, and is turned with it. */
+const onSleeve = (name) => {
+  const [, part, mark] = /^(upper|lower)arm\d\d(_[LR])$/.exec(name) ?? []
+  const sleeve = `sleeve0${part === 'upper' ? 1 : 2}${mark}`
+  return bones.some((bone) => bone.name === sleeve) ? sleeve : name
+}
 const cloths = names('hang').map((cloth) => cloth.split(':'))
 const bodyOf = new Map(model.bodies.flatMap((body, index) => (body.moves ? [[body.bone, index]] : [])))
 model.bones.forEach(({ name, parent, position }, index) => {
   const cloth = cloths.find(([start]) => ['左', '右', ''].some((side) => name.startsWith(side + start)))
   const body = bodyOf.get(index)
   if (!cloth || body === undefined) return
-  const under = mostOf(parent)
+  const under = onSleeve(mostOf(parent))
   // Two bones in one place are one.
   if (hanging.some((other) => other.name === under) && Math.hypot(...minus(place(position), place(model.bones[parent].position))) < 1e-4) return becomes(name, under)
   const { shape, size } = model.bodies[body]

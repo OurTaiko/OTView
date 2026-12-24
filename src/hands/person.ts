@@ -38,6 +38,10 @@ const FINGERS = [1, 2, 3, 4, 5].flatMap((finger) => [1, 2, 3].map((joint) => `fi
 export const personBones: readonly string[] = [...SPINE, ...NECK, ...['L', 'R'].flatMap((side) => [...ARM, ...FINGERS].map((name) => `${name}_${side}`))]
 /** The bones of the eyes, which a model may have. */
 const EYES = ['eye_L', 'eye_R']
+/** The bones of a wide sleeve along the upper arm and the forearm, which a model may have. */
+const SLEEVE = ['sleeve01', 'sleeve02']
+/** How far it is lifted off the arm. */
+const LOOSE = 0.012
 /** The eyes over the head's bone, of a model that does not say where they are. */
 const OVER_HEAD = 0.08
 /** How much of the way to their lane the head turns; the eyes go the rest. */
@@ -72,6 +76,7 @@ class Arm {
   private readonly upper: Bone[]
   private readonly fore: Bone[]
   private readonly wrist: Bone
+  private readonly sleeve: Bone[]
   /** At rest: the arm's joints and the plane it bends in. */
   private readonly rest: { upper: Vector3; fore: Vector3; bend: Vector3; wrist: Vector3 }
   private readonly grip: Grip
@@ -88,6 +93,8 @@ class Arm {
     this.upper = [bone('upperarm01'), bone('upperarm02')]
     this.fore = [bone('lowerarm01'), bone('lowerarm02')]
     this.wrist = bone('wrist')
+    const sleeve = SLEEVE.map((name) => bones.get(`${name}_${letter}`))
+    this.sleeve = sleeve.every((each) => each && isStill(each)) ? (sleeve as Bone[]) : []
     const [shoulder, elbow, wrist] = [this.upper[0], this.fore[0], this.wrist].map(at)
     this.grip = new Grip(bone, skin, hand)
     const upper = elbow.clone().sub(shoulder)
@@ -153,7 +160,8 @@ class Arm {
     const axis = rest.fore.clone().normalize()
     const twist = twistAbout(foreTurn.clone().invert().multiply(held), axis)
     const none = new Quaternion()
-    const parent = (this.upper[0].parent as Object3D).getWorldQuaternion(new Quaternion())
+    const shoulders = (this.upper[0].parent as Object3D).getWorldQuaternion(new Quaternion())
+    const parent = shoulders.clone()
     const set = (bone: Bone, world: Quaternion) => {
       bone.quaternion.copy(parent.invert().multiply(world))
       parent.copy(world)
@@ -163,6 +171,21 @@ class Arm {
     set(this.fore[0], foreTurn.clone().multiply(none.clone().slerp(twist, 0.3)))
     set(this.fore[1], foreTurn.clone().multiply(none.clone().slerp(twist, 0.75)))
     set(this.wrist, held)
+
+    // A wide sleeve slides around the arm: what hangs down from it at rest is then under the elbow.
+    // The arm, which is not round, has room in it to the side of what hangs, so it is lifted that way.
+    let above = this.sleeve[0]?.parent
+    if (!above) return
+    parent.copy(above.getWorldQuaternion(shoulders))
+    const lifts = [upper, fore].map((along) => new Vector3().crossVectors(bend, along).setLength(LOOSE))
+    const places = [shoulder.clone().add(lifts[0]), elbow.clone().add(lifts[0]).add(lifts[1])]
+    for (const [nth, [from, to]] of ([[rest.upper, upper], [rest.fore, fore]] as const).entries()) {
+      const bone = this.sleeve[nth]
+      bone.position.copy(above.worldToLocal(places[nth]))
+      set(bone, turn(from, new Vector3().crossVectors(from, UP), to, bend, new Quaternion()))
+      bone.updateWorldMatrix(false, false)
+      above = bone
+    }
   }
 
   dispose(): void {
@@ -232,7 +255,7 @@ export class Person {
       const worn = part.material as Material
       this.body.push({ mesh: part, worn, bare: Object.assign(worn.clone(), { colorWrite: false, depthWrite: false }) })
     })
-    const arms = ['L', 'R'].map((side) => ({ elbow: bones.get(`lowerarm01_${side}`) as Bone, wrist: bones.get(`wrist_${side}`) as Bone }))
+    const arms = ['L', 'R'].map((side) => ({ elbow: bones.get(`lowerarm01_${side}`) as Bone, wrist: bones.get(`wrist_${side}`) as Bone, sleeve: bones.get(`${SLEEVE[1]}_${side}`) }))
     for (const { mesh } of this.body) {
       const own = mesh instanceof SkinnedMesh ? armsOf(mesh, arms) : null
       if (!own) continue
