@@ -29,7 +29,7 @@ import { GRIP, STICK_LENGTH, STICK_RADIUS, holdStick, stickPose, type Drum, type
 import { reachAt, type Reach, type Strokes } from './motion'
 
 /** How far from the drum, where the model does not say. */
-const AWAY = 0.565
+export const AWAY = 0.565
 const SPINE = ['spine04', 'spine03', 'spine02', 'spine01']
 const NECK = ['neck01', 'neck02', 'head']
 const ARM = ['upperarm01', 'upperarm02', 'lowerarm01', 'lowerarm02', 'wrist', 'metacarpal1', 'metacarpal2', 'metacarpal3', 'metacarpal4']
@@ -43,13 +43,36 @@ const SLEEVE = ['sleeve01', 'sleeve02']
 /** How far it is lifted off the arm. */
 const LOOSE = 0.012
 /** The eyes over the head's bone, of a model that does not say where they are. */
-const OVER_HEAD = 0.08
+export const OVER_HEAD = 0.08
 /** How much of the way to their lane the head turns; the eyes go the rest. */
-const HEAD = 0.6
+export const HEAD = 0.6
 const UP = new Vector3(0, 1, 0)
-const DOWN = new Vector3(0, -1, 0)
 /** An arm at rest with less of a bend than this (a sine) does not say which way its elbow bends. */
-const STRAIGHT = 0.26
+export const STRAIGHT = 0.26
+
+/** How the arms lie; directions are to the right hand's side, before the turn of the drum. */
+export const ARMS = {
+  /** Where the palm looks: in and down. */
+  palm: [-0.82, -0.55, 0.05],
+  /** Where the elbow hangs: beside the body, a little back, so that the forearm comes from below. */
+  hang: [0.1, -1, 0.25],
+  /** How much of its length an arm is stretched to at most. */
+  stretch: 0.998,
+  /** What the two bones of the forearm take of the hand's turn about it: more of it the nearer the wrist. */
+  twist: [0.3, 0.75],
+} as const
+/** How the body gives with the arms (radians): bent forward at each joint of the spine, `strike` more as they are down, turned to the arm that reaches. */
+export const BODY = {
+  lean: 0.03,
+  strike: 0.012,
+  sway: 0.012,
+  /** The turn about the spine goes with a tilt this much as large. */
+  tilt: 0.5,
+  breath: { rate: 1.55, by: 0.002, chest: 2 },
+  /** The neck's joints undo some of that; the head nods as the arms strike. */
+  neck: { back: [1, 0.6], sway: 2 },
+  head: { up: 0.02, nod: 0.02 },
+} as const
 
 /** A rotation that takes one direction and one normal beside it to another two. */
 function turn(d0: Vector3, n0: Vector3, d1: Vector3, n1: Vector3, into: Quaternion): Quaternion {
@@ -122,7 +145,7 @@ class Arm {
     // The fingers give as the stick goes up. The palm looks in and down: from above
     // the stick comes out between thumb and forefinger.
     const { through, direction: lying } = this.grip.hold(reach.lift, this.held)
-    const palm = new Vector3(-this.side * 0.82, -0.55, 0.05).applyAxisAngle(UP, this.drum.turn)
+    const palm = new Vector3(this.side * ARMS.palm[0], ARMS.palm[1], ARMS.palm[2]).applyAxisAngle(UP, this.drum.turn)
     const held = turn(lying, this.grip.palm, direction, palm, new Quaternion())
     return { wrist: this.rest.wrist.clone().sub(through).applyQuaternion(held).add(grip), held }
   }
@@ -143,11 +166,10 @@ class Arm {
     const line = wrist.clone().sub(shoulder)
     const a = rest.upper.length()
     const b = rest.fore.length()
-    const reachTo = Math.min(line.length(), (a + b) * 0.998)
+    const reachTo = Math.min(line.length(), (a + b) * ARMS.stretch)
     line.normalize()
     const bent = (a * a + reachTo * reachTo - b * b) / (2 * reachTo)
-    // The elbow hangs beside the body, a little back, so that the forearm comes from below.
-    const hang = new Vector3(side * 0.1, 0, 0.25).applyAxisAngle(UP, this.drum.turn).add(DOWN)
+    const hang = new Vector3(side * ARMS.hang[0], ARMS.hang[1], ARMS.hang[2]).applyAxisAngle(UP, this.drum.turn)
     hang.addScaledVector(line, -hang.dot(line)).normalize()
     const elbow = shoulder.clone().addScaledVector(line, bent).addScaledVector(hang, Math.sqrt(Math.max(a * a - bent * bent, 0)))
     const upper = elbow.clone().sub(shoulder)
@@ -156,7 +178,7 @@ class Arm {
 
     const upperTurn = turn(rest.upper, rest.bend, upper, bend, new Quaternion())
     const foreTurn = turn(rest.fore, rest.bend, fore, bend, new Quaternion())
-    // The hand's turn about the forearm is the forearm's, more of it the nearer the wrist.
+    // The hand's turn about the forearm is the forearm's.
     const axis = rest.fore.clone().normalize()
     const twist = twistAbout(foreTurn.clone().invert().multiply(held), axis)
     const none = new Quaternion()
@@ -168,8 +190,8 @@ class Arm {
     }
     set(this.upper[0], upperTurn)
     set(this.upper[1], upperTurn)
-    set(this.fore[0], foreTurn.clone().multiply(none.clone().slerp(twist, 0.3)))
-    set(this.fore[1], foreTurn.clone().multiply(none.clone().slerp(twist, 0.75)))
+    set(this.fore[0], foreTurn.clone().multiply(none.clone().slerp(twist, ARMS.twist[0])))
+    set(this.fore[1], foreTurn.clone().multiply(none.clone().slerp(twist, ARMS.twist[1])))
     set(this.wrist, held)
 
     // A wide sleeve slides around the arm: what hangs down from it at rest is then under the elbow.
@@ -236,7 +258,7 @@ export class Person {
   private readonly cloth: Cloth | null
   private readonly face: Face
   /** What each bone of the neck is turned by, to face their lane. */
-  private readonly facing: { yaw: number; pitch: number }
+  readonly facing: { yaw: number; pitch: number }
   private readonly hair: Hair
 
   /**
@@ -303,15 +325,15 @@ export class Person {
     const reaches = strokes.map((hand) => reachAt(hand, time))
     // The body gives with the arms: down as they strike, towards the one that reaches.
     const [left, right] = reaches.map(({ lift, arm }) => lift * arm)
-    const lean = 0.03 + 0.012 * (1 - (left + right) / 2)
-    const sway = (right - left) * 0.012
+    const struck = 1 - (left + right) / 2
+    const lean = BODY.lean + BODY.strike * struck
+    const sway = (right - left) * BODY.sway
     // The chest more than the belly.
-    const breath = Math.sin(time * 1.55) * 0.002
-    for (const [nth, bone] of this.spine.entries()) bone.rotation.set(-lean - breath * (nth < 2 ? 1 : 2), sway, sway * 0.5)
+    const breath = Math.sin(time * BODY.breath.rate) * BODY.breath.by
+    for (const [nth, bone] of this.spine.entries()) bone.rotation.set(-lean - breath * (nth < 2 ? 1 : BODY.breath.chest), sway, sway * BODY.tilt)
     const { yaw, pitch } = this.facing
-    this.neck[0].rotation.set(pitch + lean, yaw - sway * 2, 0)
-    this.neck[1].rotation.set(pitch + lean * 0.6, yaw - sway * 2, 0)
-    this.neck[2].rotation.set(pitch + 0.02 - 0.02 * (1 - (left + right) / 2), yaw, -sway)
+    for (const [nth, back] of BODY.neck.back.entries()) this.neck[nth].rotation.set(pitch + lean * back, yaw - sway * BODY.neck.sway, 0)
+    this.neck[2].rotation.set(pitch + BODY.head.up - BODY.head.nod * struck, yaw, -sway)
     this.hair.pose(time)
     this.view.updateMatrixWorld(true)
     this.arms.forEach((arm, hand) => arm.follow(reaches[hand], hand))

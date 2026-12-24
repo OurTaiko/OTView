@@ -19,5 +19,5 @@
       "@don3d/*": ["../OurTaikoNet/web/src/kit/don3d/*"]
     }
   },
-  "include": ["src", "tests", "vite.config.ts"]
+  "include": ["src", "tests", "tools/cabinet", "vite.config.ts"]
 }

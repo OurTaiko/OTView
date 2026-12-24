@@ -4,6 +4,7 @@
 //
 // The record says the side and the surface of every press, not how the arm moved between them.
 // The times and places of the hits are the player's; the rest is made up to look like drumming.
+// The numbers it is made with are exported for tools/cabinet/drum-data.ts.
 
 export type Press = { time: number; key: number }
 
@@ -33,25 +34,25 @@ export type Reach = {
 }
 
 /** One hand cannot strike twice this close together: a don and a ka of one side at once are one stroke. */
-const ONE_STROKE = 0.012
+export const ONE_STROKE = 0.012
 /** The stick's height while the hand waits. */
-const REST = 0.3
+export const REST = 0.3
 /** Strokes closer than this run into each other; further apart the hand comes back to rest. */
-const FLOWING = 0.42
-const DOWN = 0.11
-const RAISE = 0.2
+export const FLOWING = 0.42
+export const DOWN = 0.11
+export const RAISE = 0.2
 /** The part of a flowing stroke that goes up: the stick bounces off and is brought down harder. */
-const UP_PART = 0.46
+export const UP_PART = 0.46
 
 /** Hits of the two hands this close together are a stream; at the other, slower pace they are not. */
-const STREAM = 0.17
-const APART = 0.27
+export const STREAM = 0.17
+export const APART = 0.27
 /** Hits of the two hands this close together are meant as one. */
-const TOGETHER = 0.025
+export const TOGETHER = 0.025
 /** The hits it takes to go over from the arms to the wrists. */
-const SETTLE = 4
+export const SETTLE = 4
 /** What the arm still does in a stream. */
-const LEAST_ARM = 0.08
+export const LEAST_ARM = 0.08
 
 /**
  * How close two hits of one hand are when they are one swing (seconds): on their own, and with
@@ -59,7 +60,7 @@ const LEAST_ARM = 0.08
  * Taken from recorded plays: a bounce is about 40 ms, rim to face 50, face to rim 70, which is
  * the hardest and hardly quicker than the change of hands, so it takes the most to be sure of.
  */
-const ROLLS: Record<Roll, { alone: [number, number]; chained: [number, number] }> = {
+export const ROLLS: Record<Roll, { alone: [number, number]; chained: [number, number] }> = {
   // A game that reads its input once a frame puts quick bounces 17 ms apart; so does a drum that
   // answers twice to one hit, but not swing after swing.
   same: { alone: [0.022, 0.07], chained: [0.014, 0.08] },
@@ -67,9 +68,18 @@ const ROLLS: Record<Roll, { alone: [number, number]; chained: [number, number] }
   dk: { alone: [0.022, 0.052], chained: [0.022, 0.07] },
 }
 /** The hands change within this in a chain of rolls. */
-const CHANGE = 0.13
+export const CHANGE = 0.13
 /** How high the stick bounces between a roll's hits, for each second there is for it. */
-const BOUNCE = 2.4
+export const BOUNCE = 2.4
+export const HIGHEST_BOUNCE = 0.16
+/** How high the stick is thrown back after a hit, in how long, and how long it then takes to come to rest. */
+export const REBOUND = { lift: 0.46, up: 0.13, settles: 0.4 }
+/** How high a stroke is raised: all the way with `full` seconds for it, never less than `least`. */
+export const PEAK = { least: 0.14, full: 0.36, power: 0.8 }
+/** The part of a flowing stroke the hand goes over to the next place in: from when, and how much of it. */
+export const OVER = { from: 0.08, part: 0.74 }
+/** The part of coming down that is left when a hand that waited is over its place. */
+export const THERE = 0.3
 
 const clamp = (n: number) => Math.min(Math.max(n, 0), 1)
 const smooth = (n: number) => {
@@ -180,13 +190,13 @@ export function lastBefore(items: readonly { time: number }[], time: number): nu
 
 /** How high a stroke is raised, by the time there is for it. */
 export function peakFor(gap: number): number {
-  return Math.min(1, Math.max(0.14, (gap / 0.36) ** 0.8))
+  return Math.min(1, Math.max(PEAK.least, (gap / PEAK.full) ** PEAK.power))
 }
 
 /** Bouncing off the drum and settling to rest, `since` seconds after a hit. */
 function rebound(since: number): number {
-  const up = 1 - (1 - clamp(since / 0.13)) ** 2
-  return up * (0.46 + (REST - 0.46) * smooth((since - 0.13) / 0.4))
+  const up = 1 - (1 - clamp(since / REBOUND.up)) ** 2
+  return up * (REBOUND.lift + (REST - REBOUND.lift) * smooth((since - REBOUND.up) / REBOUND.settles))
 }
 
 export function reachAt(strokes: readonly Stroke[], time: number): Reach {
@@ -199,17 +209,17 @@ export function reachAt(strokes: readonly Stroke[], time: number): Reach {
   if (from && to.roll) {
     // Thrown back by the drum, or carried over to the other surface: the hand stays down.
     const u = since / gap
-    return { lift: Math.min(0.16, gap * BOUNCE) * 4 * u * (1 - u), from, to, across: smooth(u), arm: 0 }
+    return { lift: Math.min(HIGHEST_BOUNCE, gap * BOUNCE) * 4 * u * (1 - u), from, to, across: smooth(u), arm: 0 }
   }
   if (from && gap <= FLOWING) {
     const u = since / gap
     const arch = u < UP_PART ? 1 - (1 - u / UP_PART) ** 2 : 1 - ((u - UP_PART) / (1 - UP_PART)) ** 2
-    return { lift: peakFor(gap) * arch, from, to, across: smooth((u - 0.08) / 0.74), arm: from.arm + (to.arm - from.arm) * smooth(u) }
+    return { lift: peakFor(gap) * arch, from, to, across: smooth((u - OVER.from) / OVER.part), arm: from.arm + (to.arm - from.arm) * smooth(u) }
   }
   const left = to.time - time
   const waiting = from ? rebound(since) : REST
   const raised = left >= DOWN ? waiting + (1 - waiting) * smooth(1 - (left - DOWN) / RAISE) : 1 - (1 - left / DOWN) ** 2
-  const across = smooth(1 - (left - DOWN * 0.3) / (RAISE + DOWN * 0.7))
+  const across = smooth(1 - (left - DOWN * THERE) / (RAISE + DOWN * (1 - THERE)))
   return { lift: raised, from, to, across, arm: (from?.arm ?? 1) + (to.arm - (from?.arm ?? 1)) * across }
 }
 

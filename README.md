@@ -174,6 +174,8 @@ http://localhost:8770/?mute&chart=/assets/sample/1%20TestPulse.tja
 试运行请带 `?mute`（不建音频，时钟用页面自己的）；要走真实的音频时钟又不出声，把设置里的音量静音即可。
 浏览器控制台里有 `window.player`。
 
+游戏用的机台模型、打鼓的常数和对照数据由 `pnpm export:cabinet` 从 `src/hands/` 导出，见 [hands/README.md](hands/README.md#导出给游戏)。
+
 ```bash
 pnpm build
 ```

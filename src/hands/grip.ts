@@ -8,15 +8,15 @@ import { type Bone, Matrix4, type Object3D, Quaternion, SkinnedMesh, Vector3 } f
 import { STICK_RADIUS } from './drum'
 
 /** The stick in the palm, from straight across it (towards the thumb) to along the hand. */
-const LEAN = 0.66
+export const LEAN = 0.66
 /** Where it crosses the middle of the knuckles, further along the hand. */
-const AHEAD = 0.002
+export const AHEAD = 0.002
 /** How far the stick swings out of the palm when the fingers give. */
-const GIVE = 0.2
+export const GIVE = 0.2
 /** The most a finger's joint turns for that. */
-const YIELD = 0.5
+export const YIELD = 0.5
 /** Flesh gives a little under the wood. */
-const PRESS = 0.0018
+export const PRESS = 0.0018
 
 type Line = { through: Vector3; direction: Vector3 }
 /** A stick in the hand at rest, and the turns of the fingers' joints that hold it. */
