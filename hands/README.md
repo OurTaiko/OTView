@@ -65,6 +65,10 @@ pnpm export:cabinet [目录] [--shots]
   `upperarm01`、`upperarm02`、`lowerarm01`、`lowerarm02`、`wrist`、`metacarpal1`～`metacarpal4`、
   `finger1-1`～`finger5-3`（1 是拇指）。`src/hands/person.ts` 的 `personBones` 就是这份名单。多出来的骨骼跟着上一级走。
   文件里别的节点和网格不能和它们重名，否则 three.js 会给其中一个改名，就找不到骨骼了。
+- 文件不能太费时：材质最多 256 个，图元（primitive）最多 1024 个（同一网格挂几个节点就算几次），所有蒙皮的关节合计最多 16384 个，
+  JSON 段最多 2 MiB，要读出的数字和图片合计最多 64 MiB。网站上传时照这些检查（后端 `internal/playermodel`），游戏里读别人的模型时也照这些
+  （`Runtime/World/People/GlbContent.cs`），三处一起改。
+- 静止时高过 3 米、离中心超过 1.5 米或低于地面 0.5 米的模型能上传、播放器里能用，但游戏的世界模式里显示成默认人物。
 - 这些骨骼静止时没有旋转和缩放，只有位移。Blender 导出的骨骼通常带旋转，要先去掉。
 
 另外可以有（没有也能用）：
