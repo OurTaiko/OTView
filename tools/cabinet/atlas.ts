@@ -1,12 +1,10 @@
-// One picture with everything that is printed on the cabinet in it, for a model to have one
-// material: the used part of each picture, as large as it is on the cabinet, and a patch of each
-// plain colour.
+// One picture with everything that is on a model in it, for the model to have one material: the
+// used part of each of its pictures, as large as it is on the model, and a patch of each plain colour.
 
 import type { BufferAttribute, BufferGeometry } from 'three'
-import type { Piece } from './pieces'
+import type { Picture, Piece } from './pieces'
 import { packed, type Rect } from './packing'
 
-export const ATLAS = 2048
 /** Pixels of its own edge around each part, for the smaller copies of the picture not to mix them. */
 const EDGE = 6
 const PATCH = 4
@@ -14,12 +12,13 @@ const PATCH = 4
 const PLAIN = 8
 
 type Part = {
-  image: HTMLCanvasElement
+  picture: Pick<Picture, 'image' | 'mask'>
   /** The part of the picture that is used, in shares of it from its upper left corner; more than 1 where it repeats. */
   used: Rect
   repeats: boolean
-  /** How large the whole picture is on the cabinet; null for a plain colour. */
+  /** How large the whole picture is on the model; null for a plain colour. */
   metres: { width: number; height: number } | null
+  weight: number
   pieces: BufferGeometry[]
 }
 
@@ -32,45 +31,49 @@ function canvasOf(width: number, height: number): HTMLCanvasElement {
   return canvas
 }
 
-/** Draws the picture and puts every piece's uv in it. The same picture and colour are in it once. */
-export function atlasOf(pieces: readonly Piece[]): { canvas: HTMLCanvasElement; density: number } {
+/**
+ * Draws the picture, `side` pixels wide and high, and puts every piece's uv in it. `mask` is white
+ * where it is not to be seen through, `density` its pixels to a metre at a weight of 1.
+ */
+export function atlasOf(pieces: readonly Piece[], side: number): { canvas: HTMLCanvasElement; mask: HTMLCanvasElement; density: number } {
   const parts = partsOf(pieces)
-  const shares = parts.map((part) => (part.metres && isPlain(part.image) ? 0.5 : 1))
   // The most pixels to a metre that still go in.
-  let [low, high] = [100, 4000]
+  let [low, high] = [10, 4000]
   let places: Rect[] | null = null
   while (high - low > 4) {
     const density = (low + high) / 2
-    const tried = packed(parts.map((part, i) => sizeOf(part, density * shares[i])), ATLAS)
+    const tried = packed(parts.map((part) => sizeOf(part, density * part.weight)), side)
     if (tried) [low, places] = [density, tried]
     else high = density
   }
-  if (!places) throw new Error('What is printed on the cabinet does not go into the picture.')
-  const canvas = canvasOf(ATLAS, ATLAS)
-  const c = contextOf(canvas)
-  c.fillStyle = '#808080'
-  c.fillRect(0, 0, ATLAS, ATLAS)
+  if (!places) throw new Error('What is on the model does not go into one picture.')
+  const [canvas, mask] = ['#808080', '#fff'].map((ground) => {
+    const canvas = canvasOf(side, side)
+    const c = contextOf(canvas)
+    c.fillStyle = ground
+    c.fillRect(0, 0, side, side)
+    return canvas
+  })
   for (const [i, part] of parts.entries()) {
     const [x, y, width, height] = [places[i].x + EDGE, places[i].y + EDGE, places[i].width - 2 * EDGE, places[i].height - 2 * EDGE]
-    c.drawImage(edged(drawn(part, width, height)), places[i].x, places[i].y)
+    const { picture } = part
+    contextOf(canvas).drawImage(edged(drawn(picture.image, part, width, height)), places[i].x, places[i].y)
+    if (picture.mask) contextOf(mask).drawImage(edged(drawn(picture.mask, part, width, height)), places[i].x, places[i].y)
     for (const geometry of part.pieces) {
       const uv = geometry.getAttribute('uv') as BufferAttribute
       for (let k = 0; k < uv.count; k++) {
         const [u, v] = part.metres ? [(uv.getX(k) - part.used.x) / part.used.width, (uv.getY(k) - part.used.y) / part.used.height] : [0.5, 0.5]
-        uv.setXY(k, (x + u * width) / ATLAS, (y + v * height) / ATLAS)
+        uv.setXY(k, (x + u * width) / side, (y + v * height) / side)
       }
     }
   }
-  return { canvas, density: low }
+  return { canvas, mask, density: low }
 }
 
 function partsOf(pieces: readonly Piece[]): Part[] {
   const parts = new Map<string, Part>()
-  const names = new Map<HTMLCanvasElement, string>()
-  for (const { geometry, picture, colour } of pieces) {
-    // By what is in it: another cabinet's is drawn anew.
-    if (picture && !names.has(picture.image)) names.set(picture.image, picture.image.toDataURL())
-    const key = picture ? (names.get(picture.image) as string) : colour
+  for (const { geometry, picture, colour, weight } of pieces) {
+    const key = picture?.key ?? colour
     if (picture?.repeats) toFirst(geometry)
     const used = boxOf(geometry)
     const metres = picture && spread(geometry)
@@ -79,7 +82,7 @@ function partsOf(pieces: readonly Piece[]): Part[] {
       known.pieces.push(geometry)
       known.used = around(known.used, used)
       if (known.metres && metres) known.metres = { width: Math.max(known.metres.width, metres.width), height: Math.max(known.metres.height, metres.height) }
-    } else parts.set(key, { image: picture?.image ?? patch(colour), used, repeats: picture?.repeats ?? false, metres, pieces: [geometry] })
+    } else parts.set(key, { picture: picture ?? { image: patch(colour) }, used, repeats: picture?.repeats ?? false, metres, weight: weight ?? (picture && isPlain(picture.image) ? 0.5 : 1), pieces: [geometry] })
   }
   return [...parts.values()]
 }
@@ -107,8 +110,9 @@ function toFirst(geometry: BufferGeometry): void {
 }
 
 /** How many metres the whole width and height of its picture take on a piece. */
-function spread(geometry: BufferGeometry): { width: number; height: number } {
-  const [p, t] = [geometry.getAttribute('position').array, geometry.getAttribute('uv').array]
+export function spread(geometry: BufferGeometry): { width: number; height: number } {
+  const flat = geometry.index ? geometry.toNonIndexed() : geometry
+  const [p, t] = [flat.getAttribute('position').array, flat.getAttribute('uv').array]
   let [width, height, area] = [0, 0, 0]
   for (let i = 0; i < p.length / 9; i++) {
     const e = [0, 1, 2].map((k) => p[i * 9 + 3 + k] - p[i * 9 + k])
@@ -127,7 +131,7 @@ function spread(geometry: BufferGeometry): { width: number; height: number } {
 }
 
 /** Never more pixels than it is painted with. */
-function sizeOf({ image, used, metres }: Part, density: number): { width: number; height: number } {
+function sizeOf({ picture: { image }, used, metres }: Part, density: number): { width: number; height: number } {
   if (!metres) return { width: PATCH + 2 * EDGE, height: PATCH + 2 * EDGE }
   const pixels = (size: number, most: number, share: number) => Math.max(2, Math.ceil(Math.min(size * density, most) * share)) + 2 * EDGE
   return { width: pixels(metres.width, image.width, used.width), height: pixels(metres.height, image.height, used.height) }
@@ -154,12 +158,17 @@ function patch(colour: string): HTMLCanvasElement {
 }
 
 /** The used part of a picture, at a size. */
-function drawn({ image, used, repeats, metres }: Part, width: number, height: number): HTMLCanvasElement {
+function drawn(image: HTMLCanvasElement, { used, repeats, metres }: Part, width: number, height: number): HTMLCanvasElement {
   if (!metres) return image
   const canvas = canvasOf(width, height)
   const c = contextOf(canvas)
-  c.imageSmoothingQuality = 'high'
   const [w, h] = [width / used.width, height / used.height]
+  // Halved for as long as it is more than twice as large: drawn smaller at once, pixels are passed over.
+  while (image.width > 2 * w && image.height > 2 * h) {
+    const half = canvasOf(Math.ceil(image.width / 2), Math.ceil(image.height / 2))
+    contextOf(half).drawImage(image, 0, 0, half.width, half.height)
+    image = half
+  }
   const [columns, rows] = repeats ? [Math.ceil(used.x + used.width), Math.ceil(used.y + used.height)] : [1, 1]
   for (let x = 0; x < columns; x++) for (let y = 0; y < rows; y++) c.drawImage(image, (x - used.x) * w, (y - used.y) * h, w, h)
   return canvas

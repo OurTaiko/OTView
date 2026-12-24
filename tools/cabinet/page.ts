@@ -1,5 +1,6 @@
 // The page tools/export-cabinet.mjs opens in a browser: makes the models and hands them back.
 
+import { lowPersonOf } from './low-person'
 import { modelsOf } from './model'
 import { shotsOf } from './shots'
 
@@ -14,6 +15,9 @@ try {
   const marks = { play: await mark('play.png'), net: await mark('net.png') }
   const { files, said } = await modelsOf(marks)
   for (const { name, data } of files) await send(name, data)
+  const person = await lowPersonOf(new Uint8Array(await (await fetch('/hands/player.glb')).arrayBuffer()))
+  await send('player_low.glb', person.data)
+  said.push(person.said)
   if (new URLSearchParams(location.search).has('shots')) for await (const { name, data } of shotsOf(marks)) await send(`shots/${name}`, data)
   document.body.append(said.join('\n'))
   await send('done', JSON.stringify({ said }))

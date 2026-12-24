@@ -6,6 +6,9 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import type { Marks } from '../../src/hands/art'
 import { Cabinet } from '../../src/hands/cabinet'
+import { drums } from '../../src/hands/drum'
+import { strokesOf } from '../../src/hands/motion'
+import { Person } from '../../src/hands/person'
 
 const [WIDTH, HEIGHT] = [760, 900]
 const VIEWS: Record<string, [from: Vector3, to: Vector3, view: number]> = {
@@ -15,6 +18,18 @@ const VIEWS: Record<string, [from: Vector3, to: Vector3, view: number]> = {
   drum: [new Vector3(-0.75, 1.6, 0.75), new Vector3(-0.3, 0.92, -0.15), 48],
   desk: [new Vector3(0.05, 1.5, 0.7), new Vector3(0.05, 0.75, -0.3), 50],
   far: [new Vector3(1.6, 1.6, 7), new Vector3(0, 1.1, 0), 20],
+}
+
+/** Of the person: from the feet's place, by the side they stand at. */
+const PEOPLE: typeof VIEWS = {
+  front: [new Vector3(0, 1.3, -3), new Vector3(0, 0.86, 0), 36],
+  aslant: [new Vector3(1.9, 1.5, -2.2), new Vector3(0, 0.86, 0), 36],
+  back: [new Vector3(-1.2, 1.5, 2.7), new Vector3(0, 0.86, 0), 36],
+  face: [new Vector3(0.3, 1.6, -0.75), new Vector3(0, 1.5, 0), 32],
+}
+const DRUMMING: typeof VIEWS = {
+  drumming: [new Vector3(1.35, 1.75, 1.3), new Vector3(-0.35, 1, 0.2), 42],
+  hands: [new Vector3(-0.75, 1.5, -0.55), new Vector3(-0.45, 1.08, 0.25), 40],
 }
 
 export async function* shotsOf(marks: Marks): AsyncGenerator<{ name: string; data: Blob }> {
@@ -29,9 +44,9 @@ export async function* shotsOf(marks: Marks): AsyncGenerator<{ name: string; dat
   sun.position.set(-1, 3, 2.5)
   scene.add(sun, new AmbientLight(0xffffff, 0.4))
   const load = async (file: string) => (await new GLTFLoader().loadAsync(`/made/${file}`)).scene
-  const shown: Object3D[] = [new Cabinet(marks, []).view, await load('cabinet.glb'), await load('cabinet_far.glb')]
   const camera = new PerspectiveCamera(42, WIDTH / HEIGHT, 0.05, 20)
-  for (const [name, [from, to, view]] of Object.entries(VIEWS)) {
+  const sheets = async function* (kind: string, views: typeof VIEWS, shown: readonly Object3D[]) {
+  for (const [name, [from, to, view]] of Object.entries(views)) {
     const sheet = document.createElement('canvas')
     sheet.width = WIDTH * shown.length
     sheet.height = HEIGHT
@@ -45,6 +60,17 @@ export async function* shotsOf(marks: Marks): AsyncGenerator<{ name: string; dat
       sheet.getContext('2d')?.drawImage(renderer.domElement, i * WIDTH, 0)
       model.removeFromParent()
     }
-    yield { name: `cabinet-${name}.png`, data: await new Promise<Blob>((done) => sheet.toBlob((blob) => done(blob as Blob))) }
+    yield { name: `${kind}-${name}.png`, data: await new Promise<Blob>((done) => sheet.toBlob((blob) => done(blob as Blob))) }
   }
+  }
+  yield* sheets('cabinet', VIEWS, [new Cabinet(marks, []).view, await load('cabinet.glb'), await load('cabinet_far.glb')])
+  const people = async () => [(await new GLTFLoader().loadAsync('/hands/player.glb')).scene, await load('player_low.glb')]
+  yield* sheets('person', PEOPLE, await people())
+  const strokes = strokesOf([{ time: 1, key: 1 }, { time: 1.3, key: 2 }, { time: 1.6, key: 1 }])
+  const drumming = (await people()).map((model) => {
+    const person = new Person(model, drums[1])
+    person.pose(strokes, 1.17)
+    return person.view
+  })
+  yield* sheets('person', DRUMMING, drumming)
 }

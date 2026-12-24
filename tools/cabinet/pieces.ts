@@ -7,14 +7,23 @@ import type { Marks } from '../../src/hands/art'
 import { Cabinet } from '../../src/hands/cabinet'
 import type { Detail } from '../../src/hands/shapes'
 
+export type Picture = {
+  /** Pieces of one key have one place in the models' picture. */
+  key: string
+  image: HTMLCanvasElement
+  /** White where the picture is not to be seen through. */
+  mask?: HTMLCanvasElement
+}
 export type Piece = {
   /** The mesh of the model it is part of. */
   name: string
   /** Not indexed: position, normal, and uv from the picture's upper left corner, as glTF has it. */
   geometry: BufferGeometry
   /** The picture that is on it, else its colour. */
-  picture: { image: HTMLCanvasElement; repeats: boolean } | null
+  picture: (Picture & { repeats: boolean }) | null
   colour: string
+  /** How many pixels it gets for its size, against others; by what is on the picture unless given. */
+  weight?: number
 }
 
 /** The surface (m²) of the smallest part a model has, and how far it is round the thinnest (m). */
@@ -27,7 +36,7 @@ const CREASE = 0.7
  * `least`: what is smaller or thinner than this is left out. `pictures`: those of the cabinet in the
  * order it has them, the same for every detail; the first to be made puts them there.
  */
-export function piecesOf(marks: Marks, detail: Detail, least: Least, pictures: HTMLCanvasElement[]): Piece[] {
+export function piecesOf(marks: Marks, detail: Detail, least: Least, pictures: Picture[]): Piece[] {
   const cabinet = new Cabinet(marks, [], detail, true)
   cabinet.view.updateMatrixWorld(true)
   const pieces: Piece[] = []
@@ -37,7 +46,9 @@ export function piecesOf(marks: Marks, detail: Detail, least: Least, pictures: H
     const materials = [part.material].flat() as MeshStandardMaterial[]
     for (const { map } of materials) {
       if (!map || order.has(map)) continue
-      pictures[order.size] ??= map.image as HTMLCanvasElement
+      const image = map.image as HTMLCanvasElement
+      // (by what is on it: the same is drawn anew for each pocket)
+      pictures[order.size] ??= { key: image.toDataURL(), image }
       order.set(map, order.size)
     }
     const places: Matrix4[] = []
@@ -71,7 +82,7 @@ export function piecesOf(marks: Marks, detail: Detail, least: Least, pictures: H
         pieces.push({
           name: part.name || material.name || 'body',
           geometry: material.side === DoubleSide ? bothSides(geometry) : geometry,
-          picture: map && { image: pictures[order.get(map) as number], repeats: map.wrapS === RepeatWrapping },
+          picture: map && { ...pictures[order.get(map) as number], repeats: map.wrapS === RepeatWrapping },
           colour: material.color.getStyle(),
         })
       }
