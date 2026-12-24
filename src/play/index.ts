@@ -125,14 +125,19 @@ export function practice(loaded: Loaded, start: number, forced: BranchRoute | un
 export type Pair = {
   /** As they are played together: a kusudama the other seat has none for is a balloon. Its own `Loaded`; those paired are left as they were. */
   seats: readonly [Loaded, Loaded]
-  /** The notes that share each kusudama ball, in time order. */
+  /** The notes that share each kusudama ball, in time order. A kusudama on none is played as a balloon is. */
   balls: readonly (readonly SeatNote[])[]
   /** For each seat's partner notes, the other seat's at the same time. */
   hands: readonly [ReadonlyMap<number, readonly number[]>, ReadonlyMap<number, readonly number[]>]
 }
 
-/** Two seats' charts of one song (each its own course, side and record) as they are played together. */
-export function pair(first: Loaded, second: Loaded): Pair {
+/**
+ * Two seats' charts of one song (each its own course, side and record) as they are played together:
+ * at one machine, or in a `remote` match, each on a machine of its own. There nothing is shared:
+ * each seat's play is what it is alone, its kusudama played as balloons, and nobody holds hands.
+ */
+export function pair(first: Loaded, second: Loaded, remote = false): Pair {
+  if (remote) return { seats: [{ ...first }, { ...second }], balls: [], hands: [new Map(), new Map()] }
   const { charts, balls } = shareKusudamas([first.chart, second.chart])
   return {
     seats: [
@@ -144,9 +149,10 @@ export function pair(first: Loaded, second: Loaded): Pair {
   }
 }
 
-/** Opens a play of two seats, each as `play` opens one, sharing their kusudama and holding hands. */
+/** Opens a play of two seats, each as `play` opens one, with the kusudama they share and the hands they hold. */
 export function playTogether({ seats, balls, hands }: Pair, forced: BranchRoute | undefined, rate: number): Together {
   const sessions = [play(seats[0], forced, rate), play(seats[1], forced, rate)] as const
+  for (const session of sessions) session.dropBalls()
   const shared = balls.map((notes) => {
     const ball = new Kusudama(notes.map(({ seat, note }) => ({ session: sessions[seat], note })))
     for (const { session, note } of ball.members) session.shareKusudama(note, ball)

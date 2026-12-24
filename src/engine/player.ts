@@ -124,6 +124,13 @@ export type Chart = {
    */
   second?: Second
   /**
+   * The record is of a remote match (远程双人: two players, each on a machine of their own). Every
+   * kusudama is then shown as an ordinary balloon, as they saw it, and a `second` shares nothing
+   * with this one and holds no hands. What either comes to is the same without it. To be said of
+   * such a record whether it is shown alone or with the other's.
+   */
+  remote?: boolean
+  /**
    * The backdrop it asks for by name (its SCENEPRESET), of those the stage's catalog has. Left out,
    * or a name the catalog does not have, the stage's parts are drawn at random.
    */

@@ -16,6 +16,7 @@
 //        + 8 if the notes holding hands did, and each changed set in that order as 32 notes a
 //        number, the lowest bit first; bars come after the notes.
 //   {"kind":"pair","text":…,"seats":[{"course":…,"side":…,"replay":""},{…}],"route":…,"rate":…,
+//    "remote":false|true,    with remote nothing is shared, each kusudama has a ball of its own
 //    "steps":[seat,kind,time,flag, …]}    a step of seat 0 (1P) or 1 as above, or seat 2: both to a time
 //     -> 0, for each seat the notes' count, the bars' count and each note's kind, text and ball (-1
 //        for none), the balls' count, the two plays as they opened, then after each step both
@@ -113,7 +114,7 @@ void Pair(JsonElement o)
         return;
     }
     Num(0);
-    var pair = new PairWire(PlayWire.Of(handles[0]), PlayWire.Of(handles[1]));
+    var pair = new PairWire(PlayWire.Of(handles[0]), PlayWire.Of(handles[1]), o.GetProperty("remote").GetBoolean());
     var writers = new SeatWriter[2];
     for (int seat = 0; seat < 2; seat++)
     {

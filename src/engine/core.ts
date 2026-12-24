@@ -9,12 +9,14 @@
 //
 // One seat plays, or two together (`Open.second`): 1P and 2P, each its own course, options, route
 // and result, on one clock and sharing their kusudama. What is asked of a seat is 1P's unless the
-// seat is named.
+// seat is named. In a remote match (`Open.remote`) they share nothing, and a kusudama has no ball:
+// it is told of as the balloon it is shown as.
 //
 // A play can also be judged outside, by the page (`show`): the core then only asks it on.
 
 import { BranchRoute, NoteKind, type TaikoChart, isAdlib, isKa, isLong } from 'tjaparser/chart'
 import * as lines from 'tjaparser/lines'
+import * as moji from 'tjaparser/moji'
 import * as scroll from 'tjaparser/scroll'
 import * as songInfo from 'tjaparser/songInfo'
 import {
@@ -73,7 +75,10 @@ export type ChartInfo = {
   end: number
   /** The 真打 kiwami line (ShinuchiScoring), which the score ranks are shares of. */
   kiwami: number
-  /** With two seats, a kusudama the other one has none for is a balloon here, as it is played. */
+  /**
+   * As they are shown: a kusudama without a ball is a balloon here. Of two seats at one machine
+   * that is one the other has none for; in a remote match it is every one.
+   */
   notes: ChartNote[]
 }
 
@@ -209,6 +214,11 @@ export type Open = {
   rate?: number
   /** 2P, beside the 1P seat that the rest describes. */
   second?: Second
+  /**
+   * The play is one of a remote match (远程双人), shown alone or with the other's as `second`:
+   * every kusudama is shown as a balloon, and the two share nothing. No seat's judging changes.
+   */
+  remote?: boolean
 }
 /**
  * The other seat of a play for two, on the same text: its course, and its recorded play (none: it
@@ -272,7 +282,10 @@ function span({ notes }: TaikoChart): { first: number; last: number } {
   return { first, last }
 }
 
-function infoOf({ chart, hash, record, scoring }: Loaded, begin: number, end: number): ChartInfo {
+function infoOf({ chart, hash, record, scoring }: Loaded, session: PlaySession, begin: number, end: number): ChartInfo {
+  const shown = chart.notes.map((note, i) =>
+    note.kind === NoteKind.Kusudama && session.kusudamaOf(i) === undefined ? { ...note, kind: NoteKind.Balloon, moji: moji.BALLOON } : note,
+  )
   return {
     title: chart.title,
     subtitle: plain(chart.subtitle),
@@ -285,7 +298,7 @@ function infoOf({ chart, hash, record, scoring }: Loaded, begin: number, end: nu
     begin,
     end,
     kiwami: scoring.kiwamiThreshold,
-    notes: chart.notes.map((note) => ({ kind: note.kind, time: note.time, end: note.endTime, hits: note.balloonHits, moji: note.moji })),
+    notes: shown.map((note) => ({ kind: note.kind, time: note.time, end: note.endTime, hits: note.balloonHits, moji: note.moji })),
   }
 }
 
@@ -310,6 +323,8 @@ export class Core {
   private readonly states: readonly SeatState[]
   /** The two seats' charts as they are played together; null for one seat. */
   private readonly pair: Pair | null
+  /** The play is one of a remote match. */
+  private readonly remote: boolean
   private play: Play
   /** The route every branch is shown on; undefined judges the chart's conditions. */
   private route: BranchRoute | undefined
@@ -321,12 +336,13 @@ export class Core {
   /** The furthest the play was brought to. */
   private reached = -Infinity
 
-  private constructor({ text, second, route = -1, rate = 1, ...first }: Open) {
+  private constructor({ text, second, remote = false, route = -1, rate = 1, ...first }: Open) {
     this.route = routeOf(route)
     this.rate = rate
+    this.remote = remote
     if (second) {
       // Each seat its own side where the course has it, else the single one, else 1P's.
-      this.pair = pair(loadedOf(text, { ...first, side: first.side ?? 'p1' }), loadedOf(text, { ...second, side: second.side ?? 'p2' }))
+      this.pair = pair(loadedOf(text, { ...first, side: first.side ?? 'p1' }), loadedOf(text, { ...second, side: second.side ?? 'p2' }), remote)
     } else {
       this.pair = null
     }
@@ -339,7 +355,7 @@ export class Core {
     this.play = this.opened(loaded)
     this.states = loaded.map((seat, i) => ({
       seat: i === 0 ? 1 : 2,
-      info: infoOf(seat, begin, end),
+      info: infoOf(seat, this.play.sessions[i], begin, end),
       loaded: seat,
       clocks: new scroll.ScrollClockTimeline(seat.chart),
       session: this.play.sessions[i],
@@ -391,6 +407,7 @@ export class Core {
   private opened(loaded: readonly Loaded[]): Play {
     if (this.pair) return playTogether(this.pair, this.route, this.rate)
     const session = play(loaded[0], this.route, this.rate)
+    if (this.remote) session.dropBalls()
     return { sessions: [session], advance: (time) => told(session.advance(time, !session.recorded)) }
   }
 
@@ -418,6 +435,7 @@ export class Core {
   /** The page's own play from here on, as far as it is. It is of one seat: a play of two takes none. */
   show(play: OutsidePlay): void {
     if (this.pair) throw new Error("A play for two seats cannot show the page's own play.")
+    if (this.remote) play.session.dropBalls()
     this.guest = play
     this.put({ sessions: [play.session], advance: (time) => told(play.advance(time)) })
   }
@@ -643,12 +661,12 @@ export class Core {
     while (time < end) {
       time += LISTEN_STEP
       for (const event of play.advance(time)) {
-        const { seat, session } = this.states[event.seat]
+        const { seat, session, info } = this.states[event.seat]
         const note = session.chart.notes[event.note]
         const roll = event.judgment === Judgment.Roll
         // The chart playing itself strikes a note on its time, and a long one as it goes.
         if (!sessions[event.seat].recorded && !event.missed) heard.push({ time: roll ? time : note.time, sound: isKa(note) ? 1 : 0, seat })
-        if (event.popped) heard.push({ time, sound: note.kind === NoteKind.Kusudama ? 3 : 2, seat })
+        if (event.popped) heard.push({ time, sound: info.notes[event.note].kind === Kind.Kusudama ? 3 : 2, seat })
       }
       sessions.forEach((session, i) => {
         session.presses.length = 0

@@ -9,6 +9,7 @@
 //   &course2=Hard  &replay2=<url>    2P plays along on a second lane: either is enough (the course
 //                                    is 1P's, or the chart plays itself, where one is left out)
 //   &side=p1|p2|single  &side2=      the seat's block of a course written for two
+//   &remote                          the play, or both, are of a remote match: every kusudama is shown as a balloon
 //   &t=<seconds>                     where to start
 //   &autoplay  &mute  &lang=ja|en|zh  &stage=0  &don=0
 //   &distributionRoot=<distribution root, e.g. https://distrib.ourtaiko.org/>
@@ -71,7 +72,7 @@ async function show(player: Player, { chart: text, replay, replay2 = null, music
   const course = hardest(song)
   const second = secondOf(course, replay2)
   if (second) seatTwo(player)
-  const info = await player.open({ text, course, side: sideOf('side'), replay, second: second ?? undefined, files: chosen ? undefined : { music } })
+  const info = await player.open({ text, course, side: sideOf('side'), replay, second: second ?? undefined, remote: flag('remote'), files: chosen ? undefined : { music } })
   document.title = info.title ? `${info.title} · OTView` : 'OTView'
   controls.opened()
   const from = Number(query.get('t'))
