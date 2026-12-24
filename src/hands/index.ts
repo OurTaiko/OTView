@@ -16,7 +16,6 @@ import {
   Color,
   DirectionalLight,
   Fog,
-  Mesh,
   NeutralToneMapping,
   type Object3D,
   PCFShadowMap,
@@ -28,7 +27,6 @@ import {
   WebGLRenderer,
 } from 'three'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { clone as copyOf } from 'three/addons/utils/SkeletonUtils.js'
 import { type Download, Downloads, type RemoteFile } from '../engine/downloads'
 import type { CameraMove, HandPress, Hands, HandsView, People } from '../engine/hands'
@@ -38,9 +36,11 @@ import { HandsCamera } from './camera'
 import { drums } from './drum'
 import { Drummer } from './drummer'
 import { Person, modelOf } from './person'
+import { disposeOf, emptyRoom, type Room, roomOf } from './room'
 
 export type { HandPress, Hands, HandsView, People } from '../engine/hands'
 export type { Seat } from '../engine/seat'
+export type { Room } from './room'
 
 export type HandsOptions = {
   /** Where the package's `hands` folder is served, as `${assets}hands/`; ends with a slash. */
@@ -53,6 +53,8 @@ export type HandsOptions = {
    * and the 2P seat's: only hands made with one have a second person.
    */
   person?: People
+  /** What the cabinet stands in (hands/README.md); a bare floor where there is none, or it cannot be had. */
+  room?: Room | null
   /** Told that a seat's `person` could not be had or used, and why; without it the console is. */
   onPersonFailed?: (error: unknown, seat: Seat) => void
 }
@@ -67,7 +69,6 @@ class ThreeHands implements Hands {
   readonly canvas: HTMLCanvasElement
   private readonly scene = new Scene()
   private readonly camera: HandsCamera
-  private readonly room: Object3D
   private readonly sun: SpotLight
   /** The fill from the left, for the 1P seat's outer side: with two the lamp does not reach it. */
   private readonly leftFill: DirectionalLight
@@ -81,26 +82,20 @@ class ThreeHands implements Hands {
     private readonly cabinet: Cabinet,
     person: Person,
     second: Person | null,
-    room: Object3D,
+    private readonly room: Object3D,
   ) {
     this.canvas = renderer.domElement
     this.first = new Drummer(person, 1)
     this.second = second && new Drummer(second, 2)
     this.camera = new HandsCamera({ 1: person.eyes, 2: second?.eyes })
     const { scene } = this
-    this.room = room
-    room.position.set(-1.85, -0.16, 2.9)
-    room.getObjectByName('arcadehall_island')?.removeFromParent()
-    room.traverse((part) => {
-      if ((part as Mesh).isMesh) (part as Mesh).receiveShadow = true
-    })
-    scene.background = new Color(0x07070a)
+    scene.background = new Color(0x28242e)
     scene.fog = new Fog(0x28242e, 4.4, 8.3)
     const pmrem = new PMREMGenerator(renderer)
-    const roomEnv = new RoomEnvironment()
-    scene.environment = pmrem.fromScene(roomEnv, 0.04).texture
+    const lights = new RoomEnvironment()
+    scene.environment = pmrem.fromScene(lights, 0.04).texture
     scene.environmentIntensity = 0.36
-    roomEnv.dispose()
+    lights.dispose()
     pmrem.dispose()
 
     this.sun = new SpotLight(0xffeeda, 15, 8, 0.66, 0.8, 1.6)
@@ -118,7 +113,7 @@ class ThreeHands implements Hands {
     // What the screen and the bars throw forward.
     const glow = new PointLight(0xffc9a0, 0.5, 2.4, 1.8)
     glow.position.set(0, 1.4, screenBox.max.z + 0.22)
-    scene.add(this.sun, this.sun.target, fill, this.leftFill, glow, new AmbientLight(0xffffff, 0.35), room, cabinet.view, person.view)
+    scene.add(room, this.sun, this.sun.target, fill, this.leftFill, glow, new AmbientLight(0xffffff, 0.35), cabinet.view, person.view)
     if (second) scene.add(second.view)
     this.seatSecond(false)
   }
@@ -191,12 +186,7 @@ class ThreeHands implements Hands {
     this.first.person.dispose()
     this.second?.person.dispose()
     this.cabinet.dispose()
-    this.room.traverse((part) => {
-      const mesh = part as Mesh
-      if (!mesh.isMesh) return
-      mesh.geometry.dispose()
-      for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) material.dispose()
-    })
+    disposeOf(this.room)
     this.sun.dispose()
     this.scene.environment?.dispose()
     this.renderer.dispose()
@@ -208,10 +198,9 @@ class ThreeHands implements Hands {
 const isPair = (people: People): people is Exclude<People, RemoteFile | null> => Array.isArray(people)
 
 /** Fetches the people and the marks and builds the cabinet; rejects where there is no WebGL. */
-export async function createHands({ assets, download = new Downloads().get, person: own = null, onPersonFailed }: HandsOptions): Promise<Hands> {
+export async function createHands({ assets, download = new Downloads().get, person: own = null, room = null, onPersonFailed }: HandsOptions): Promise<Hands> {
   const file = (name: string) => download(`${assets}hands/${name}`)
   const picture = async (name: string) => createImageBitmap(new Blob([await file(name)]))
-  const room = file('arcade-hall.glb').then(async (bytes) => (await new GLTFLoader().parseAsync(bytes.buffer, '')).scene)
   // Two who chose the same model are copies of one: its meshes and pictures are there once.
   const models = new Map<string, Promise<Object3D>>()
   const personOf = async (model: RemoteFile, seat: Seat): Promise<Person> => {
@@ -232,8 +221,18 @@ export async function createHands({ assets, download = new Downloads().get, pers
     }
     return personOf({ urls: [`${assets}hands/player.glb`] }, seat)
   }
+  const around = async (): Promise<Object3D> => {
+    if (!room) return emptyRoom()
+    try {
+      return roomOf(await modelOf(await download(room.model)), room)
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') throw error
+      console.warn('The room could not be used; the cabinet stands on a bare floor instead.', error)
+      return emptyRoom()
+    }
+  }
   const [first, second] = isPair(own) ? own : [own]
-  const [person, other, play, net, arcade] = await Promise.all([load(first, 1), second === undefined ? null : load(second, 2), picture('play.png'), picture('net.png'), room])
+  const [person, other, play, net, stands] = await Promise.all([load(first, 1), second === undefined ? null : load(second, 2), picture('play.png'), picture('net.png'), around()])
   const renderer = new WebGLRenderer({ antialias: true, powerPreference: 'high-performance', preserveDrawingBuffer: true })
   renderer.toneMapping = NeutralToneMapping
   renderer.toneMappingExposure = 1
@@ -242,5 +241,5 @@ export async function createHands({ assets, download = new Downloads().get, pers
   const cabinet = new Cabinet({ play, net }, other ? [1, 2] : [1])
   play.close()
   net.close()
-  return new ThreeHands(renderer, cabinet, person, other, arcade)
+  return new ThreeHands(renderer, cabinet, person, other, stands)
 }

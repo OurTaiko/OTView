@@ -4,7 +4,7 @@
 
 import type { Result } from '../engine/core'
 import type { Fonts } from '../engine/lettering'
-import type { HandsMode, HandsView, Player } from '../engine/player'
+import { handsViews, type HandsMode, type HandsView, type Player } from '../engine/player'
 import { canListFonts, fontsOf, keepFont, keptFont, readFont, systemFonts, type OwnFont } from './font'
 import type { Words } from './strings'
 
@@ -92,6 +92,8 @@ const SYSTEM = 'system:'
 export function readSettings(): Settings {
   try {
     const stored = JSON.parse(localStorage.getItem(STORE) ?? '{}') as Partial<Settings>
+    // What is stored may be of a version with other views.
+    if (stored.handsView && !handsViews.includes(stored.handsView)) delete stored.handsView
     return { ...defaults, ...stored }
   } catch {
     return { ...defaults }
@@ -149,6 +151,8 @@ export function clockText(seconds: number): string {
 }
 
 export type ControlsOptions = {
+  /** Settings to open with in place of the viewer's own, such as an address asks for. */
+  settings?: Partial<Settings>
   /**
    * Where the keyboard shortcuts are heard. 'page' (the default): anywhere on the page, for a page
    * that is only the player. 'player': only while the player has the focus (it takes it when it
@@ -257,7 +261,7 @@ export class Controls {
     private readonly words: Words,
     private readonly options: ControlsOptions = {},
   ) {
-    this.settings = readSettings()
+    this.settings = { ...readSettings(), ...options.settings }
     this.cameraTold = this.settings.freeCamera
     root.classList.add('otp', 'otp-loading')
     root.classList.toggle('otp-touch', matchMedia('(pointer: coarse)').matches)
@@ -489,24 +493,10 @@ export class Controls {
         ['shoulder', w.viewShoulder],
         ['side', w.viewSide],
         ['cabinet', w.viewCabinet],
-        ['front', w.viewFront],
-        ['wide', w.viewWide],
-        ['high', w.viewHigh],
-        ['right', w.viewRight],
-        ['closeup', w.viewCloseup],
-        ['play', w.viewPlay],
+        ['behind', w.viewBehind],
         ['face', w.viewFace],
-        ['faceClose', w.viewFaceClose],
-        ['faceSlightLeft', w.viewFaceSlightLeft],
-        ['faceSlightRight', w.viewFaceSlightRight],
-        ['faceLow', w.viewFaceLow],
-        ['faceHigh', w.viewFaceHigh],
-        ['faceWide', w.viewFaceWide],
-        ['handsFront', w.viewHandsFront],
-        ['handsLeft', w.viewHandsLeft],
-        ['handsRight', w.viewHandsRight],
-        ['handsHigh', w.viewHandsHigh],
-        ['handsLow', w.viewHandsLow],
+        ['profile', w.viewProfile],
+        ['hands', w.viewHands],
       ],
       s.handsView,
       (view) => (s.handsView = view as HandsView),

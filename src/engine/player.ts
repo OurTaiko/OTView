@@ -84,8 +84,6 @@ export type PlayerOptions = {
   mute?: boolean
   /** Whether the stage behind the lane is shown. */
   stage?: boolean
-  /** Whether the stage's dancers open with their lead alone and grow one at a time. */
-  leadDancers?: boolean
   /**
    * The Don beside 1P's lane, made and dressed by the page (see Don). It can also be given, changed
    * or taken away later with setDon; without one the lane is shown without a Don.
@@ -451,7 +449,7 @@ export class Player {
         if (asked === this.stageAsked) this.sceneFound = found
       })
     }
-    this.staging = Backdrop.load(source, undefined, scene, two, this.options.leadDancers).then(
+    this.staging = Backdrop.load(source, undefined, scene, two).then(
       (backdrop) => {
         if (this.destroyed || asked !== this.stageAsked) return backdrop.destroy()
         this.backdrop?.destroy()

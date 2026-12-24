@@ -14,12 +14,18 @@ const before = (right: number, up: number, away: number) => drums[1].before(righ
 /** `close`, where it is another; `ofTwo`: in place of `whole` where the other seat's person would be in the way of it. */
 type Shots = { whole: Shot; close?: Shot; ofTwo?: Shot }
 
+/** Up from the floor and away from the drum. */
+type Eyes = { up: number; away: number }
+
+/** The eyes of the package's own person. */
+const EYES: Eyes = { up: 1.53, away: 0.52 }
+
 /**
  * Where the camera stands for each view, and what it looks at: with the cabinet's screen in sight,
  * and close on the drum, for a small picture beside the lane itself. These are the 1P seat's; the
- * 2P seat's are as in a mirror, but for the cabinet's, which is of everyone.
+ * 2P seat's are as in a mirror, but for those that are of everyone (`ofAll`).
  */
-const shots: Record<HandsView, Shots> = {
+const shots: Record<Exclude<HandsView, 'face' | 'profile'>, Shots> = {
   // From the player's eyes. The camera is where the head is, so only the arms are then seen (`inHead`).
   player: {
     whole: { from: before(0, 1.66, 0.62), to: before(0.08, 1.13, -0.22), fov: 62 },
@@ -39,85 +45,29 @@ const shots: Record<HandsView, Shots> = {
     // Higher, over the 2P seat's person, who would hide their drum and the screen.
     ofTwo: { from: [1.72, 2.5, 2.5], to: [0, 1.17, 0], fov: 42 },
   },
-  front: {
-    whole: { from: [0.15, 1.52, 3.25], to: [0, 1.08, -0.15], fov: 40 },
-    close: { from: [0.18, 1.45, 2.25], to: [0, 1.06, -0.05], fov: 34 },
+  behind: {
+    whole: { from: [0, 1.65, 3.2], to: [0, 1.12, -0.15], fov: 42 },
   },
-  wide: {
-    whole: { from: [-3, 2.2, 4], to: [0, 1.02, -0.2], fov: 52 },
-    close: { from: [-2, 1.75, 2.71], to: [0, 1, -0.1], fov: 42 },
-  },
-  high: {
-    whole: { from: [1.05, 2.85, 2.55], to: [0, 0.95, -0.12], fov: 46 },
-    close: { from: [0.75, 2.2, 1.6], to: [0, 1.02, -0.05], fov: 38 },
-  },
-  right: {
-    whole: { from: [1.6, 1.65, 1.6], to: [0.05, 1.12, -0.05], fov: 45 },
-    close: { from: [1.45, 1.45, 1.05], to: [0.12, 1.05, 0.02], fov: 40 },
-  },
-  closeup: {
-    whole: { from: [0.48, 1.2, 0.82], to: [-0.08, 1.06, -0.03], fov: 34 },
-    close: { from: [0.48, 1.2, 0.82], to: [-0.08, 1.06, -0.03], fov: 34 },
-  },
-  play: {
-    whole: { from: [0.95, 1.55, 1.15], to: [0.03, 1.24, -0.32], fov: 42 },
-    close: { from: [0.85, 1.48, 1.0], to: [0.03, 1.22, -0.28], fov: 40 },
-  },
-  face: {
-    whole: { from: [0.78, 1.58, 0.12], to: [-0.4, 1.45, 0.45], fov: 34 },
-    close: { from: [0.7, 1.58, 0.15], to: [-0.38, 1.45, 0.45], fov: 30 },
-  },
-  faceClose: {
-    whole: { from: [0.25, 1.58, 0.15], to: [-0.42, 1.45, 0.45], fov: 32 },
-    close: { from: [0.25, 1.58, 0.15], to: [-0.42, 1.45, 0.45], fov: 32 },
-  },
-  faceSlightLeft: {
-    whole: { from: [-0.472, 1.55, -0.504], to: [-0.42, 1.47, 0.47], fov: 32 },
-    close: { from: [-0.467, 1.52, -0.3], to: [-0.42, 1.47, 0.47], fov: 30 },
-  },
-  faceSlightRight: {
-    whole: { from: [-0.038, 1.55, -0.428], to: [-0.42, 1.47, 0.47], fov: 32 },
-    close: { from: [-0.113, 1.52, -0.238], to: [-0.42, 1.47, 0.47], fov: 30 },
-  },
-  faceLow: {
-    whole: { from: [1.0, 1.05, 0.15], to: [-0.4, 1.45, 0.45], fov: 36 },
-    close: { from: [0.85, 1.15, 0.2], to: [-0.4, 1.45, 0.45], fov: 34 },
-  },
-  faceHigh: {
-    whole: { from: [0.9, 1.78, 0.25], to: [-0.4, 1.48, 0.45], fov: 34 },
-    close: { from: [0.78, 1.72, 0.22], to: [-0.4, 1.48, 0.45], fov: 32 },
-  },
-  faceWide: {
-    whole: { from: [1.45, 1.55, -0.5], to: [-0.4, 1.02, 0.4], fov: 44 },
-    close: { from: [1.3, 1.51, -0.35], to: [-0.4, 1.05, 0.4], fov: 40 },
-  },
-  handsFront: {
-    whole: { from: [0, 1.28, 1.08], to: [0, 1.03, 0.05], fov: 33 },
-    close: { from: [0, 1.24, 0.95], to: [0, 1.03, 0.05], fov: 31 },
-  },
-  handsLeft: {
-    whole: { from: [-1.25, 1.25, 0.1], to: [-0.05, 1.03, 0.05], fov: 34 },
-    close: { from: [-1.1, 1.2, 0.12], to: [-0.05, 1.03, 0.05], fov: 32 },
-  },
-  handsRight: {
-    whole: { from: [0.95, 1.22, 0.78], to: [0.1, 1.03, 0.06], fov: 34 },
-    close: { from: [0.85, 1.18, 0.68], to: [0.12, 1.03, 0.06], fov: 32 },
-  },
-  handsHigh: {
-    whole: { from: [0.25, 1.78, 0.95], to: [0, 1.02, 0.05], fov: 34 },
-    close: { from: [0.22, 1.65, 0.83], to: [0, 1.03, 0.05], fov: 32 },
-  },
-  handsLow: {
-    whole: { from: [0.1, 0.82, 0.95], to: [0, 1.05, 0.05], fov: 34 },
-    close: { from: [0.08, 0.9, 0.83], to: [0, 1.04, 0.05], fov: 32 },
+  // From over the drum's far side.
+  hands: {
+    whole: { from: before(0, 1.55, -0.42), to: before(0, 1.05, 0.2), fov: 50 },
   },
 }
 
-/** A view's shot from a seat; `two` where both are taken. */
-function shotOf(view: HandsView, close: boolean, seat: Seat, two: boolean): Shot {
-  const { whole, close: near, ofTwo } = shots[view]
+/** The views of the person rather than of the drum, from its far side: whoever plays, by where their eyes are. */
+const portraits: Record<'face' | 'profile', (eyes: Eyes) => Shot> = {
+  face: ({ up, away }) => ({ from: before(0.08, up + 0.04, away - 0.85), to: before(0, up - 0.08, away), fov: 34 }),
+  // From their other side than where a second person stands.
+  profile: ({ up, away }) => ({ from: before(-1, up + 0.02, away - 0.95), to: before(0.02, up - 0.25, away - 0.12), fov: 42 }),
+}
+
+const ofAll: readonly HandsView[] = ['cabinet', 'behind']
+
+/** A view's shot from a seat; `two` where both are taken, `eyes` of the person at it. */
+function shotOf(view: HandsView, close: boolean, seat: Seat, two: boolean, eyes: Eyes): Shot {
+  const { whole, close: near, ofTwo }: Shots = view === 'face' || view === 'profile' ? { whole: portraits[view](eyes) } : shots[view]
   const shot = (close && near) || (two && ofTwo) || whole
-  if (seat === 1 || view === 'cabinet') return shot
+  if (seat === 1 || ofAll.includes(view)) return shot
   const mirror = ([x, y, z]: Shot['from']): Shot['from'] => [-x, y, z]
   return { from: mirror(shot.from), to: mirror(shot.to), fov: shot.fov }
 }
@@ -132,10 +82,7 @@ const OUT_OF_HEAD = 0.3
 const STEEPEST = Math.PI * 0.48
 const FOV = { least: 10, most: 120 }
 /** Over the floor, and no further than the fog lets the cabinet be seen from. */
-const ROOM = { min: new Vector3(-5, 0.05, -5), max: new Vector3(5, 4, 5) }
-
-/** Up from the floor and away from the drum. */
-type Eyes = { up: number; away: number }
+const ROOM = { min: new Vector3(-4, 0.05, -4), max: new Vector3(4, 4, 4) }
 
 export class HandsCamera {
   readonly camera = new PerspectiveCamera(50, 16 / 9, NEAR, 20)
@@ -155,8 +102,8 @@ export class HandsCamera {
   setView(view: HandsView, close: boolean, seat: Seat = 1, two = false): void {
     this.view = view
     this.seat = seat
-    this.shot = shotOf(view, close, seat, two)
     const own = this.own[seat]
+    this.shot = shotOf(view, close, seat, two, own ?? EYES)
     if (own && view === 'player') this.shot = { ...this.shot, from: drums[seat].before(0, own.up + OVER_EYES.up, own.away + OVER_EYES.away).toArray() }
     this.camera.position.set(...this.shot.from)
     this.aim()

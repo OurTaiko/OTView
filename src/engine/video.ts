@@ -73,14 +73,7 @@ export class VideoWriter {
     const output = new media.Output({ format, target })
     // About 10 Mbit/s at 1080p60: what a video site asks for. (mediabunny's QUALITY_HIGH came to three times that.)
     const bitrate = Math.max(2_000_000, Math.round(width * height * fps * BITS_PER_PIXEL))
-    // The export is a batch job, so let the browser pick the GPU encoder when it has one; a page
-    // with a hardware encoder should not spend the whole export in software.
-    const picture = new media.CanvasSource(canvas, {
-      codec: found.video,
-      bitrate,
-      keyFrameInterval: 2,
-      hardwareAcceleration: 'prefer-hardware',
-    })
+    const picture = new media.CanvasSource(canvas, { codec: found.video, bitrate, keyFrameInterval: 2 })
     output.addVideoTrack(picture, { frameRate: fps })
     let sound: import('mediabunny').AudioBufferSource | null = null
     if (audio && found.audio) {

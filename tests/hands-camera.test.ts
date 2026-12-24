@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest'
 import { handsViews } from '../src/engine/hands'
 import { screenBox } from '../src/hands/cabinet'
 import { HandsCamera } from '../src/hands/camera'
+import { drums } from '../src/hands/drum'
 
 const facing = ({ camera }: HandsCamera) => camera.getWorldDirection(new Vector3())
 const middle = screenBox.getCenter(new Vector3())
@@ -91,13 +92,13 @@ describe('the free camera', () => {
 })
 
 describe("the 2P seat's views", () => {
-  it('are the 1P seat\'s in a mirror, but for the cabinet\'s', () => {
+  it('are the 1P seat\'s in a mirror, but for those of everyone', () => {
     for (const view of handsViews)
       for (const close of [false, true]) {
         const [one, two] = [new HandsCamera(), new HandsCamera()]
         one.setView(view, close, 1, true)
         two.setView(view, close, 2, true)
-        const over = view === 'cabinet' ? 1 : -1
+        const over = view === 'cabinet' || view === 'behind' ? 1 : -1
         const mirrored = (v: Vector3) => v.setX(v.x * over)
         expect(two.camera.position.distanceTo(mirrored(one.camera.position.clone())), `${view} ${close}`).toBeCloseTo(0, 9)
         expect(facing(two).distanceTo(mirrored(facing(one))), `${view} ${close}`).toBeCloseTo(0, 9)
@@ -118,16 +119,47 @@ describe("the 2P seat's views", () => {
   })
 })
 
+describe('the views of a person', () => {
+  const people = ['face', 'profile'] as const
+
+  it('are from before them, by where their eyes are', () => {
+    for (const view of people)
+      for (const eyes of [{ up: 1.2, away: 0.45 }, { up: 1.6, away: 0.6 }]) {
+        const hands = new HandsCamera({ 1: eyes })
+        hands.setView(view, false)
+        const at = drums[1].before(0, eyes.up, eyes.away)
+        const to = at.clone().sub(hands.camera.position)
+        expect(to.angleTo(facing(hands)), view).toBeLessThan(0.3)
+        // The person faces the drum: the camera has to be on that side of them.
+        expect(to.dot(drums[1].before(0, 0, 1).sub(drums[1].before(0, 0, 0))), view).toBeGreaterThan(0.5)
+      }
+  })
+
+  it('and of their hands are not hidden by whoever is at the other drum', () => {
+    for (const view of [...people, 'hands'] as const) {
+      const hands = new HandsCamera()
+      hands.setView(view, false, 1, true)
+      const from = hands.camera.position
+      const other = drums[2].before(0, 0, 0.55)
+      // As far as their own person, and no further.
+      const far = from.distanceTo(drums[1].before(0, from.y, 0.5))
+      for (let on = 0; on < far; on += 0.02) {
+        const point = from.clone().addScaledVector(facing(hands), on).setY(0)
+        expect(point.distanceTo(other), view).toBeGreaterThan(0.35)
+      }
+    }
+  })
+})
+
 describe("the cabinet's screen", () => {
-  it('is seen in every view but the small one from the player\'s eyes', () => {
-    // The base views look at the cabinet; the extra close views added locally look at the
-    // character and at the hands, so the screen is not in their frame.
-    for (const view of ['player', 'shoulder', 'side', 'cabinet'] as const)
+  it('is seen in every view towards it but the small one from the player\'s eyes', () => {
+    const away = ['face', 'profile', 'hands']
+    for (const view of handsViews)
       for (const close of [false, true]) {
         const hands = new HandsCamera()
         for (const two of [false, true]) {
           hands.setView(view, close, 1, two)
-          expect(hands.sees(screenBox), `${view} ${close} ${two}`).toBe(!(view === 'player' && close))
+          expect(hands.sees(screenBox), `${view} ${close} ${two}`).toBe(!(view === 'player' && close) && !away.includes(view))
         }
       }
   })

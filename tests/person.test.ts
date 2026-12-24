@@ -126,6 +126,36 @@ describe("someone else's model", () => {
       turned(up, forward).forEach((turn, nth) => expect(turn.angleTo(straight[nth])).toBeLessThan(0.2))
   })
 
+  it('moves its eyes, lids and hair where it has them, the same whenever it comes to a time', () => {
+    const model = doll()
+    const head = model.getObjectByName('head') as Bone
+    const add = (name: string) => {
+      const bone = Object.assign(new Bone(), { name })
+      head.add(bone)
+      return bone
+    }
+    const [eye, hair, turned] = ['eye_L', 'hair_後髪', 'eye_R'].map(add)
+    turned.rotation.x = 0.5
+    const mesh = model.children.find((part) => part instanceof SkinnedMesh) as SkinnedMesh
+    mesh.geometry.morphAttributes.position = [mesh.geometry.attributes.position.clone()]
+    mesh.updateMorphTargets()
+    mesh.morphTargetDictionary = { blink: 0 }
+    const person = new Person(model, drums[1])
+    const strokes = strokesOf([1, 1.1, 1.2, 1.3, 1.4].map((time) => ({ time, key: 1 })))
+    const at = (time: number) => {
+      person.pose(strokes, time)
+      return [eye.rotation.y, hair.rotation.x, mesh.morphTargetInfluences?.[0]]
+    }
+    const busy = at(0.95)
+    expect(busy[0]).toBeGreaterThan(0.05)
+    expect(busy[1]).not.toBe(0)
+    expect(at(1.76)[2]).toBe(1)
+    expect(at(0.95)).toEqual(busy)
+    // One that comes turned would not be turned the same way, so it is let be.
+    expect(turned.rotation.x).toBe(0.5)
+    person.dispose()
+  })
+
   it('can be two people, who each play their own and see their own hands', () => {
     const model = doll()
     const [one, two] = [drums[1], drums[2]].map((drum) => new Person(clone(model), drum))

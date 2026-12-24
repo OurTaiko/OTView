@@ -34,7 +34,7 @@
 | 读谱 | `external/TJAParser-TypeScript`（子模块） | [TJAParser-TypeScript](https://github.com/OurTaiko/TJAParser-TypeScript)：C# TJAParser 的 TypeScript 版，代码里叫 `tjaparser`。直接编译它的源码，发布的包里已经带上，使用方不用另装 |
 | 判定 | `src/play/` | 游戏 `PlaySession` 的 TypeScript 版：判定窗口、长音符、Kadon、Ad-Lib、地雷、分歧条件、真打计分、魂槽、练习起点、回放记录。回放要和游戏判得一样，所以整套都在 |
 | 引擎 | `src/engine/` | 不知道页面长什么样。`core.ts` 把一张谱和它的一次游玩带到任意时间；`player.ts` 把各样拼起来；`transport.ts` 是唯一的时钟（Web Audio）；`seat-view.ts` 是一个座位的画面：`lane.ts`、`effects.ts` 画它的轨道和特效，2P 与 1P 不同的位置和图全在 `layout.ts` 一张表里；`kusudama.ts`、`titles.ts` 是两人共用的彩球和歌名；`backdrop.ts`、`otanim.ts` 画背景与舞台（游戏的 `.otanim`）；`lyrics/` 读歌词文件并画歌词，`movie.ts` 和 `picture.ts` 是谱面自己的背景视频和图片；`don.ts`、`don/` 决定咚做什么动作、站在哪，并把它的画布放进场景；咚本身不在这里，是页面传进来的（见下） |
-| 虚拟手元 | `src/hands/`、`src/engine/hands.ts` | 回放里每次击打由一个 3D 的人打出来（three.js）。`motion.ts` 由记录算出每只手的动作（单独的击打用手臂，连续交互时逐渐改用手腕；同一只手极快的两下认作滚奏、kd 或 dk，画成一次挥棒打两下，界线在 `ROLLS`），`drum.ts` 是鼓面和棒的位置，`person.ts` 是人（手臂、身体），`cloth.ts` 是人身上会摆动的长袖和飘带（模型自己指明，见 [hands/README.md](hands/README.md)），`grip.ts` 是握棒，`cabinet.ts` 是机台，`art.ts` 是印在上面的图案，`shapes.ts` 是它用到的外形（看板沿着图案的边缘裁出来），`camera.ts` 是镜头（各视角的位置、自由视角、看不看得见机台屏幕）；`engine/hands.ts` 把它的画布放进画面。包的另一个入口 `otview/hands` |
+| 虚拟手元 | `src/hands/`、`src/engine/hands.ts` | 回放里每次击打由一个 3D 的人打出来（three.js）。`motion.ts` 由记录算出每只手的动作（单独的击打用手臂，连续交互时逐渐改用手腕；同一只手极快的两下认作滚奏、kd 或 dk，画成一次挥棒打两下，界线在 `ROLLS`），`drum.ts` 是鼓面和棒的位置，`person.ts` 是人（手臂、身体），`cloth.ts` 是人身上会摆动的长袖和飘带（模型自己指明，见 [hands/README.md](hands/README.md)），`face.ts` 是眼睛的朝向和眨眼，`hair.ts` 是头发的轻摆，`grip.ts` 是握棒，`cabinet.ts` 是机台，`art.ts` 是印在上面的图案，`shapes.ts` 是它用到的外形（看板沿着图案的边缘裁出来），`room.ts` 是机台站的场景，`camera.ts` 是镜头（各视角的位置、自由视角、看不看得见机台屏幕）；`engine/hands.ts` 把它的画布放进画面。包的另一个入口 `otview/hands` |
 | 控制条 | `src/ui/` | 控制条、设置、快捷键、手势、三种语言；全是盖在画布上的普通 HTML |
 | 包的入口 | `src/index.ts` | 包对外给的东西：`Player`、`Controls`、`wordsFor`、`Don` 等 |
 | 本仓库的页面 | `src/main.ts`、`src/page/`、`index.html` | 读地址参数、取谱面和音频、做一只咚传给播放器。不进包 |
@@ -89,11 +89,11 @@
   打鼓面还是鼓边都是真的；两次击打之间手怎么抬、抬多高是按间隔编的，记录里没有。动作是时间的纯函数（先由整份记录排好每只手的
   击打，再按当前时间取姿势），所以会提前抬棒，跳转、暂停、倍速和导出都一致；只有模型自带的会摆动的布料要从前面一步步算过来（固定步长，跳转时先算前 1.5 秒）。同一侧 12 毫秒内的两次输入算一下。谱面自己演奏时
   没有左右手的数据，所以没有手元。
-  握棒按模型的皮肤算：棒斜穿掌心，拇指和食指捏住作支点，其余三指包住，抬起时松开一点；载入时算一次。三档：画面右下角的小窗、全画面（谱面放在机台的屏幕上）、关；二十二个视角：第一人称、肩后、侧面、机台全景、正面、厅内全景、高机位、右侧、手部特写、机台近景、人物正面、脸部特写、微侧左、微侧右、仰拍人物、俯拍人物、人物中景、手部正面、手部左前、手部右前、手部俯拍、手部仰拍。
+  握棒按模型的皮肤算：棒斜穿掌心，拇指和食指捏住作支点，其余三指包住，抬起时松开一点；载入时算一次。三档：画面右下角的小窗、全画面（谱面放在机台的屏幕上）、关；八个视角：第一人称、肩后、侧面、机台全景、身后、人物正面、人物侧面、手部正面。
+  模型有眼睛、眨眼和头发的数据时，眼睛会看向接下来更忙的那只手，隔几秒眨一次眼，头发轻摆。机台站的场景可以由页面给（`room`），默认是一块空地。都见 [hands/README.md](hands/README.md)。
   两个人的回放有两个人，各打各的鼓，镜头跟着其中一人（`setHandsSeat`）；小窗缩小放在 2P 魂槽下面靠右，不盖住第二条轨道。
   全画面时一帧画两次谱面场景：先画一次给机台屏幕当贴图，再画最终画面。1P 站在左边的鼓前，2P 在右边。
   设置里可以开“自由视角”（要鼠标，触屏的手势不变）：WASD 移动，E／Q 升降，Shift 快、C 慢，左键拖动旋转，右键拖动调 FOV，R 恢复方向和 FOV（位置不变），连按两次连位置一起恢复。
-  人物模型有眼睛骨骼、眨眼 morph 和头发骨骼时，瞳孔会随前方音符密集的一侧左右扫视、定时眨眼，头发轻摆，人物也会呼吸（见 hands/README.md）。
   打开后关掉设置面板时，画面上方显示一次这些按键；操作指南里也有。
   单击播放、滚轮跳转等照旧，只有拖动和长按让给镜头。关掉它、换视角或换显示方式，镜头就回到该视角原来的位置。加减速不用 Ctrl：Ctrl+W 会关掉网页。
 - **控制条按播放器自己的大小排，不按窗口。** 窄于 480 像素时音量收进设置、重播按钮不出现；宽不到 480 或高不到 360 时，
@@ -293,7 +293,7 @@ const player = await Player.create(host, {
   assets, // 包里的 hands/ 也要放在它下面：<assets>hands/（约 1.1 MB）
   hands: async (download, person) => (await import('otview/hands')).createHands({ assets, download, person }),
 })
-player.setHands('corner', 'player') // 'off' | 'corner' | 'full'；视角 'player' | 'shoulder' | 'side' | 'cabinet'
+player.setHands('corner', 'player') // 'off' | 'corner' | 'full'；视角见 handsViews
 ```
 
 打鼓的人可以换：`player.setPerson({ urls, size, sha256 })` 给另一个人物模型的地址，`null` 换回包里自带的人；模型的要求见 [hands/README.md](hands/README.md)。
@@ -301,7 +301,7 @@ player.setHands('corner', 'player') // 'off' | 'corner' | 'full'；视角 'playe
 
 给了 `hands`，打开回放时控制条上就有它的按钮，设置里有显示方式和视角（默认小窗、第一人称），`Controls` 会自己调 `setHands`。
 不给就没有，其余不变。做出来的手元归播放器，`player.destroy()` 会一起销毁。
-自由视角在播放器这边是 `setFreeCamera(on)`、`moveCamera({ forward, right, up, yaw, pitch, zoom })`、`aimCamera()`、`resetCamera()`，也由 `Controls` 调；自己做 `Hands` 的话 `moveCamera`、`aimCamera` 可以不给，镜头就只有这些机位。
+自由视角在播放器这边是 `setFreeCamera(on)`、`moveCamera({ forward, right, up, yaw, pitch, zoom })`、`aimCamera()`、`resetCamera()`，也由 `Controls` 调；自己做 `Hands` 的话 `moveCamera`、`aimCamera` 可以不给，镜头就只有这些视角的固定位置。
 
 离开页面时 `controls.destroy()`、`player.destroy()`，再 `don.dispose()`（咚和名牌是网站的，播放器不销毁它们）。
 
