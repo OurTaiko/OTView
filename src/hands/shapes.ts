@@ -6,6 +6,17 @@ import { BufferGeometry, ExtrudeGeometry, Float32BufferAttribute, Path, Shape, V
 
 export type Point = readonly [number, number]
 
+/** How finely what is round is made: all of it as it is drawn here, less for the models tools/export-cabinet.mjs writes. */
+export type Detail = {
+  /** The share of the segments round a turned thing. */
+  round: number
+  /** The steps a rounded edge has. */
+  bevels: number
+  /** How far off an outline a point may be to be left out. */
+  within: number
+}
+export const FULL: Detail = { round: 1, bevels: 4, within: 0 }
+
 const shapeOf = (points: readonly Point[]) => new Shape(points.map(([x, y]) => new Vector2(x, y)))
 
 /** The right half of an outline, from the middle round to the middle, and its mirror. */
@@ -18,41 +29,40 @@ export function along(draw: (path: Path) => void, divisions = 12): Point[] {
   return path.getPoints(divisions).map(({ x, y }): Point => [x, y])
 }
 
-export function extrude(shape: Shape | readonly Point[], depth: number, bevel = 0): ExtrudeGeometry {
-  return new ExtrudeGeometry(shape instanceof Shape ? shape : shapeOf(shape), {
+export function extrude(outline: readonly Point[], depth: number, bevel = 0, { bevels, within }: Detail = FULL): ExtrudeGeometry {
+  return new ExtrudeGeometry(shapeOf(within > 0 ? simplified(outline, within) : outline), {
     depth,
-    curveSegments: 20,
     bevelEnabled: bevel > 0,
     bevelSize: bevel,
     bevelThickness: bevel,
-    bevelSegments: 4,
+    bevelSegments: bevels,
   })
 }
 
 /** A slab lying on the floor plan `outline`, from `bottom` up. A bevel rounds its edge outward. */
-export function slab(outline: readonly Point[], bottom: number, height: number, bevel = 0): BufferGeometry {
+export function slab(outline: readonly Point[], bottom: number, height: number, bevel = 0, detail = FULL): BufferGeometry {
   const plan = outline.map(([x, z]): Point => [x, -z])
-  return extrude(plan, height - bevel * 2, bevel)
+  return extrude(plan, height - bevel * 2, bevel, detail)
     .rotateX(-Math.PI / 2)
     .translate(0, bottom + bevel, 0)
 }
 
 /** A solid with the side view `profile` ([z, y]), `width` wide about the middle. */
-export function solid(profile: readonly Point[], width: number, bevel = 0): BufferGeometry {
-  return extrude(profile, width - bevel * 2, bevel)
+export function solid(profile: readonly Point[], width: number, bevel = 0, detail = FULL): BufferGeometry {
+  return extrude(profile, width - bevel * 2, bevel, detail)
     .translate(0, 0, bevel - width / 2)
     .rotateY(-Math.PI / 2)
 }
 
 /** A strip of cloth `width` wide laid along `path` ([z, y]). */
-export function ribbon(path: readonly Point[], width: number, thickness: number): BufferGeometry {
+export function ribbon(path: readonly Point[], width: number, thickness: number, detail = FULL): BufferGeometry {
   const under = path.map(([z, y], i): Point => {
     const [az, ay] = path[Math.max(i - 1, 0)]
     const [bz, by] = path[Math.min(i + 1, path.length - 1)]
     const length = Math.hypot(bz - az, by - ay) || 1
     return [z - ((by - ay) / length) * thickness, y + ((bz - az) / length) * thickness]
   })
-  return solid([...path, ...under.reverse()], width)
+  return solid([...path, ...under.reverse()], width, 0, detail)
 }
 
 /** An upright sheet along `path` ([x, z]), its picture unrolled over the whole of it. */

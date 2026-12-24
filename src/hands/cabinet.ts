@@ -58,7 +58,7 @@ import {
   type Marks,
 } from './art'
 import { FACE_RADIUS, RIM_RADIUS, STICK_LENGTH, STICK_RADIUS, TILT, drums, landing, type Drum } from './drum'
-import { along, extrude, laid, mirrored, ribbon, sheet, slab, solid, type Point } from './shapes'
+import { FULL, along, extrude, laid, mirrored, ribbon, sheet, slab, solid, type Detail, type Point } from './shapes'
 
 const CHEST_TOP = 0.6
 const CHEST_BOTTOM = 0.07
@@ -120,8 +120,11 @@ export class Cabinet {
   private readonly gold = this.paint(0xd9a63a, 0.35, 0.5)
   private readonly steel = this.paint(0x9a9ca2, 0.35, 0.8)
 
-  /** `seats`: whose drums are played, and light up. */
-  constructor(marks: Marks, seats: readonly Seat[]) {
+  /**
+   * `seats`: whose drums are played, and light up. With `parts` it is left in its parts, for
+   * tools/cabinet to make models of; what a model has as a mesh of its own has that one's name.
+   */
+  constructor(marks: Marks, seats: readonly Seat[], private readonly detail: Detail = FULL, parts = false) {
     const lamp = this.own(lampArt())
     this.lamps = this.own(new MeshStandardMaterial({ map: lamp, emissiveMap: lamp, emissive: 0xffffff, emissiveIntensity: 0.62, roughness: 0.5, side: DoubleSide }))
     // Dark until the lane's picture comes.
@@ -130,13 +133,18 @@ export class Cabinet {
     this.desk(marks)
     this.housing()
     this.boards(marks)
-    const parts = this.drumParts()
+    const drumParts = this.drumParts()
     for (const drum of [drums[1], drums[2]]) {
       this.pocket(drum.side)
-      this.drum(drum, parts)
+      this.drum(drum, drumParts)
     }
-    this.join()
+    if (!parts) this.join()
     for (const seat of seats) this.glows(drums[seat])
+  }
+
+  /** Of the segments something round has here, those it has in this detail. */
+  private round(segments: number, least = 3): number {
+    return Math.max(least, Math.round(segments * this.detail.round))
   }
 
   private own<T extends { dispose(): void }>(thing: T): T {
@@ -188,8 +196,8 @@ export class Cabinet {
   }
 
   private chest(marks: Marks): void {
-    const { white, red, dark, steel } = this
-    this.add(slab(CHEST, CHEST_BOTTOM - 0.012, CHEST_TOP - CHEST_BOTTOM), white)
+    const { white, red, dark, steel, detail } = this
+    this.add(slab(CHEST, CHEST_BOTTOM - 0.012, CHEST_TOP - CHEST_BOTTOM, 0, detail), white)
     // What is printed goes round the front from corner to corner.
     const front = CHEST.filter(([, z]) => z > -0.115).map(([x, z]): Point => [x * 1.0025, z + 0.0015])
     const start = front.findIndex(([x], i) => x > 0 && (front[i + 1]?.[0] ?? 0) < 0)
@@ -204,20 +212,20 @@ export class Cabinet {
       flank.rotation.y = (side * Math.PI) / 2
     }
     // The top: a red lip round dark wood.
-    this.add(slab(TOP, CHEST_TOP - 0.024, 0.03, 0.013), red)
+    this.add(slab(TOP, CHEST_TOP - 0.024, 0.03, 0.013, detail), red)
     const wood = deskArt()
-    this.add(laid(extrude(TOP.map(([x, z]): Point => [x * 0.985, -z * 0.985 - 0.004]), 0.001)).rotateX(-Math.PI / 2), this.printed(wood, 0.7), [0, CHEST_TOP + 0.0062, 0])
+    this.add(laid(extrude(TOP.map(([x, z]): Point => [x * 0.985, -z * 0.985 - 0.004]), 0.001, 0, detail)).rotateX(-Math.PI / 2), this.printed(wood, 0.7), [0, CHEST_TOP + 0.0062, 0])
 
     // The small screen that takes a card, and the slot under it.
     const touch = new Group()
     touch.position.set(0, CHEST_TOP - 0.092, CHEST_FRONT + 0.024)
     touch.rotation.x = -0.12
-    this.add(extrude(rounded(0.176, 0.112, 0.008), 0.026, 0.005), dark, [0, 0, -0.013], touch)
+    this.add(extrude(rounded(0.176, 0.112, 0.008), 0.026, 0.005, detail), dark, [0, 0, -0.013], touch)
     const shining = this.own(new MeshStandardMaterial({ map: this.own(touchArt()), emissive: 0xffffff, emissiveIntensity: 0.55, roughness: 0.25 }))
     shining.emissiveMap = shining.map
     this.add(new PlaneGeometry(0.158, 0.094), shining, [0, 0.002, 0.0186], touch)
     this.view.add(touch)
-    this.add(extrude(rounded(0.112, 0.022, 0.004), 0.012, 0.003), dark, [0, CHEST_TOP - 0.182, CHEST_FRONT + 0.002])
+    this.add(extrude(rounded(0.112, 0.022, 0.004), 0.012, 0.003, detail), dark, [0, CHEST_TOP - 0.182, CHEST_FRONT + 0.002])
     this.add(new BoxGeometry(0.086, 0.004, 0.002), steel, [0, CHEST_TOP - 0.182, CHEST_FRONT + 0.0175])
 
     // Castors, turned a little each its own way.
@@ -227,8 +235,8 @@ export class Cabinet {
         castor.position.set(x, 0, z)
         castor.rotation.y = 0.5 + x * z
         castor.scale.setScalar(CHEST_BOTTOM / 0.084)
-        this.add(new CylinderGeometry(0.037, 0.037, 0.028, 24), dark, [0, 0.037, 0], castor).rotation.z = Math.PI / 2
-        this.add(new CylinderGeometry(0.017, 0.017, 0.032, 16), steel, [0, 0.037, 0], castor).rotation.z = Math.PI / 2
+        this.add(new CylinderGeometry(0.037, 0.037, 0.028, this.round(24, 5)), dark, [0, 0.037, 0], castor).rotation.z = Math.PI / 2
+        this.add(new CylinderGeometry(0.017, 0.017, 0.032, this.round(16, 5)), steel, [0, 0.037, 0], castor).rotation.z = Math.PI / 2
         for (const side of [-1, 1]) this.add(new BoxGeometry(0.004, 0.05, 0.034), steel, [side * 0.02, 0.054, 0], castor)
         this.add(new BoxGeometry(0.06, 0.006, 0.06), steel, [0, 0.081, 0], castor)
         this.view.add(castor)
@@ -238,34 +246,34 @@ export class Cabinet {
 
   /** Between the drums: where a card is laid, the speaker over it and the reader behind. */
   private desk(marks: Marks): void {
-    const { red, gold, dark } = this
+    const { red, gold, dark, detail } = this
     const top = CHEST_TOP + 0.007
-    this.add(slab([[-0.12, -0.19], [0.12, -0.19], [0.12, -0.066], [0.09, -0.017], [-0.09, -0.017], [-0.12, -0.066]], top, 0.014, 0.003), red)
-    const card = this.add(laid(extrude([[-0.085, 0.187], [0.085, 0.187], [0.085, 0.023], [-0.085, 0.023]], 0.0006)), this.printed(cardArt(marks), 0.3), [0, top + 0.0142, 0])
+    this.add(slab([[-0.12, -0.19], [0.12, -0.19], [0.12, -0.066], [0.09, -0.017], [-0.09, -0.017], [-0.12, -0.066]], top, 0.014, 0.003, detail), red)
+    const card = this.add(laid(extrude([[-0.085, 0.187], [0.085, 0.187], [0.085, 0.023], [-0.085, 0.023]], 0.0006, 0, detail)), this.printed(cardArt(marks), 0.3), [0, top + 0.0142, 0])
     card.rotation.x = -Math.PI / 2
     // Both lean back, one before the other, on one body.
     const lean = 0.67
-    this.add(solid([[-0.197, top], [-0.197, 0.615], [-0.322, 0.768], [-0.393, 0.849], [-0.4, 0.845], [-0.4, top]], 0.17), red)
+    this.add(solid([[-0.197, top], [-0.197, 0.615], [-0.322, 0.768], [-0.393, 0.849], [-0.4, 0.845], [-0.4, top]], 0.17, 0, detail), red)
     const plate = (width: number, height: number, art: Texture, edge: Material, y: number, z: number) => {
       const group = new Group()
       group.position.set(0, y, z)
       group.rotation.x = -lean
       const shape = arched(width, height, 0.045)
-      this.add(extrude(shape, 0.014, 0.004), edge, [0, 0, -0.014], group)
-      const face = laid(extrude(arched(width - 0.006, height - 0.004, 0.043), 0.0006))
+      this.add(extrude(shape, 0.014, 0.004, detail), edge, [0, 0, -0.014], group)
+      const face = laid(extrude(arched(width - 0.006, height - 0.004, 0.043), 0.0006, 0, detail))
       this.add(face, this.printed(art, 0.32), [0, 0, 0.0042], group)
       this.view.add(group)
       return group
     }
     const voice = plate(0.2, 0.2, voiceArt(), red, 0.627, -0.181)
-    this.add(new TorusGeometry(0.061, 0.003, 8, 40), dark, [0, 0.1085, 0.005], voice)
+    this.add(new TorusGeometry(0.061, 0.003, this.round(8), this.round(40, 8)), dark, [0, 0.1085, 0.005], voice)
     plate(0.18, 0.148, readerArt(), gold, 0.745, -0.285)
   }
 
   private housing(): void {
-    const { white, dark, gold, steel } = this
+    const { white, dark, gold, steel, detail } = this
     this.add(
-      solid([[SLOPE.front, CHEST_TOP], [SLOPE.front, SLOPE.bottom], [SLOPE.back, SLOPE.top], [SLOPE.back, HOUSING.bottom + 0.01], [CHEST_BACK, HOUSING.bottom + 0.01], [CHEST_BACK, CHEST_TOP]], 0.87),
+      solid([[SLOPE.front, CHEST_TOP], [SLOPE.front, SLOPE.bottom], [SLOPE.back, SLOPE.top], [SLOPE.back, HOUSING.bottom + 0.01], [CHEST_BACK, HOUSING.bottom + 0.01], [CHEST_BACK, CHEST_TOP]], 0.87, 0, detail),
       white,
     )
     const rise = SLOPE.top - SLOPE.bottom
@@ -275,40 +283,44 @@ export class Cabinet {
     // Its shoulders stand back, for the lamps before them.
     const shoulder = HOUSING.front - 0.115
     this.add(
-      slab([[-0.435, HOUSING.front], [0.435, HOUSING.front], [0.435, shoulder], [0.635, shoulder], [0.635, -0.72], [0.56, CHEST_BACK], [-0.56, CHEST_BACK], [-0.635, -0.72], [-0.635, shoulder], [-0.435, shoulder]], HOUSING.bottom, HOUSING.top - HOUSING.bottom),
+      slab([[-0.435, HOUSING.front], [0.435, HOUSING.front], [0.435, shoulder], [0.635, shoulder], [0.635, -0.72], [0.56, CHEST_BACK], [-0.56, CHEST_BACK], [-0.635, -0.72], [-0.635, shoulder], [-0.435, shoulder]], HOUSING.bottom, HOUSING.top - HOUSING.bottom, 0, detail),
       white,
     )
     this.add(new PlaneGeometry(0.87, HOUSING.top - HOUSING.bottom), this.printed(housingArt(), 0.45), [0, (HOUSING.top + HOUSING.bottom) / 2, HOUSING.front + 0.001])
 
     // The screen in its frame, and the camera over it.
-    this.add(extrude(rounded(SCREEN.width + 0.07, SCREEN.height + 0.07, 0.014), 0.012, 0.004), gold, [0, SCREEN.y, SCREEN.z - 0.018])
-    this.add(extrude(rounded(SCREEN.width + 0.05, SCREEN.height + 0.05, 0.01), 0.014, 0.004), dark, [0, SCREEN.y, SCREEN.z - 0.014])
+    this.add(extrude(rounded(SCREEN.width + 0.07, SCREEN.height + 0.07, 0.014), 0.012, 0.004, detail), gold, [0, SCREEN.y, SCREEN.z - 0.018])
+    this.add(extrude(rounded(SCREEN.width + 0.05, SCREEN.height + 0.05, 0.01), 0.014, 0.004, detail), dark, [0, SCREEN.y, SCREEN.z - 0.014])
     const glass = this.add(new PlaneGeometry(SCREEN.width, SCREEN.height), this.screen, [0, SCREEN.y, SCREEN.z + 0.006])
+    glass.name = 'screen'
     glass.castShadow = glass.receiveShadow = false
-    this.add(new CylinderGeometry(0.016, 0.019, 0.014, 24), dark, [0, SCREEN.y + 0.271, HOUSING.front + 0.007]).rotation.x = Math.PI / 2
-    this.add(new CylinderGeometry(0.008, 0.008, 0.004, 20), steel, [0, SCREEN.y + 0.271, HOUSING.front + 0.015]).rotation.x = Math.PI / 2
+    this.add(new CylinderGeometry(0.016, 0.019, 0.014, this.round(24, 5)), dark, [0, SCREEN.y + 0.271, HOUSING.front + 0.007]).rotation.x = Math.PI / 2
+    this.add(new CylinderGeometry(0.008, 0.008, 0.004, this.round(20, 5)), steel, [0, SCREEN.y + 0.271, HOUSING.front + 0.015]).rotation.x = Math.PI / 2
 
     // The lamps: half round, folded like a paper lantern.
     const folds = 24
     const [bottom, top] = [HOUSING.bottom + 0.018, HOUSING.top - 0.018]
+    // A fold is its crease and its bulge at least; in less detail than that the paper is smooth.
+    const steps = this.round(6, 0)
+    const rows = steps > 1 ? folds * steps : 1
     const profile: Vector2[] = []
-    for (let i = 0; i <= folds * 6; i++) profile.push(new Vector2(0.088 + 0.008 * Math.sqrt(Math.abs(Math.sin((i * Math.PI) / 6))), bottom + ((top - bottom) * i) / (folds * 6)))
-    const lamp = this.own(new LatheGeometry(profile, 28, -Math.PI / 2, Math.PI))
+    for (let i = 0; i <= rows; i++) profile.push(new Vector2(steps > 1 ? 0.088 + 0.008 * Math.sqrt(Math.abs(Math.sin((i * Math.PI) / steps))) : 0.095, bottom + ((top - bottom) * i) / rows))
+    const lamp = this.own(new LatheGeometry(profile, this.round(28, 6), -Math.PI / 2, Math.PI))
     const uv = lamp.getAttribute('uv')
     for (let i = 0; i < uv.count; i++) uv.setY(i, uv.getY(i) * folds)
     for (const side of [-1, 1]) {
       const mesh = this.add(lamp, this.lamps, [side * 0.53, 0, shoulder])
       mesh.scale.z = 1.24
       mesh.castShadow = false
-      for (const y of [bottom - 0.004, top + 0.004]) this.add(new CylinderGeometry(0.099, 0.099, 0.012, 32, 1, false, -Math.PI / 2, Math.PI), white, [side * 0.53, y, shoulder]).scale.z = 1.24
+      for (const y of [bottom - 0.004, top + 0.004]) this.add(new CylinderGeometry(0.099, 0.099, 0.012, this.round(32, 6), 1, false, -Math.PI / 2, Math.PI), white, [side * 0.53, y, shoulder]).scale.z = 1.24
     }
   }
 
   private boards(marks: Marks): void {
-    const { white, dark, steel } = this
+    const { white, dark, steel, detail } = this
     const board = ({ texture, outline }: CutOut, width: number, height: number, at: At) => {
       const shape = outline.map(([x, y]): Point => [(x - 0.5) * width, y * height])
-      const mesh = this.add(laid(extrude(shape, 0.012, 0.0015), [-width / 2, 0], [width / 2, height]), [this.printed(texture, 0.38), white], at)
+      const mesh = this.add(laid(extrude(shape, 0.012, 0.0015, detail), [-width / 2, 0], [width / 2, height]), [this.printed(texture, 0.38), white], at)
       mesh.castShadow = false
       return mesh
     }
@@ -330,7 +342,7 @@ export class Cabinet {
     }
     name.geometry.setIndex([...(name.geometry.index?.array ?? [])].reverse())
     name.geometry.computeVertexNormals()
-    for (const side of [-1, 1]) this.add(new CylinderGeometry(0.009, 0.009, 0.42, 12), steel, [side * 0.42, HOUSING.top + 0.2, HOUSING.front - 0.05])
+    for (const side of [-1, 1]) this.add(new CylinderGeometry(0.009, 0.009, 0.42, this.round(12, 5)), steel, [side * 0.42, HOUSING.top + 0.2, HOUSING.front - 0.05])
 
     // The sound drums on the housing's shoulders.
     const barrel: Vector2[] = []
@@ -338,10 +350,10 @@ export class Cabinet {
     const [skin, holes] = [this.paint(0xe9e6e0, 0.6), this.printed(speakerArt(), 0.6)]
     for (const side of [-1, 1]) {
       const drum = new Group()
-      this.add(new LatheGeometry(barrel, 40), this.red, [0, 0, 0], drum)
-      this.add(new LatheGeometry([[0.087, -0.03], [0.0885, -0.004], [0.083, 0.004], [0.078, 0.005], [0, 0.005]].map(([x, y]) => new Vector2(x, y)), 40), skin, [0, 0, 0], drum)
-      this.add(new CircleGeometry(0.077, 40), holes, [0, 0.0056, 0], drum).rotation.x = -Math.PI / 2
-      this.add(new CircleGeometry(0.084, 32), dark, [0, -0.169, 0], drum).rotation.x = Math.PI / 2
+      this.add(new LatheGeometry(barrel, this.round(40, 8)), this.red, [0, 0, 0], drum)
+      this.add(new LatheGeometry([[0.087, -0.03], [0.0885, -0.004], [0.083, 0.004], [0.078, 0.005], [0, 0.005]].map(([x, y]) => new Vector2(x, y)), this.round(40, 8)), skin, [0, 0, 0], drum)
+      this.add(new CircleGeometry(0.077, this.round(40, 8)), holes, [0, 0.0056, 0], drum).rotation.x = -Math.PI / 2
+      this.add(new CircleGeometry(0.084, this.round(32, 8)), dark, [0, -0.169, 0], drum).rotation.x = Math.PI / 2
       drum.position.set(side * 0.5, 1.8, HOUSING.front + 0.055)
       drum.rotation.set(Math.PI / 2 + 0.16, 0, side * -0.06)
       this.view.add(drum)
@@ -351,6 +363,7 @@ export class Cabinet {
 
   /** The pocket the sticks wait in, hung over the chest's edge. Whoever plays has theirs in hand. */
   private pocket(side: number): void {
+    const { detail } = this
     const x = 0.395
     // It hangs square to the edge, which runs askew there. From here on, z is out from the edge.
     const i = TOP.findIndex(([at]) => at > x)
@@ -367,40 +380,41 @@ export class Cabinet {
     const [grain, hem] = [cloth(50, 50), this.paint(0xc4402f, 0.6)]
     const edge = CHEST_TOP + 0.0075
     const strap: Point[] = [[-0.045, edge], [-0.018, edge], [-0.003, edge - 0.006], [0.003, edge - 0.018], [0.001, edge - 0.032], [-0.012, edge - 0.09], [-0.02, edge - 0.17]]
-    this.add(ribbon(strap, 0.078, 0.003), grain, [0, 0, 0], pocket)
-    for (const at of [-0.0415, 0.0415]) this.add(ribbon(strap, 0.007, 0.0045), hem, [at, 0, 0], pocket)
+    this.add(ribbon(strap, 0.078, 0.003, detail), grain, [0, 0, 0], pocket)
+    for (const at of [-0.0415, 0.0415]) this.add(ribbon(strap, 0.007, 0.0045, detail), hem, [at, 0, 0], pocket)
     const bag: Vector2[] = []
     for (let i = 0; i <= 8; i++) bag.push(new Vector2(0.041 * Math.sin((i / 8) * (Math.PI / 2)), 0.03 * (1 - Math.cos((i / 8) * (Math.PI / 2)))))
     bag.push(new Vector2(0.044, 0.215))
     const cup = cloth(14, 50)
     cup.side = DoubleSide
     const [foot, z] = [0.245, 0.026]
-    const sack = new LatheGeometry(bag, 32)
+    const sack = new LatheGeometry(bag, this.round(32, 8))
     // The cloth's grain is as big all the way up.
     const [at, uv] = [sack.getAttribute('position'), sack.getAttribute('uv')]
     for (let i = 0; i < uv.count; i++) uv.setY(i, at.getY(i))
     this.add(sack, cup, [0, foot, z], pocket)
-    this.add(new TorusGeometry(0.044, 0.004, 8, 32), hem, [0, foot + 0.215, z], pocket).rotation.x = Math.PI / 2
+    this.add(new TorusGeometry(0.044, 0.004, this.round(8), this.round(32, 8)), hem, [0, foot + 0.215, z], pocket).rotation.x = Math.PI / 2
     if (side < 0) return
     const [wood, grip, cord] = [this.paint(0xdcae6c, 0.55), this.paint(0x2743b8, 0.5), this.paint(0x9a5a2c, 0.8)]
     this.waiting.push(wood, grip, cord)
     for (const [i, dx] of [-0.0145, 0.0145].entries()) {
       const stick = new Group()
-      this.add(new CylinderGeometry(STICK_RADIUS, STICK_RADIUS, STICK_LENGTH, 14), grip, [0, 0, 0], stick)
-      this.add(new CylinderGeometry(STICK_RADIUS * 1.08, STICK_RADIUS * 1.08, 0.045, 14), wood, [0, STICK_LENGTH / 2, 0], stick)
-      this.add(new SphereGeometry(STICK_RADIUS * 1.08, 14, 8), wood, [0, STICK_LENGTH / 2 + 0.0225, 0], stick)
+      this.add(new CylinderGeometry(STICK_RADIUS, STICK_RADIUS, STICK_LENGTH, this.round(14, 5)), grip, [0, 0, 0], stick)
+      this.add(new CylinderGeometry(STICK_RADIUS * 1.08, STICK_RADIUS * 1.08, 0.045, this.round(14, 5)), wood, [0, STICK_LENGTH / 2, 0], stick)
+      this.add(new SphereGeometry(STICK_RADIUS * 1.08, this.round(14, 5), this.round(8)), wood, [0, STICK_LENGTH / 2 + 0.0225, 0], stick)
       stick.position.set(dx, foot + 0.02 + STICK_LENGTH / 2, z + 0.006)
       stick.rotation.set(0.05, 0, -dx * 1.6)
       pocket.add(stick)
       // The cord it is tied with, hanging before the pocket.
       const [head, low] = [foot + STICK_LENGTH + 0.02, foot + 0.06 + i * 0.05]
       const loop = new CatmullRomCurve3([[dx, head, 0.024], [dx * 1.5, head - 0.08, 0.038], [dx * 1.9, low + 0.06, 0.052], [0, low, 0.054], [-dx * 1.2, low + 0.07, 0.052], [-dx * 0.9, head - 0.09, 0.04], [-dx * 0.2, head - 0.02, 0.026]].map(([a, b, c]) => new Vector3(a, b, z + c)))
-      this.add(new TubeGeometry(loop, 60, 0.0024, 6), cord, [0, 0, 0], pocket)
+      this.add(new TubeGeometry(loop, this.round(60), 0.0024, this.round(6)), cord, [0, 0, 0], pocket)
     }
   }
 
   /** What the two drums and their cradles are both made of. */
   private drumParts() {
+    const { detail } = this
     // Out of the face is up: a lathe turns about y. (its profile runs upwards for its faces to look out)
     const rim = [new Vector2(RIM_RADIUS - 0.004, -0.074), new Vector2(RIM_RADIUS + 0.0035, -0.07), new Vector2(RIM_RADIUS + 0.003, -0.034), new Vector2(RIM_RADIUS + 0.0005, -0.03)]
     for (let i = 8; i >= 0; i--) {
@@ -437,10 +451,10 @@ export class Cabinet {
       }, 10),
     )
     return {
-      face: this.own(new CircleGeometry(FACE_RADIUS, 96)),
-      rim: this.own(new LatheGeometry(rim, 96)),
-      barrel: this.own(new LatheGeometry(barrel, 96)),
-      cradle: this.own(extrude(mirrored(half), 0.03, 0.006)),
+      face: this.own(new CircleGeometry(FACE_RADIUS, this.round(96, 8))),
+      rim: this.own(new LatheGeometry(rim, this.round(96, 8))),
+      barrel: this.own(new LatheGeometry(barrel, this.round(96, 8))),
+      cradle: this.own(extrude(mirrored(half), 0.03, 0.006, detail)),
       hide,
       leather: this.paint(0xe9e0ce, 0.7),
       wood: this.printed(lacquerArt(), 0.3),
@@ -453,18 +467,22 @@ export class Cabinet {
     }
   }
 
-  private drum({ face: faces, centre, turn: turned }: Drum, parts: ReturnType<Cabinet['drumParts']>): void {
+  private drum({ side, face: faces, centre, turn: turned }: Drum, parts: ReturnType<Cabinet['drumParts']>): void {
     const { iron, carved, worked, raise } = parts
+    const { detail } = this
     const drum = new Group()
     drum.applyMatrix4(new Matrix4().multiplyMatrices(faces, new Matrix4().makeRotationX(Math.PI / 2)))
-    this.add(parts.face, parts.hide, [0, 0, 0], drum).rotation.x = -Math.PI / 2
-    this.add(parts.rim, parts.leather, [0, 0, 0], drum)
+    const seat = side < 0 ? 1 : 2
+    const skin = this.add(parts.face, parts.hide, [0, 0, 0], drum)
+    skin.name = `skin_${seat}p`
+    skin.rotation.x = -Math.PI / 2
+    this.add(parts.rim, parts.leather, [0, 0, 0], drum).name = `rim_${seat}p`
     this.add(parts.barrel, parts.wood, [0, 0, 0], drum)
-    this.add(new CircleGeometry(0.2, 48), this.dark, [0, -DRUM_DEPTH - 0.004, 0], drum).rotation.x = Math.PI / 2
+    this.add(new CircleGeometry(0.2, this.round(48, 8)), this.dark, [0, -DRUM_DEPTH - 0.004, 0], drum).rotation.x = Math.PI / 2
     // The cord the skin is drawn down with, and the tacks under it.
-    this.add(new TorusGeometry(RIM_RADIUS + 0.002, 0.0028, 8, 96), parts.leather, [0, -0.032, 0], drum).rotation.x = Math.PI / 2
+    this.add(new TorusGeometry(RIM_RADIUS + 0.002, 0.0028, this.round(8), this.round(96, 8)), parts.leather, [0, -0.032, 0], drum).rotation.x = Math.PI / 2
     const count = 44
-    const tacks = new InstancedMesh(this.own(new SphereGeometry(0.0072, 12, 8)), iron, count)
+    const tacks = new InstancedMesh(this.own(new SphereGeometry(0.0072, this.round(12, 5), this.round(8))), iron, count)
     const place = new Matrix4()
     for (let i = 0; i < count; i++) {
       const a = (i / count) * Math.PI * 2
@@ -477,13 +495,13 @@ export class Cabinet {
       handle.position.set(x * (BELLY - 0.004), -0.225, 0)
       // (turned for its ring to hang down)
       handle.rotation.set(0, (x * Math.PI) / 2, (-x * Math.PI) / 4)
-      this.add(extrude(rounded(0.108, 0.108, 0.006), 0.008, 0.002), iron, [0, 0, 0], handle)
+      this.add(extrude(rounded(0.108, 0.108, 0.006), 0.008, 0.002, detail), iron, [0, 0, 0], handle)
       for (let i = 0; i < 8; i++) {
         const a = (i / 8) * Math.PI * 2
-        this.add(new SphereGeometry(0.0135, 12, 8), iron, [Math.cos(a) * 0.0235, Math.sin(a) * 0.0235, 0.012], handle).scale.z = 0.55
+        this.add(new SphereGeometry(0.0135, this.round(12, 5), this.round(8)), iron, [Math.cos(a) * 0.0235, Math.sin(a) * 0.0235, 0.012], handle).scale.z = 0.55
       }
-      this.add(new SphereGeometry(0.0125, 16, 10), iron, [0, 0, 0.017], handle)
-      this.add(new TorusGeometry(0.026, 0.0042, 10, 32), iron, [0, -0.024, 0.024], handle).rotation.x = -0.18
+      this.add(new SphereGeometry(0.0125, this.round(16, 5), this.round(10)), iron, [0, 0, 0.017], handle)
+      this.add(new TorusGeometry(0.026, 0.0042, this.round(10), this.round(32, 8)), iron, [0, -0.024, 0.024], handle).rotation.x = -0.18
       drum.add(handle)
     }
     this.view.add(drum)
@@ -497,9 +515,9 @@ export class Cabinet {
     this.add(parts.cradle, carved, [0, 0, 0.006], cradle)
     // Its carving: a boss in the middle, a scroll to either side.
     const face = 0.043
-    const boss = this.add(new CylinderGeometry(0.0235, 0.0255, 0.008, 36), carved, [0, 0.042 + raise, face], cradle)
+    const boss = this.add(new CylinderGeometry(0.0235, 0.0255, 0.008, this.round(36, 5)), carved, [0, 0.042 + raise, face], cradle)
     boss.rotation.x = Math.PI / 2
-    for (const [r, thick] of [[0.0245, 0.0026], [0.0165, 0.002]]) this.add(new TorusGeometry(r, thick, 8, 36), worked, [0, 0.042 + raise, face + 0.0035], cradle)
+    for (const [r, thick] of [[0.0245, 0.0026], [0.0165, 0.002]]) this.add(new TorusGeometry(r, thick, this.round(8), this.round(36, 8)), worked, [0, 0.042 + raise, face + 0.0035], cradle)
     for (const turn of [-1, 1]) {
       const scroll: Vector3[] = []
       for (let i = 0; i <= 22; i++) {
@@ -508,15 +526,15 @@ export class Cabinet {
         scroll.push(new Vector3(turn * (0.168 - Math.cos(a) * r), 0.128 + Math.sin(a) * r, face - 0.0005))
       }
       const stem = [[0.034, 0.03], [0.06, 0.024], [0.092, 0.036], [0.116, 0.07], [0.138, 0.098]].map(([x, y]) => new Vector3(turn * x, y, face - 0.0005))
-      this.add(new TubeGeometry(new CatmullRomCurve3([...stem, ...scroll]), 90, 0.0032, 6), worked, [0, raise, 0], cradle)
+      this.add(new TubeGeometry(new CatmullRomCurve3([...stem, ...scroll]), this.round(90), 0.0032, this.round(6)), worked, [0, raise, 0], cradle)
       const leaf = [[0.034, 0.054], [0.054, 0.062], [0.066, 0.05], [0.06, 0.04]].map(([x, y]) => new Vector3(turn * x, y, face - 0.0005))
-      this.add(new TubeGeometry(new CatmullRomCurve3(leaf), 24, 0.0028, 6), worked, [0, raise, 0], cradle)
+      this.add(new TubeGeometry(new CatmullRomCurve3(leaf), this.round(24), 0.0028, this.round(6)), worked, [0, raise, 0], cradle)
     }
     bench.add(cradle)
     this.view.add(bench)
     // The iron rest its back leans on.
     const rest = CHEST_TOP + 0.006
-    this.add(solid([[-0.25, rest], [-0.3, 0.688], [-0.332, 0.729], [-0.371, 0.7], [-0.371, rest]], 0.17, 0.003), this.dark, [0, 0, 0], bench)
+    this.add(solid([[-0.25, rest], [-0.3, 0.688], [-0.332, 0.729], [-0.371, 0.7], [-0.371, rest]], 0.17, 0.003, detail), this.dark, [0, 0, 0], bench)
   }
 
   /** The light on a drum's struck places: spots on the skin, arcs along the rim. */
