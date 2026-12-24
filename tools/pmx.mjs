@@ -1,5 +1,5 @@
 // Reads a PMX 2.0 file, the model format of MikuMikuDance: as much of it as pmx-to-glb.mjs needs,
-// which is the mesh, the materials and the bones. What comes after them (morphs, physics) is not read.
+// which is the mesh, the materials, the bones, and of the physics what hangs and how far it bends.
 import { readFileSync } from 'node:fs'
 
 export function readPmx(file) {
@@ -16,7 +16,7 @@ export function readPmx(file) {
 
   const version = f32()
   if (version >= 2.05) throw new Error(`${file} is PMX ${version.toFixed(1)}; only 2.0 can be read`)
-  const [encoding, moreUvs, vertexSize, textureSize, , boneSize] = Array.from({ length: u8() }, u8)
+  const [encoding, moreUvs, vertexSize, textureSize, materialSize, boneSize, morphSize, bodySize] = Array.from({ length: u8() }, u8)
   const text = () => {
     const length = i32()
     skip(length)
@@ -96,5 +96,40 @@ export function readPmx(file) {
     }
     return { name, position, parent, end }
   })
-  return { name, vertices, indices, textures, materials, bones }
+  // Morphs, by their kind, and the lists the program shows: passed over.
+  list(() => {
+    text()
+    text()
+    skip(1)
+    const kind = u8()
+    const each = { 0: morphSize + 4, 1: vertexSize + 12, 2: boneSize + 28, 8: materialSize + 113 }[kind] ?? vertexSize + 16
+    skip(i32() * each)
+  })
+  list(() => {
+    text()
+    text()
+    skip(1)
+    for (let count = i32(); count > 0; count--) skip(u8() ? morphSize : boneSize)
+  })
+  const bodies = list(() => {
+    text()
+    text()
+    const of = bone()
+    skip(3)
+    const shape = u8() // a ball, a box or a capsule
+    const size = floats(3)
+    skip(24 + 20)
+    return { bone: of, shape, size, moves: u8() !== 0 }
+  })
+  const joints = list(() => {
+    text()
+    text()
+    skip(1)
+    const between = [index(bodySize), index(bodySize)]
+    skip(24 + 24)
+    const turns = floats(6)
+    skip(24)
+    return { between, bend: Math.max(...turns.map(Math.abs)) }
+  })
+  return { name, vertices, indices, textures, materials, bones, bodies, joints }
 }

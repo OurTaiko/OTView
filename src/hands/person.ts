@@ -21,6 +21,7 @@ import {
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { armsOf } from './arms'
 import { Grip, skinOf } from './grip'
+import { Cloth, type Hanging } from './cloth'
 import { GRIP, STICK_LENGTH, STICK_RADIUS, holdStick, stickPose, type Drum, type StickPose } from './drum'
 import { reachAt, type Reach, type Strokes } from './motion'
 
@@ -34,6 +35,8 @@ const FINGERS = [1, 2, 3, 4, 5].flatMap((finger) => [1, 2, 3].map((joint) => `fi
 export const personBones: readonly string[] = [...SPINE, ...NECK, ...['L', 'R'].flatMap((side) => [...ARM, ...FINGERS].map((name) => `${name}_${side}`))]
 const UP = new Vector3(0, 1, 0)
 const DOWN = new Vector3(0, -1, 0)
+/** An arm at rest with less of a bend than this (a sine) does not say which way its elbow bends. */
+const STRAIGHT = 0.26
 
 /** A rotation that takes one direction and one normal beside it to another two. */
 function turn(d0: Vector3, n0: Vector3, d1: Vector3, n1: Vector3, into: Quaternion): Quaternion {
@@ -80,7 +83,10 @@ class Arm {
     this.grip = new Grip(bone, skin, hand)
     const upper = elbow.clone().sub(shoulder)
     const fore = wrist.clone().sub(elbow)
-    this.rest = { upper, fore, bend: new Vector3().crossVectors(upper, fore), wrist }
+    const bend = new Vector3().crossVectors(upper, fore)
+    // Then it is forwards, which is where elbows do.
+    if (bend.length() < STRAIGHT * upper.length() * fore.length()) bend.crossVectors(wrist.clone().sub(shoulder), new Vector3(0, 0, -1))
+    this.rest = { upper, fore, bend, wrist }
 
     const wood = new MeshStandardMaterial({ color: 0xe2b878, roughness: 0.55 })
     const shaft = new Mesh(new CylinderGeometry(STICK_RADIUS * 0.86, STICK_RADIUS * 1.08, STICK_LENGTH, 14, 1), wood)
@@ -192,6 +198,7 @@ export class Person {
   private readonly arms: [Arm, Arm]
   private readonly spine: Bone[]
   private readonly neck: Bone[]
+  private readonly cloth: Cloth | null
 
   /**
    * Before the drum they are to play. The bones are the person's own from then on; what they move,
@@ -217,7 +224,8 @@ export class Person {
       mesh.parent?.add(own)
       this.own.push(own)
     }
-    const { away = AWAY, eyes } = model.userData as { away?: number; eyes?: number }
+    const { away = AWAY, eyes, hanging } = model.userData as { away?: number; eyes?: number; hanging?: Hanging }
+    this.cloth = hanging ? new Cloth(hanging, model) : null
     this.eyes = eyes === undefined ? null : { up: eyes, away }
     this.arms = [new Arm(bones, skin, 0, drum), new Arm(bones, skin, 1, drum)]
     this.spine = SPINE.map((name) => bones.get(name) as Bone)
@@ -235,8 +243,14 @@ export class Person {
     for (const mesh of this.own) mesh.visible = on
   }
 
-  /** The person at a time. */
+  /** The person at a time; what hangs on them has been swinging until then. */
   pose(strokes: Strokes, time: number): void {
+    this.cloth?.swing(strokes, time, (then) => this.stand(strokes, then))
+    this.stand(strokes, time)
+    this.cloth?.hang(time)
+  }
+
+  private stand(strokes: Strokes, time: number): void {
     const reaches = strokes.map((hand) => reachAt(hand, time))
     // The body gives with the arms: down as they strike, towards the one that reaches.
     const [left, right] = reaches.map(({ lift, arm }) => lift * arm)
