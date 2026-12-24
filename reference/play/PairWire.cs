@@ -1,7 +1,8 @@
 // Two plays of one song at once, 1P's and 2P's: each the game's own PlaySession, with their
 // kusudama shared (Kusudama.Share) and their partner notes linked (PartnerNotes.Link) as
-// PlayScene does once it has opened both. A step is of one seat, as a frame of the game brings on
-// 1P and then 2P; or of both, each by its record or by autoplay, in the order things happen.
+// PlayScene does once it has opened both; or, of a remote match, with nothing shared, each as it
+// is alone. A step is of one seat, as a frame of the game brings on 1P and then 2P; or of both,
+// each by its record or by autoplay, in the order things happen.
 using OurTaiko;
 
 namespace OTView;
@@ -18,11 +19,14 @@ public sealed class PairWire
     readonly List<double> cuts = new List<double>();
     int nextCut;
 
-    public PairWire(PlayWire.Seat first, PlayWire.Seat second)
+    public PairWire(PlayWire.Seat first, PlayWire.Seat second, bool remote)
     {
         Seats = new[] { first, second };
-        Kusudama.Share(first.Session, second.Session);
-        PartnerNotes.Link(first.Session, second.Session);
+        if (!remote)
+        {
+            Kusudama.Share(first.Session, second.Session);
+            PartnerNotes.Link(first.Session, second.Session);
+        }
         foreach (var seat in Seats)
         {
             var chart = seat.Session.Chart;

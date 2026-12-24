@@ -212,6 +212,117 @@ describe('the shared kusudama', () => {
   })
 })
 
+describe('a remote match', () => {
+  const ball = '9000000000000008,\n'
+  // Kusudama in both and in only one, partner notes, branches that part (2P's on the big rolls alone), and 2P's song over long before 1P's.
+  const text = songOf(
+    head('Oni', '4,7,12,30,4,9') + `A0B0,\n${ball}#BRANCHSTART p,50,90\n#N\n${ball}#E\n${ball}#M\n9000000800001000,\n#BRANCHEND\nA0B0,\n5008,\n${ball}1111,\n7008,\n${ball}`,
+    head('Hard', '5,3,8,5,1,2') + `B0A0,\n${ball}#BRANCHSTART R,1,40\n#N\n1212,\n#E\n${ball}#M\n5008,\n#BRANCHEND\nB0A0,\n1212,\n`,
+  )
+  /** What the core says of one seat at a time, as if it were the only one; and what of that is not how a kusudama is shown. */
+  const one = (core: Core, time: number, seat: Seat) => {
+    const { hitsOf, ...frame } = core.frame(time, seat)
+    return { frame, hits: core.infoOf(seat).notes.map((_, i) => hitsOf(i)), standing: core.standing(seat), measures: core.measures(seat), beat: core.beatAt(time, seat), ball: core.ball(time) }
+  }
+  const played = ({ frame, ball: _, ...rest }: ReturnType<typeof one>) => ({ ...rest, frame: { ...frame, notes: frame.notes.map((note) => ({ ...note, struck: false })) } })
+  const records = [record(dons(90, 0, 17000)), record(dons(60, 10, 10500))] as const
+  for (const [first, second] of [[records[0], records[1]], [records[0], null], [null, records[1]], [null, null]]) {
+    for (const rate of [1, 1.5]) {
+      it(`has each seat as it is alone, 1P ${first ? 'recorded' : 'by itself'} and 2P ${second ? 'recorded' : 'by itself'}, rate ${rate}`, async () => {
+        const open = () => Core.open({ text, course: 'Oni', replay: first, rate, remote: true, second: { course: 'Hard', replay: second } })
+        const single = (remote?: boolean) =>
+          Promise.all([Core.open({ text, course: 'Oni', replay: first, rate, remote }), Core.open({ text, course: 'Hard', replay: second, rate, remote })])
+        const [both, sought, balloons, kusudamas] = await Promise.all([open(), open(), single(true), single()])
+        const { begin, end } = both.info
+        expect(end).toBe(balloons[0].info.end)
+        expect(end).toBeGreaterThan(balloons[1].info.end + 5)
+        const balls = [0, 0]
+        let at = begin
+        for (let time = begin; time < end; time += 0.373) {
+          for (; at < time; at += 1 / 60) both.advance(at)
+          both.advance(time)
+          sought.seek(time)
+          for (const i of [0, 1]) {
+            const seat = (i + 1) as Seat
+            balloons[i].seek(time)
+            kusudamas[i].seek(time)
+            const alone = one(balloons[i], time, 1)
+            expect(alone.ball).toBe(null)
+            expect(one(both, time, seat), `seat ${seat} at ${time}`).toEqual(alone)
+            expect(one(sought, time, seat), `seat ${seat} set at ${time}`).toEqual(alone)
+            // Shown as a kusudama it is the same play.
+            const drawn = one(kusudamas[i], time, 1)
+            expect(played(alone), `seat ${seat} as a kusudama at ${time}`).toEqual(played(drawn))
+            if (drawn.ball) balls[i]++
+          }
+        }
+        expect(balls.every((count) => count > 0)).toBe(true)
+        // And what is heard of each, and what each comes to.
+        const heard = both.timeline()
+        expect(heard.some(({ sound }) => sound === 3)).toBe(false)
+        for (const i of [0, 1]) {
+          const seat = (i + 1) as Seat
+          const alone = balloons[i].timeline()
+          const own = heard.filter((sound) => sound.seat === seat)
+          expect(own.map(({ sound }) => sound)).toEqual(alone.map(({ sound }) => sound))
+          // What is not a recorded press is found to a step of the run through the play.
+          own.forEach(({ time }, k) => expect(Math.abs(time - alone[k].time)).toBeLessThanOrEqual(1 / 240 + 1e-9))
+          // A balloon bursts where a kusudama would have opened.
+          const opened = kusudamas[i].timeline()
+          expect(opened.some(({ sound }) => sound === 3)).toBe(true)
+          expect(alone).toEqual(opened.map((sound) => (sound.sound === 3 ? { ...sound, sound: 2 } : sound)))
+          expect(balloons[i].result()).toEqual(kusudamas[i].result())
+          expect({ ...both.result(seat), gogos: [] }).toEqual({ ...balloons[i].result(), gogos: [] })
+          expect({ ...both.infoOf(seat), begin, end }).toEqual({ ...balloons[i].info, begin, end })
+        }
+      })
+    }
+  }
+
+  it('shows every kusudama as a balloon, each seat its own, and no hands held', async () => {
+    const song = songOf(head('Oni', '3') + '9000000000000008,\nA0B0,\n', head('Hard', '5') + '9000000000000008,\nA0B0,\n')
+    const read = parse(song, 'Oni')
+    const open = (remote?: boolean) =>
+      Core.open({ text: song, course: 'Oni', read, remote, second: { course: 'Hard', replay: record(dons(4, 150, 450)) } })
+    const [core, local] = await Promise.all([open(true), open()])
+    // As one written as a balloon is, its text too.
+    const { notes: [seven] } = (await Core.open({ text: song.replaceAll('9', '7'), course: 'Oni' })).info
+    expect(core.info.notes[0]).toEqual(seven)
+    expect(seven).toMatchObject({ kind: Kind.Balloon, hits: 3 })
+    expect(core.infoOf(2).notes[0].kind).toBe(Kind.Balloon)
+    // The chart is what it was.
+    expect(read.notes[0].kind).toBe(Kind.Kusudama)
+    expect(core.info.hash).toBe(local.info.hash)
+    expect(core.timeline().filter(({ sound }) => sound === 2 || sound === 3)).toMatchObject([{ sound: 2, seat: 1 }])
+    core.seek(1)
+    expect(core.ball(1)).toBe(null)
+    expect(core.frame(1, 2).notes.find(({ index }) => index === 0)).toMatchObject({ hits: 4, struck: false })
+    core.seek(1.95)
+    for (const seat of core.seats) expect(core.frame(1.95, seat).notes.some(({ hands }) => hands)).toBe(false)
+    // Not said to be remote, they sat at one machine.
+    expect(local.info.notes[0].kind).toBe(Kind.Kusudama)
+    local.seek(1.95)
+    expect(local.ball(1.95)).toMatchObject({ required: 8 })
+    for (const seat of local.seats) expect(local.frame(1.95, seat).notes.some(({ hands }) => hands)).toBe(true)
+  })
+
+  it('counts its kusudama as big ones at a branch, as it did when played', async () => {
+    for (const [condition, routes] of [['R,2,4', [2, 1]], ['RB,4,7', [1, 0]]] as const) {
+      const block = `9000000000000008,\n0,\n#BRANCHSTART ${condition}\n#N\n1,\n#E\n11,\n#M\n1111,\n#BRANCHEND\n`
+      const song = songOf(head('Oni', '9') + block, head('Hard', '9') + block)
+      const [first, second] = [record(dons(6, 100, 900)), record(dons(3, 100, 900))]
+      for (const core of [
+        await Core.open({ text: song, course: 'Oni', replay: first, remote: true, second: { course: 'Hard', replay: second } }),
+        await Core.open({ text: song, course: 'Oni', replay: first, remote: true }),
+        await Core.open({ text: song, course: 'Oni', replay: first }),
+      ]) {
+        core.seek(core.info.end)
+        expect(core.seats.map((seat) => core.frame(core.info.end, seat).route)).toEqual(routes.slice(0, core.seats.length))
+      }
+    }
+  })
+})
+
 describe('two seats of different charts', () => {
   it('run from the earlier beginning to the later end', async () => {
     const text = `TITLE:t\nBPM:120\nOFFSET:5\n${head('Oni', '')}1111,\n0,\n0,\n1111,\n#END\n${head('Hard', '')}0,\n1111,\n#END\n`

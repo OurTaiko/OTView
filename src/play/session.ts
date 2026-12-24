@@ -124,7 +124,7 @@ export class PlaySession {
   private readonly resolvedNotes: boolean[]
   private readonly missed: boolean[]
   private readonly exploded: boolean[]
-  /** Each kusudama note's ball: its own, or shared with the other seat. */
+  /** Each kusudama note's ball: its own, or shared with the other seat; none where they are played as balloons. */
   private readonly kusudamas: (Kusudama | undefined)[]
   /** The notes that are kusudama. */
   readonly kusudamaNotes: readonly number[]
@@ -298,9 +298,18 @@ export class PlaySession {
     return session
   }
 
-  /** A kusudama note's ball, shared with the other seat where two play together; undefined for any other note. */
+  /** A kusudama note's ball, shared with the other seat where two play together; undefined for any other note, and for one played as a balloon (`dropBalls`). */
   kusudamaOf(note: number): Kusudama | undefined {
     return this.kusudamas[note]
+  }
+
+  /**
+   * Has every kusudama from here on be played as a balloon is: on no ball, and done at its own
+   * count. What the play judges and scores is what it is with a ball of its own; only who shows
+   * it can tell, by there being none (`kusudamaOf`).
+   */
+  dropBalls(): void {
+    this.kusudamas.fill(undefined)
   }
 
   /** The note is on a ball that another seat's note is on too. */

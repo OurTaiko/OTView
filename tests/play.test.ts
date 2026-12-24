@@ -1,7 +1,8 @@
 // src/play against the game's own `PlaySession` (C#, through reference/play): generated charts
 // with every kind of note and branch, played by autoplay, by generated presses, from a practice
 // start and as a recorded play, at several rates; and two such charts of one song by two seats at
-// once, sharing their kusudama and holding hands. After every step the two must agree on
+// once, sharing their kusudama and holding hands, or in a remote match,
+// each as it is alone. After every step the two must agree on
 // everything a play keeps and on everything the step judged.
 //
 // Frames and presses at random times never land on an edge, so each chart is also played with
@@ -21,7 +22,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test } from 'vitest'
 import * as canonical from 'tjaparser/canonical'
-import { BranchRoute, isBalloon, isKa, isKadon, isLong, type ChartNote, type NoteRef, type TaikoChart } from 'tjaparser/chart'
+import { BranchRoute, NoteKind, isBalloon, isKa, isKadon, isLong, type ChartNote, type NoteRef, type TaikoChart } from 'tjaparser/chart'
 import * as lines from 'tjaparser/lines'
 import { TjaError } from 'tjaparser/parser'
 import * as songInfo from 'tjaparser/songInfo'
@@ -832,6 +833,8 @@ type PairJob = {
   pair: Pair
   /** How many of its kusudama are balloons, the other seat having none at their time. */
   balloons: number
+  /** Of a remote match. */
+  remote: boolean
   /** Whether a seat plays itself. */
   auto: boolean
   forced: BranchRoute | undefined
@@ -1206,18 +1209,23 @@ function generatePair(seed: number): { text: string; courses: [string, string]; 
   return { text: `${title}${header(courses[0])}#START\n${blocks[0]}#END\n${header(courses[1])}#START\n${blocks[1]}#END\n`, courses, sides: ['single', 'single'] }
 }
 
-/** The jobs of two seats: brought on a frame at a time as the game does, 1P then 2P; and both at once, recorded or by themselves. */
-function pairJobs(seed: number, add: (job: Job) => void): void {
-  const { text, courses, sides } = generatePair(seed)
+/**
+ * The jobs of two seats: brought on a frame at a time as the game does, 1P then 2P; and both at once, recorded or by themselves.
+ * `remote`: the same charts, their drumroll branches counting the big ones alone, in a remote match.
+ */
+function pairJobs(seed: number, remote: boolean, add: (job: Job) => void): void {
+  const { text: made, courses, sides } = generatePair(seed)
+  // There, whose hits a kusudama takes may not matter to a branch that counts those on the big ones alone.
+  const text = remote ? made.replaceAll('#BRANCHSTART r,', `#BRANCHSTART ${seed % 2 === 0 ? 'R' : 'RB'},`) : made
   const random = new Random(seed, 0xb5297a4d3f84d5b5n)
   const written = courses.map((course, seat) => load(text, course, sides[seat]))
   const end = Math.max(...written.map(({ chart }) => chart.duration)) + 3
   const job = (what: string, loaded: Loaded[], records: string[], auto: boolean, forced: BranchRoute | undefined, rate: number, steps: number[]) => {
     const seats = courses.map((course, seat) => ({ course, side: sides[seat], replay: records[seat] }))
-    const line = JSON.stringify({ kind: 'pair', text, seats, route: forced ?? -1, rate, steps })
-    const paired = pair(loaded[0], loaded[1])
+    const line = JSON.stringify({ kind: 'pair', text, seats, route: forced ?? -1, rate, remote, steps })
+    const paired = pair(loaded[0], loaded[1], remote)
     const balloons = loaded.flatMap(({ chart }, seat) => chart.notes.filter((note, i) => note.kind !== paired.seats[seat].chart.notes[i].kind)).length
-    add({ kind: 'pair', what: `pair ${seed} ${what}`, seed: 100000 + seed, text, line, pair: paired, balloons, auto, forced, rate, steps })
+    add({ kind: 'pair', what: `${remote ? 'remote ' : ''}pair ${seed} ${what}`, seed: (remote ? 200000 : 100000) + seed, text, line, pair: paired, remote, balloons, auto, forced, rate, steps })
   }
   for (const autos of [[true, true], [false, false], [false, true]]) {
     const rate = random.pick([1, 1, 0.5, 1.7])
@@ -1278,13 +1286,16 @@ function pairDifference(answers: Answers, job: PairJob, mine: Float64Array, seen
   }
   let differs: string | undefined
   const say = (text: string | undefined) => (differs ??= text)
-  if (mineBalls.length !== balls.length) say(`${balls.length} balls in C#, ${mineBalls.length} here`)
+  if (mineBalls.length !== (job.remote ? 0 : balls.length)) say(`${balls.length} balls in C#, ${mineBalls.length} here`)
+  /** In a remote match there are none here, and each of the game's is of one note alone: which, by ball. */
+  const alone: [seat: number, note: number][] = []
   sharps.forEach(({ notes, pairing }, seat) => {
     const { chart } = sessions[seat]
     if (notes !== chart.notes.length) return say(`${notes} notes of seat ${seat} in C#, ${chart.notes.length} here`)
     chart.notes.forEach((note, i) => {
       const ball = sessions[seat].kusudamaOf(i)
-      const here = [note.kind, note.moji, ball ? mineBalls.indexOf(ball) : -1]
+      if (job.remote && note.kind === NoteKind.Kusudama) alone.push([seat, i])
+      const here = [note.kind, note.moji, job.remote && note.kind === NoteKind.Kusudama ? alone.length - 1 : ball ? mineBalls.indexOf(ball) : -1]
       if (here.some((value, k) => value !== pairing[i * 3 + k])) say(`note ${i} of seat ${seat} is kind, text, ball ${pairing.slice(i * 3, i * 3 + 3)} in C#, ${here} here`)
     })
   })
@@ -1327,6 +1338,14 @@ function pairDifference(answers: Answers, job: PairJob, mine: Float64Array, seen
       session.presses.length = 0
     })
     balls.forEach((ball, i) => {
+      if (job.remote) {
+        // Counted to the same hits, and broken where here the balloon popped.
+        const [own, note] = alone[i]
+        const state = [sessions[own].longHits[note], Number(sessions[own].gone[note])]
+        const theirs = [ball[0], Number(!Number.isNaN(ball[4]))]
+        if (state.some((value, k) => value !== theirs[k])) say(`${where}: ball ${i} has its hits and whether it broke as ${theirs} in C#, ${state} here`)
+        return
+      }
       const here = mineBalls[i]
       const rolls = (own: number) => Number(here.members.some(({ session, note }) => session === sessions[own] && session.isPending(note) && at[own] >= session.chart.notes[note].time))
       const breaker = here.brokenBy === undefined ? -1 : sessions.indexOf(here.brokenBy)
@@ -1375,7 +1394,7 @@ test.skipIf(reason !== undefined)(
       writeSync(file, job.line + '\n')
     }
     for (let seed = 0; seed < 400; seed++) jobsOf(seed, add)
-    for (let seed = 0; seed < 150; seed++) pairJobs(seed, add)
+    for (const remote of [false, true]) for (let seed = 0; seed < 150; seed++) pairJobs(seed, remote, add)
     oddJobs(add)
     gaugeJobs(add)
     for (const [i, json] of records().entries()) add({ kind: 'record', what: `record ${i}`, json, line: JSON.stringify({ kind: 'record', json }) })
@@ -1424,6 +1443,7 @@ test.skipIf(reason !== undefined)(
     let gauges = 0
     let pairs = 0
     const pairsSeen: PairsSeen = { brokenBy: [0, 0], left: 0, balloons: 0, hands: 0, steps: 0 }
+    const remoteSeen: PairsSeen = { brokenBy: [0, 0], left: 0, balloons: 0, hands: 0, steps: 0 }
     // What the plays ran into, so that an agreement over nothing does not pass: mines hit, Ad-Libs hit,
     // Kadons completed, balloons popped, plays ending on Expert and on Master, level holds, 可s, misses.
     const seen = [0, 0, 0, 0, 0, 0, 0, 0, 0]
@@ -1472,7 +1492,7 @@ test.skipIf(reason !== undefined)(
           fail(job, `the game does not open it (${status}: ${answers.text()}), it opens here`)
           continue
         }
-        const differs = pairDifference(answers, job, mine, pairsSeen)
+        const differs = pairDifference(answers, job, mine, job.remote ? remoteSeen : pairsSeen)
         if (differs !== undefined) fail(job, differs)
         pairs++
         continue
@@ -1587,6 +1607,7 @@ test.skipIf(reason !== undefined)(
       `${charts} charts (${refused} refused by both), ${plays} plays (${closed} more opened by neither), ${steps} steps, ${checkedRecords} records, ${gauges} gauges: ${mismatches.length} mismatches\n` +
         `mines hit ${seen[0]}, Ad-Libs hit ${seen[1]}, Kadons ${seen[2]}, balloons popped ${seen[3]}, ended on Expert ${seen[4]} and Master ${seen[5]}, level held ${seen[6]}, 可 ${seen[7]}, 不可 ${seen[8]}; faces ${faces}\n` +
         `${pairs} plays for two, ${pairsSeen.steps} steps: balls broken by 1P ${pairsSeen.brokenBy[0]} and 2P ${pairsSeen.brokenBy[1]}, hit and left whole ${pairsSeen.left}, balloons ${pairsSeen.balloons}, hands held ${pairsSeen.hands}\n` +
+        `in a remote match ${remoteSeen.steps} steps: kusudama broken by 1P ${remoteSeen.brokenBy[0]} and 2P ${remoteSeen.brokenBy[1]}, hit and left whole ${remoteSeen.left}\n` +
         `${((generated - began) / 1000).toFixed(1)} s to make the jobs, ${((answered - generated) / 1000).toFixed(1)} s for the game's answers, ${((finished - answered) / 1000).toFixed(1)} s to play and compare`,
     )
     expect(mismatches.slice(0, 20), `${mismatches.length} mismatches; the first are kept in ${out}`).toEqual([])
@@ -1594,10 +1615,63 @@ test.skipIf(reason !== undefined)(
     expect(seen.every((count) => count > 20), `something was hardly played: ${seen}`).toBe(true)
     const { brokenBy, left, balloons, hands } = pairsSeen
     expect([...brokenBy, left, balloons, hands].every((value) => value > 50), `something of two seats was hardly played: ${JSON.stringify(pairsSeen)}`).toBe(true)
+    expect([...remoteSeen.brokenBy, remoteSeen.left].every((value) => value > 50), `a remote match was hardly played: ${JSON.stringify(remoteSeen)}`).toBe(true)
+    expect([remoteSeen.balloons, remoteSeen.hands]).toEqual([0, 0])
     expect(charts > 200 && plays > 800, `too few charts were read: ${charts} charts, ${plays} plays`).toBe(true)
   },
   600_000,
 )
+
+/** Everything a play keeps. */
+function everything(session: PlaySession) {
+  const { score, combo, maxCombo, good, ok, bad, rolls, gauge, isClear, currentBranch, longHits, gone, gogo, laneAlpha, presses, chart } = session
+  const notes = chart.notes.map((note, i) => [note.kind, session.isShown(note), session.isActive(note), session.holdsHands(i)])
+  return structuredClone({ score, combo, maxCombo, good, ok, bad, rolls, gauge, isClear, currentBranch, longHits, gone, gogo, laneAlpha, presses, resolved: session.resolved(), summary: session.summary(), notes })
+}
+
+test('in a remote match each of the two plays as alone with its kusudama', () => {
+  const seen = { broken: 0, left: 0, uncounted: 0, partners: 0, bigOnly: 0, parted: 0 }
+  for (let seed = 0; seed < 150; seed++) {
+    pairJobs(seed, true, (job) => {
+      if (job.kind !== 'pair' || job.steps[0] !== BOTH) return
+      const { seats } = job.pair
+      const together = playTogether(job.pair, job.forced, job.rate)
+      const alone = seats.map((loaded) => play(loaded, job.forced, job.rate))
+      // Shown alone, but as the balloons of a remote match.
+      const shown = seats.map((loaded) => play(loaded, job.forced, job.rate))
+      for (const session of shown) session.dropBalls()
+      const judged: Judged[][] = [[], []]
+      for (let i = 0; i < job.steps.length; i += 4) {
+        const time = job.steps[i + 2]
+        for (const { seat, ...event } of together.advance(time)) judged[seat].push(event)
+        for (const [seat, session] of alone.entries()) {
+          const where = `${job.what}, seat ${seat} at ${time}`
+          const own = session.advance(time, !session.recorded)
+          expect(judged[seat].splice(0), where).toEqual(own)
+          expect(shown[seat].advance(time, !session.recorded), where).toEqual(own)
+          // The whole of it now and then, and at the end.
+          if (i % 80 !== 0 && i + 4 !== job.steps.length) continue
+          const whole = everything(session)
+          expect(everything(together.sessions[seat]), where).toEqual(whole)
+          expect(everything(shown[seat]), where).toEqual(whole)
+        }
+      }
+      alone.forEach((session, seat) => {
+        const { chart } = session
+        expect(chart.notes.every((_, i) => together.sessions[seat].kusudamaOf(i) === undefined && shown[seat].kusudamaOf(i) === undefined)).toBe(true)
+        for (const note of session.kusudamaNotes) {
+          const ball = session.kusudamaOf(note)!
+          if (ball.broken) seen.broken++
+          else if (ball.hits > 0) seen[chart.notes[note].balloonHits > 0 ? 'left' : 'uncounted']++
+        }
+        seen.partners += chart.notes.filter(({ partner }) => partner).length
+        seen.bigOnly += chart.branches.filter((branch) => branch.bigOnly).length
+        seen.parted += Number(session.currentBranch !== BranchRoute.Normal)
+      })
+    })
+  }
+  expect(Object.values(seen).every((count) => count > 20), JSON.stringify(seen)).toBe(true)
+})
 
 test('records the game refuses are refused', () => {
   const read = (json: string) => readRecord(json) !== undefined
