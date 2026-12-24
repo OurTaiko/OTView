@@ -92,14 +92,14 @@ const TOP = mirrored([
 const HOUSING = { front: -0.569, bottom: 1.055, top: 1.702 }
 const SLOPE = { front: -0.5, bottom: 0.662, back: -0.643, top: HOUSING.bottom }
 /** The screen: 32 inches, 16:9. */
-const SCREEN = { width: 0.708, height: 0.398, y: 1.34, z: -0.552 }
+export const SCREEN = { width: 0.708, height: 0.398, y: 1.34, z: -0.552 }
 
 /** How deep a drum is behind its face, and its widest. */
 const DRUM_DEPTH = 0.43
 const BELLY = 0.256
 
 /** How long a struck place is lit. */
-const GLOW = 0.16
+export const GLOW = 0.16
 
 type Lit = { material: MeshBasicMaterial; strength: number }
 type At = readonly [number, number, number]
