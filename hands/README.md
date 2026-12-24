@@ -21,6 +21,32 @@ pnpm build:person
 
 需要 `unzip` 和 ImageMagick；源文件（约 280 MB）下载到 `reference/out/makehuman/`，不进仓库。
 
+## 导出给游戏
+
+机台、打鼓的动作和 `player.glb` 都以这里的为准，游戏要用的由脚本从源码算出来，不手抄：
+
+```bash
+pnpm export:cabinet [目录] [--shots]
+```
+
+写到 `reference/out/cabinet/`（不进仓库），或给出的目录。机台上印的图是用画布画的，所以要一个浏览器：脚本在后台打开本机的 Chrome 或 Edge，
+都没有时报出一个地址，用别的浏览器打开即可（`CHROME` 可以指定浏览器程序）。`--shots` 另存近、远两级和低模同原来并排的截图到 `shots/`。
+改了 `src/hands/` 里的机台、鼓、动作或人物后重跑，再到游戏那边更新。
+
+| 文件 | 是什么 |
+|---|---|
+| `cabinet.glb`、`cabinet_far.glb` | 机台的近、远两级，不超过 2 万和 3 千个三角形。按较低的精细度重建，再去掉从外面看不见的面 |
+| `cabinet.png` | 两级共用的贴图，2048×2048。在 glb 旁边，不在里面，三个文件要放在一起 |
+| `drum.json` | 鼓面、棒、站位、屏幕的位置和动作的全部常数；各项的意思写在文件的 `about` 里 |
+| `drum-poses.json` | 一段固定的击打在许多时刻的骨骼旋转和棒的位置，给别处实现的同一套动作对照。不含眨眼、眼珠、布料和头发 |
+| `player_low.glb` | `player.glb` 的低模，不超过 3 千个三角形、一张 512×512 的 PNG（在文件里）；骨骼的名字、层级和位置都不变 |
+
+都以米为单位，坐标轴照 glTF：+x 向右，+y 向上，原点在机台正中的地板上，屏幕朝着 +z 那边的人。
+
+机台的网格按名字分：`screen` 是屏幕（UV 占满 0–1，换成自己的画面），`skin_1p`、`skin_2p` 是鼓面，`rim_1p`、`rim_2p` 是鼓边（各自可以发光），
+`lamps` 是自己发光的灯，`sticks` 是挂着的棒（有人在打时可以藏起来），其余都在 `body`。
+低模有两个网格：`player-body` 不透明，`player-hair`（头发和眉毛）按透明度裁切、两面都画。
+
 ## 换成别的人物
 
 `createHands({ assets, person })` 的 `person`（用播放器时是 `player.setPerson`）是另一个人物模型的地址。取不到或用不了时，
