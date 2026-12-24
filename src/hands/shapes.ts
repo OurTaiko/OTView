@@ -2,7 +2,7 @@
 // sheet bent round a corner, a ribbon, and boards cut out along what is printed on them.
 // Metres; an outline on the floor is [x, z], one on a wall [x, y].
 
-import { BufferGeometry, ExtrudeGeometry, Float32BufferAttribute, Path, Shape, Vector2 } from 'three'
+import { BufferGeometry, ExtrudeGeometry, Float32BufferAttribute, LatheGeometry, Path, Shape, Vector2 } from 'three'
 
 export type Point = readonly [number, number]
 
@@ -12,7 +12,7 @@ export type Detail = {
   round: number
   /** The steps a rounded edge has. */
   bevels: number
-  /** How far off an outline a point may be to be left out. */
+  /** How far off an outline a point may be to be left out (metres), and a bevel as fine as that. */
   within: number
 }
 export const FULL: Detail = { round: 1, bevels: 4, within: 0 }
@@ -29,14 +29,12 @@ export function along(draw: (path: Path) => void, divisions = 12): Point[] {
   return path.getPoints(divisions).map(({ x, y }): Point => [x, y])
 }
 
+/** `depth` deep and, before and behind that, as much as the `bevel` that rounds its edge outward. */
 export function extrude(outline: readonly Point[], depth: number, bevel = 0, { bevels, within }: Detail = FULL): ExtrudeGeometry {
-  return new ExtrudeGeometry(shapeOf(within > 0 ? simplified(outline, within) : outline), {
-    depth,
-    bevelEnabled: bevel > 0,
-    bevelSize: bevel,
-    bevelThickness: bevel,
-    bevelSegments: bevels,
-  })
+  const shape = shapeOf(within > 0 ? simplified(outline, within) : outline)
+  // A bevel that is finer than the outline is left out, but not its depth.
+  if (bevel <= within) return new ExtrudeGeometry(shape, { depth: depth + bevel * 2, bevelEnabled: false }).translate(0, 0, -bevel)
+  return new ExtrudeGeometry(shape, { depth, bevelSize: bevel, bevelThickness: bevel, bevelSegments: bevels })
 }
 
 /** A slab lying on the floor plan `outline`, from `bottom` up. A bevel rounds its edge outward. */
@@ -49,10 +47,15 @@ export function slab(outline: readonly Point[], bottom: number, height: number, 
 
 /** A solid with the side view `profile` ([z, y]), `width` wide about the middle. */
 export function solid(profile: readonly Point[], width: number, bevel = 0, detail = FULL): BufferGeometry {
-  return extrude(profile, width - bevel * 2, bevel, detail)
+  // (its few points are all meant, and other things lie close on it)
+  return extrude(profile, width - bevel * 2, bevel, { ...detail, within: 0 })
     .translate(0, 0, bevel - width / 2)
     .rotateY(-Math.PI / 2)
 }
+
+/** What a `profile` ([radius, height], upwards for its faces to look out) makes turned about the upright. */
+export const turned = (profile: readonly Point[], segments: number, { within }: Detail = FULL): BufferGeometry =>
+  new LatheGeometry((within > 0 ? thinned(profile, within) : profile).map(([r, y]) => new Vector2(r, y)), segments)
 
 /** A strip of cloth `width` wide laid along `path` ([z, y]). */
 export function ribbon(path: readonly Point[], width: number, thickness: number, detail = FULL): BufferGeometry {
@@ -152,22 +155,23 @@ export function areaOf(ring: readonly Point[]): number {
   }, 0)
 }
 
-/** The outline with the points left out that are within `within` of the line without them. */
-export function simplified(ring: readonly Point[], within: number): Point[] {
-  const reduce = (from: number, to: number): Point[] => {
-    const [ax, ay] = ring[from]
-    const [bx, by] = ring[to % ring.length]
-    const length = Math.hypot(bx - ax, by - ay)
-    let far = 0
-    let split = -1
-    for (let i = from + 1; i < to; i++) {
-      const [x, y] = ring[i]
-      const off = length > 0 ? Math.abs((x - ax) * (by - ay) - (y - ay) * (bx - ax)) / length : Math.hypot(x - ax, y - ay)
-      if (off > far) [far, split] = [off, i]
-    }
-    return far > within ? [...reduce(from, split), ...reduce(split, to)] : [ring[from]]
+/** The path with the points between its ends left out that are within `within` of the line without them. */
+export function thinned(path: readonly Point[], within: number): Point[] {
+  const [first, last] = [path[0], path[path.length - 1]]
+  const length = Math.hypot(last[0] - first[0], last[1] - first[1])
+  let far = 0
+  let split = -1
+  for (let i = 1; i < path.length - 1; i++) {
+    const [x, y] = [path[i][0] - first[0], path[i][1] - first[1]]
+    const off = length > 0 ? Math.abs(x * (last[1] - first[1]) - y * (last[0] - first[0])) / length : Math.hypot(x, y)
+    if (off > far) [far, split] = [off, i]
   }
+  return far > within ? [...thinned(path.slice(0, split + 1), within).slice(0, -1), ...thinned(path.slice(split), within)] : [first, last]
+}
+
+/** The same for an outline, which closes. */
+export function simplified(ring: readonly Point[], within: number): Point[] {
   if (ring.length < 4) return [...ring]
   const half = ring.length >> 1
-  return [...reduce(0, half), ...reduce(half, ring.length)]
+  return [...thinned(ring.slice(0, half + 1), within).slice(0, -1), ...thinned([...ring.slice(half), ring[0]], within).slice(0, -1)]
 }

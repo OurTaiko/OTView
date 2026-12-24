@@ -2,8 +2,9 @@
 // with (src/hands: drum.ts, motion.ts, person.ts, grip.ts), for a program that makes the same.
 
 import { Quaternion, Vector3, type Bone } from 'three'
-import { GLOW, SCREEN } from '../../src/hands/cabinet'
+import { GLOW, SCREEN, onLane } from '../../src/hands/cabinet'
 import * as drum from '../../src/hands/drum'
+import { SPOTS } from '../../src/hands/face'
 import { AHEAD, GIVE, Grip, LEAN, PRESS, YIELD, skinOf, type Hold } from '../../src/hands/grip'
 import * as motion from '../../src/hands/motion'
 import { ARMS, AWAY, BODY, HEAD, OVER_HEAD, Person, STRAIGHT, modelOf } from '../../src/hands/person'
@@ -34,6 +35,7 @@ export async function drumData(player: Uint8Array): Promise<object> {
       out: vector(out),
       face: face.elements.map(round),
       stand: vector(person.view.children[0].position),
+      lane: vector(onLane(of, (SPOTS.from + SPOTS.to) / 2)),
       facing: { yaw: round(person.facing.yaw), pitch: round(person.facing.pitch) },
     }
   }
@@ -42,7 +44,7 @@ export async function drumData(player: Uint8Array): Promise<object> {
       'Written by OTView, tools/export-cabinet.mjs. Do not edit.',
       'Metres, seconds, radians (but for what is named degrees); right-handed axes as in glTF: +x right, +y up, the screen towards -z, the people at +z looking to -z. The origin is on the floor in the middle of the cabinet, as in cabinet.glb.',
       'What each number is for is said beside its namesake in src/hands: drum.ts (drum, stick, stroke), motion.ts (motion), person.ts (person), grip.ts (grip). A pair of a stream’s and a lone stroke’s is mixed by the stroke’s `arm`, 0 to 1.',
-      'seats: 1 the 1P seat, the left drum; 2 the 2P seat, the right one. face is the matrix from the drum’s face to the cabinet, by columns; across, along and out are its axes: right and up along the face, and out of it. stand and turn (about +y, from facing -z) are the default person’s feet; facing is what each of the three bones of the neck is turned by.',
+      'seats: 1 the 1P seat, the left drum; 2 the 2P seat, the right one. face is the matrix from the drum’s face to the cabinet, by columns; across, along and out are its axes: right and up along the face, and out of it. stand and turn (about +y, from facing -z) are the default person’s feet; lane is the middle of what their eyes go over on the screen, which the head turns towards; facing is what each of the three bones of the neck is turned by for that, of the default person: for another it is worked out from their eyes (person.ts, Person’s constructor).',
       'grip.default: how hands/player.glb holds its sticks, which src/hands/grip.ts finds from the skin of any model: in the axes and the place of the model at rest, the stick’s line, and the turns (x, y, z, w) of finger1-1, 1-2, 1-3, 2-1 … 5-3; `closed` as the stick strikes, `open` as it is up.',
     ],
     seats: { 1: seat(1), 2: seat(2) },
