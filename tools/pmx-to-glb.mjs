@@ -21,9 +21,12 @@
 //
 // The bones get the names the player knows (`personBones`, src/hands/person.ts) and have no
 // rotation at rest. The eyes, the hair and the morph that shuts the eyes are kept for the player to
-// move (src/hands/face.ts, hair.ts), and so are the bones of a wide sleeve that has its own. A bone of the model that has no counterpart (a skirt) goes with
-// the nearest bone above it that has, unless it is said to hang. Other expressions, the rest of the
-// physics, sphere maps and toon shading are left behind.
+// move (src/hands/face.ts, hair.ts), and so are the bones of a wide sleeve that has its own. The legs
+// are kept too, which the player leaves standing: they are for where a person walks. A bone of the
+// model that has no counterpart goes with the nearest bone above it that has, unless it is said to
+// hang; what is on the hips so (a skirt, a cord down to a shin) goes with the legs as well, each place
+// of it as the body under it does, so that a leg that swings takes the cloth about it along. Other
+// expressions, the rest of the physics, sphere maps and toon shading are left behind.
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -173,6 +176,22 @@ for (const [side, mark] of [['左', '_L'], ['右', '_R']]) {
     })
   })
 }
+// The legs, of a model that has both whole. The bones that carry the skin where a model has two of
+// each (足D and the like) are in the same places.
+const LEG = ['足', 'ひざ', '足首']
+const sides = [['左', '_L'], ['右', '_R']]
+const legs = sides.every(([side]) => LEG.every((name) => boneIndex.has(side + name)))
+  ? sides.map(([side, mark]) => {
+      const made = ['upperleg01', 'lowerleg01', 'foot'].map((name) => name + mark)
+      const joints = LEG.map((name) => at(side + name))
+      made.forEach((name, nth) => {
+        bone(name, nth ? made[nth - 1] : 'root', joints[nth])
+        for (const skin of ['', 'D']) becomes(side + LEG[nth] + skin, name)
+      })
+      return { names: made, joints }
+    })
+  : []
+
 // Cloth that hangs keeps its bones, under the bone that the one they hang from has become.
 const hanging = []
 const sharesOf = (index) => {
@@ -214,13 +233,110 @@ const keepHair = (index) => {
 model.bones.forEach((_, index) => isHair(index) && keepHair(index))
 if (missing.size) throw new Error(`the model has no bone ${[...missing].join(', ')}`)
 
+// ---- what is about the legs ----
+
+const smooth = (from, to, value) => {
+  const part = Math.min(1, Math.max(0, (value - from) / (to - from)))
+  return part * part * (3 - 2 * part)
+}
+/** A thigh's length, by which the reaches below are told: the same for a child as for a grown-up. */
+const thigh = legs.length ? legs.reduce((sum, { joints: [hip, knee] }) => sum + Math.hypot(...minus(knee, hip)), 0) / legs.length : 0
+/** What is so near the body goes wholly as the body under it does; so far from it, with the hips alone. */
+const NEAR = 0.35 * thigh
+const FAR = 1.2 * thigh
+/** The body under a place is all of it that is within about this of the nearest. */
+const UNDER = 0.15 * thigh
+/** A cord that is tied to a shin is the hips' for so much of its length, and from there on more and more the shin's. */
+const TIED_FROM = 0.4
+
+/** Whether a bone is on the hips without being a bone of the person: of a skirt, a cord. */
+const isLoose = (index) => {
+  if (!legs.length || shares.has(index)) return false
+  for (let up = model.bones[index].parent; up >= 0; up = model.bones[up].parent) if (shares.has(up)) return model.bones[up].name === '下半身'
+  return false
+}
+let loose = model.bones.map((_, index) => isLoose(index))
+// A row of such bones that ends at a shin is a cord tied to it: where it is near a leg on its way does
+// not matter, it is drawn out between its two ends.
+model.bones.forEach((_, tip) => {
+  if (!loose[tip] || model.bones.some(({ parent }, index) => parent === tip && loose[index])) return
+  const end = place(model.bones[tip].position)
+  const tied = legs.find(({ joints: [, knee, ankle] }) => {
+    const way = minus(ankle, knee)
+    const part = minus(end, knee).reduce((sum, value, axis) => sum + value * way[axis], 0) / way.reduce((sum, value) => sum + value * value, 0)
+    return part > 0 && Math.hypot(...minus(end, between(knee, ankle, Math.min(1, part)))) < NEAR
+  })
+  if (!tied) return
+  const row = []
+  for (let up = tip; up >= 0 && loose[up]; up = model.bones[up].parent) row.unshift(up)
+  const places = row.map((index) => place(model.bones[index].position))
+  const lengths = places.map((at, nth) => (nth ? Math.hypot(...minus(at, places[nth - 1])) : 0))
+  const whole = lengths.reduce((sum, length) => sum + length, 0)
+  let so = 0
+  row.forEach((index, nth) => {
+    so += lengths[nth]
+    const share = smooth(TIED_FROM, 1, so / whole)
+    shares.set(index, [['root', 1 - share], [tied.names[1], share]].filter(([, part]) => part > 0))
+  })
+})
+// What is left loose; a bone on a cord that is tied goes with the cord.
+loose = model.bones.map((_, index) => isLoose(index))
+
+/**
+ * The skin of the hips and the legs, which a skirt lies about: where each bit of it is, and how much
+ * of it goes with the hips, the left leg and the right. A shin and a foot count as their thigh: a
+ * skirt that goes down past the knees stays with the thighs.
+ */
+const lowerBody = (() => {
+  if (!loose.some(Boolean)) return []
+  const side = new Map(legs.flatMap(({ names }, nth) => names.map((name) => [name, nth + 1])))
+  const lower = new Set(['下半身', ...sides.flatMap(([mark]) => LEG.flatMap((name) => [mark + name, mark + name + 'D']))].flatMap((name) => (boneIndex.has(name) ? [boneIndex.get(name)] : [])))
+  const under = (index) => {
+    for (let up = index; up >= 0; up = model.bones[up].parent) if (shares.has(up)) return lower.has(up)
+    return false
+  }
+  return model.vertices.flatMap(({ position, joints, weights }) => {
+    const parts = [0, 0, 0]
+    joints.forEach((joint, nth) => {
+      if (weights[nth] > 0 && !loose[joint] && under(joint)) for (const [name, share] of sharesOf(joint)) if (name === 'root' || side.has(name)) parts[side.get(name) ?? 0] += weights[nth] * share
+    })
+    return parts[0] + parts[1] + parts[2] > 0.5 ? [{ at: place(position), parts }] : []
+  })
+})()
+/**
+ * The bones that what is loose at a place goes with: those of the body under it, as that does, and
+ * the further from the body the more with the hips alone. So a leg takes the cloth that lies on it
+ * along, and none is drawn into the hips that do not move; a wide hem swings less than the legs do.
+ * Nothing is torn, as places close together get nearly the same.
+ */
+const aboutLegs = ([x, y, z]) => {
+  const away = lowerBody.map(({ at }) => Math.hypot(at[0] - x, at[1] - y, at[2] - z))
+  const nearest = away.reduce((least, value) => Math.min(least, value), Infinity)
+  const parts = [0, 0, 0]
+  away.forEach((value, nth) => {
+    const counts = Math.exp(-(((value - nearest) / UNDER) ** 2))
+    if (counts >= 1e-4) lowerBody[nth].parts.forEach((part, which) => (parts[which] += part * counts))
+  })
+  const whole = parts[0] + parts[1] + parts[2]
+  const follows = whole > 0 ? 1 - smooth(NEAR, FAR, nearest) : 0
+  return [['root', 1 - follows + (follows * parts[0]) / (whole || 1)], ...legs.map(({ names }, nth) => [names[0], (follows * parts[nth + 1]) / (whole || 1)])].filter(([, share]) => share > 0)
+}
+/** A vertex is asked about once for each of its bones. */
+const aboutOf = new Map()
+const about = (vertex) => {
+  if (!aboutOf.has(vertex)) aboutOf.set(vertex, aboutLegs(place(vertex.position)))
+  return aboutOf.get(vertex)
+}
+
 const jointOf = new Map(bones.map(({ name }, index) => [name, index]))
 /** The four bones that move a vertex most, and their weights in 255ths. */
-const skinOf = ({ joints, weights }) => {
+const skinOf = (vertex) => {
+  const { joints, weights } = vertex
   const sums = new Map()
   joints.forEach((joint, nth) => {
     if (weights[nth] <= 0) return
-    for (const [name, share] of sharesOf(joint)) sums.set(jointOf.get(name), (sums.get(jointOf.get(name)) ?? 0) + weights[nth] * share)
+    for (const [name, share] of loose[joint] ? about(vertex) : sharesOf(joint))
+      sums.set(jointOf.get(name), (sums.get(jointOf.get(name)) ?? 0) + weights[nth] * share)
   })
   const most = [...sums].sort((a, b) => b[1] - a[1]).slice(0, 4)
   const total = most.reduce((sum, [, weight]) => sum + weight, 0)
@@ -308,7 +424,8 @@ if (hanging.length) {
  * many heights and in so many directions (from +x towards +z), in the root's own space.
  */
 function bodyShape() {
-  const trunk = new Set(['root', 'spine04', 'spine03', 'spine02', 'spine01'])
+  // The legs stand still where cloth is worked out, and are a part of what it lies on.
+  const trunk = new Set(['root', 'spine04', 'spine03', 'spine02', 'spine01', ...legs.flatMap(({ names }) => names)])
   const ROWS = 40
   const AROUND = 48
   const own = model.vertices.map((vertex) => {
