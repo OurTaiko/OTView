@@ -53,7 +53,7 @@ export class Packer {
     return this.json.bufferViews.length - 1
   }
 
-  /** `size`: how many numbers one of them is; */
+  /** `size`: how many numbers one of them is. */
   accessor(data: Float32Array | Uint16Array | Uint8Array, size: number, target?: number, more: Gltf = {}): number {
     const type = size === 1 ? 'SCALAR' : size === 16 ? 'MAT4' : `VEC${size}`
     return this.json.accessors.push({ bufferView: this.view(data, target), componentType: KINDS.get(data.constructor), count: data.length / size, type, ...more }) - 1
