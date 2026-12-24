@@ -20,7 +20,10 @@ import {
 } from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { armsOf } from './arms'
+import { onLane } from './cabinet'
+import { Face, SPOTS, turnTo } from './face'
 import { Grip, skinOf } from './grip'
+import { HAIR, Hair } from './hair'
 import { Cloth, type Hanging } from './cloth'
 import { GRIP, STICK_LENGTH, STICK_RADIUS, holdStick, stickPose, type Drum, type StickPose } from './drum'
 import { reachAt, type Reach, type Strokes } from './motion'
@@ -33,6 +36,16 @@ const ARM = ['upperarm01', 'upperarm02', 'lowerarm01', 'lowerarm02', 'wrist', 'm
 const FINGERS = [1, 2, 3, 4, 5].flatMap((finger) => [1, 2, 3].map((joint) => `finger${finger}-${joint}`))
 /** Every bone the person is moved by; a model may have more. */
 export const personBones: readonly string[] = [...SPINE, ...NECK, ...['L', 'R'].flatMap((side) => [...ARM, ...FINGERS].map((name) => `${name}_${side}`))]
+/** The bones of the eyes, which a model may have. */
+const EYES = ['eye_L', 'eye_R']
+/** The bones of a wide sleeve along the upper arm and the forearm, which a model may have. */
+const SLEEVE = ['sleeve01', 'sleeve02']
+/** How far it is lifted off the arm. */
+const LOOSE = 0.012
+/** The eyes over the head's bone, of a model that does not say where they are. */
+const OVER_HEAD = 0.08
+/** How much of the way to their lane the head turns; the eyes go the rest. */
+const HEAD = 0.6
 const UP = new Vector3(0, 1, 0)
 const DOWN = new Vector3(0, -1, 0)
 /** An arm at rest with less of a bend than this (a sine) does not say which way its elbow bends. */
@@ -63,6 +76,7 @@ class Arm {
   private readonly upper: Bone[]
   private readonly fore: Bone[]
   private readonly wrist: Bone
+  private readonly sleeve: Bone[]
   /** At rest: the arm's joints and the plane it bends in. */
   private readonly rest: { upper: Vector3; fore: Vector3; bend: Vector3; wrist: Vector3 }
   private readonly grip: Grip
@@ -79,6 +93,8 @@ class Arm {
     this.upper = [bone('upperarm01'), bone('upperarm02')]
     this.fore = [bone('lowerarm01'), bone('lowerarm02')]
     this.wrist = bone('wrist')
+    const sleeve = SLEEVE.map((name) => bones.get(`${name}_${letter}`))
+    this.sleeve = sleeve.every((each) => each && isStill(each)) ? (sleeve as Bone[]) : []
     const [shoulder, elbow, wrist] = [this.upper[0], this.fore[0], this.wrist].map(at)
     this.grip = new Grip(bone, skin, hand)
     const upper = elbow.clone().sub(shoulder)
@@ -144,7 +160,8 @@ class Arm {
     const axis = rest.fore.clone().normalize()
     const twist = twistAbout(foreTurn.clone().invert().multiply(held), axis)
     const none = new Quaternion()
-    const parent = (this.upper[0].parent as Object3D).getWorldQuaternion(new Quaternion())
+    const shoulders = (this.upper[0].parent as Object3D).getWorldQuaternion(new Quaternion())
+    const parent = shoulders.clone()
     const set = (bone: Bone, world: Quaternion) => {
       bone.quaternion.copy(parent.invert().multiply(world))
       parent.copy(world)
@@ -154,6 +171,21 @@ class Arm {
     set(this.fore[0], foreTurn.clone().multiply(none.clone().slerp(twist, 0.3)))
     set(this.fore[1], foreTurn.clone().multiply(none.clone().slerp(twist, 0.75)))
     set(this.wrist, held)
+
+    // A wide sleeve slides around the arm: what hangs down from it at rest is then under the elbow.
+    // The arm, which is not round, has room in it to the side of what hangs, so it is lifted that way.
+    let above = this.sleeve[0]?.parent
+    if (!above) return
+    parent.copy(above.getWorldQuaternion(shoulders))
+    const lifts = [upper, fore].map((along) => new Vector3().crossVectors(bend, along).setLength(LOOSE))
+    const places = [shoulder.clone().add(lifts[0]), elbow.clone().add(lifts[0]).add(lifts[1])]
+    for (const [nth, [from, to]] of ([[rest.upper, upper], [rest.fore, fore]] as const).entries()) {
+      const bone = this.sleeve[nth]
+      bone.position.copy(above.worldToLocal(places[nth]))
+      set(bone, turn(from, new Vector3().crossVectors(from, UP), to, bend, new Quaternion()))
+      bone.updateWorldMatrix(false, false)
+      above = bone
+    }
   }
 
   dispose(): void {
@@ -166,6 +198,9 @@ class Arm {
   }
 }
 
+/** Whether a bone is not turned, in the model as it comes. */
+const isStill = (bone: Bone): boolean => Math.abs(bone.getWorldQuaternion(new Quaternion()).w) >= 0.9999
+
 /** A model's bones by name; throws what is wrong with a model that cannot be the person. */
 function bonesOf(model: Object3D): Map<string, Bone> {
   const bones = new Map<string, Bone>()
@@ -174,7 +209,7 @@ function bonesOf(model: Object3D): Map<string, Bone> {
   })
   const missing = personBones.filter((name) => !bones.has(name))
   if (missing.length) throw new Error(`The person's model lacks the bones ${missing.join(', ')}.`)
-  const turned = personBones.filter((name) => Math.abs((bones.get(name) as Bone).getWorldQuaternion(new Quaternion()).w) < 0.9999)
+  const turned = personBones.filter((name) => !isStill(bones.get(name) as Bone))
   if (turned.length) throw new Error(`The person's bones ${turned.join(', ')} are turned at rest.`)
   return bones
 }
@@ -199,6 +234,10 @@ export class Person {
   private readonly spine: Bone[]
   private readonly neck: Bone[]
   private readonly cloth: Cloth | null
+  private readonly face: Face
+  /** What each bone of the neck is turned by, to face their lane. */
+  private readonly facing: { yaw: number; pitch: number }
+  private readonly hair: Hair
 
   /**
    * Before the drum they are to play. The bones are the person's own from then on; what they move,
@@ -216,7 +255,7 @@ export class Person {
       const worn = part.material as Material
       this.body.push({ mesh: part, worn, bare: Object.assign(worn.clone(), { colorWrite: false, depthWrite: false }) })
     })
-    const arms = ['L', 'R'].map((side) => ({ elbow: bones.get(`lowerarm01_${side}`) as Bone, wrist: bones.get(`wrist_${side}`) as Bone }))
+    const arms = ['L', 'R'].map((side) => ({ elbow: bones.get(`lowerarm01_${side}`) as Bone, wrist: bones.get(`wrist_${side}`) as Bone, sleeve: bones.get(`${SLEEVE[1]}_${side}`) }))
     for (const { mesh } of this.body) {
       const own = mesh instanceof SkinnedMesh ? armsOf(mesh, arms) : null
       if (!own) continue
@@ -230,6 +269,15 @@ export class Person {
     this.arms = [new Arm(bones, skin, 0, drum), new Arm(bones, skin, 1, drum)]
     this.spine = SPINE.map((name) => bones.get(name) as Bone)
     this.neck = NECK.map((name) => bones.get(name) as Bone)
+    // What a model may have besides: only bones that are unturned at rest can be turned as these are.
+    const still = [...bones.values()].filter(isStill)
+    const seat = drum.side < 0 ? 1 : 2
+    this.face = new Face(still.filter(({ name }) => EYES.includes(name)), this.body.map(({ mesh }) => mesh), seat)
+    this.hair = new Hair(still.filter(({ name }) => name.startsWith(HAIR)), seat - 1)
+    const up = eyes ?? this.neck[2].getWorldPosition(new Vector3()).y + OVER_HEAD
+    const lane = onLane(seat, (SPOTS.from + SPOTS.to) / 2).sub(drum.before(0, up, away)).applyAxisAngle(UP, -drum.turn)
+    const { yaw, pitch } = turnTo(lane)
+    this.facing = { yaw: (yaw * HEAD) / NECK.length, pitch: (pitch * HEAD) / NECK.length }
     // Someone shorter stands nearer.
     model.position.copy(drum.before(0, 0, away))
     model.rotation.y = drum.turn
@@ -247,6 +295,7 @@ export class Person {
   pose(strokes: Strokes, time: number): void {
     this.cloth?.swing(strokes, time, (then) => this.stand(strokes, then))
     this.stand(strokes, time)
+    this.face.pose(time)
     this.cloth?.hang(time)
   }
 
@@ -256,11 +305,14 @@ export class Person {
     const [left, right] = reaches.map(({ lift, arm }) => lift * arm)
     const lean = 0.03 + 0.012 * (1 - (left + right) / 2)
     const sway = (right - left) * 0.012
-    const breath = Math.sin(time * 1.7) * 0.002
-    for (const bone of this.spine) bone.rotation.set(-lean - breath, sway, sway * 0.5)
-    this.neck[0].rotation.set(lean, -sway * 2, 0)
-    this.neck[1].rotation.set(lean * 0.6, -sway * 2, 0)
-    this.neck[2].rotation.set(0.02 - 0.02 * (1 - (left + right) / 2), 0, -sway)
+    // The chest more than the belly.
+    const breath = Math.sin(time * 1.55) * 0.002
+    for (const [nth, bone] of this.spine.entries()) bone.rotation.set(-lean - breath * (nth < 2 ? 1 : 2), sway, sway * 0.5)
+    const { yaw, pitch } = this.facing
+    this.neck[0].rotation.set(pitch + lean, yaw - sway * 2, 0)
+    this.neck[1].rotation.set(pitch + lean * 0.6, yaw - sway * 2, 0)
+    this.neck[2].rotation.set(pitch + 0.02 - 0.02 * (1 - (left + right) / 2), yaw, -sway)
+    this.hair.pose(time)
     this.view.updateMatrixWorld(true)
     this.arms.forEach((arm, hand) => arm.follow(reaches[hand], hand))
   }

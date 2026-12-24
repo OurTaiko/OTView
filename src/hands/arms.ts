@@ -7,14 +7,17 @@ import { BufferAttribute, BufferGeometry, type Bone, type Material, MathUtils, t
 /** Between these parts of the way from the elbow to the wrist an arm comes into sight. */
 const FADE = [0.05, 0.45] as const
 
+/** An arm's bones at the joints; `sleeve`: the forearm's of a wide sleeve, if the model has one. */
+export type ArmBones = { elbow: Bone; wrist: Bone; sleeve?: Bone }
+
 /** A forearm at rest: its bones from the elbow on, and from where to where it goes. */
 class Forearm {
   private readonly bones = new Set<Bone>()
   private readonly elbow: Vector3
   private readonly along: Vector3
 
-  constructor(elbow: Bone, wrist: Bone) {
-    elbow.traverse((bone) => this.bones.add(bone as Bone))
+  constructor({ elbow, wrist, sleeve }: ArmBones) {
+    for (const from of [elbow, sleeve]) from?.traverse((bone) => this.bones.add(bone as Bone))
     this.elbow = elbow.getWorldPosition(new Vector3())
     this.along = wrist.getWorldPosition(new Vector3()).sub(this.elbow)
   }
@@ -34,8 +37,8 @@ class Forearm {
 }
 
 /** The arms of a mesh as whoever has them sees them, in a mesh of their own; null where it has none. */
-export function armsOf(mesh: SkinnedMesh, arms: readonly { elbow: Bone; wrist: Bone }[]): SkinnedMesh | null {
-  const forearms = arms.map(({ elbow, wrist }) => new Forearm(elbow, wrist))
+export function armsOf(mesh: SkinnedMesh, arms: readonly ArmBones[]): SkinnedMesh | null {
+  const forearms = arms.map((arm) => new Forearm(arm))
   const { geometry } = mesh
   const { position, color } = geometry.attributes
   const shades = new Float32Array(position.count * 4)

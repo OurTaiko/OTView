@@ -1,5 +1,6 @@
 // Reads a PMX 2.0 file, the model format of MikuMikuDance: as much of it as pmx-to-glb.mjs needs,
-// which is the mesh, the materials, the bones, and of the physics what hangs and how far it bends.
+// which is the mesh, the materials, the bones, the morphs that move vertices, and of the physics what
+// hangs and how far it bends.
 import { readFileSync } from 'node:fs'
 
 export function readPmx(file) {
@@ -96,15 +97,18 @@ export function readPmx(file) {
     }
     return { name, position, parent, end }
   })
-  // Morphs, by their kind, and the lists the program shows: passed over.
-  list(() => {
-    text()
+  // Of the morphs only those that move vertices say how; the other kinds are passed over.
+  const morphs = list(() => {
+    const name = text()
     text()
     skip(1)
     const kind = u8()
-    const each = { 0: morphSize + 4, 1: vertexSize + 12, 2: boneSize + 28, 8: materialSize + 113 }[kind] ?? vertexSize + 16
+    if (kind === 1) return { name, offsets: list(() => ({ vertex: vertex(), offset: floats(3) })) }
+    const each = { 0: morphSize + 4, 2: boneSize + 28, 8: materialSize + 113 }[kind] ?? vertexSize + 16
     skip(i32() * each)
+    return { name, offsets: null }
   })
+  // The lists the program shows: passed over.
   list(() => {
     text()
     text()
@@ -131,5 +135,5 @@ export function readPmx(file) {
     skip(24)
     return { between, bend: Math.max(...turns.map(Math.abs)) }
   })
-  return { name, vertices, indices, textures, materials, bones, bodies, joints }
+  return { name, vertices, indices, textures, materials, bones, morphs, bodies, joints }
 }

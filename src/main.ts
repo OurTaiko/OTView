@@ -14,10 +14,14 @@
 //   &autoplay  &mute  &lang=ja|en|zh  &stage=0  &don=0
 //   &distributionRoot=<distribution root, e.g. https://distrib.ourtaiko.org/>
 //   &puchi=<id>  &costume=<id>  &head=<id>  &body=<id>   the Don's companion and clothes
+//   &hands=off|corner|full  &view=<one of handsViews>    how the play is shown with hands
+//   &person=<url of a .glb>          who plays (hands/README.md)
+//   &room=<url of a .glb>  &roomAt=x,y,z  &roomWithout=<part>,<part>   what the cabinet stands in
 //
 // Opened without a chart it asks for files, which never leave the browser.
 
-import { Controls, Core, Player, wordsFor, type RemoteFile, type Seat, type Second, type Side, type Song } from './index'
+import { Controls, Core, Player, handsViews, wordsFor, type RemoteFile, type Seat, type Second, type Side, type Song } from './index'
+import type { Room } from './hands'
 import { gameFonts } from './page/fonts'
 
 const query = new URLSearchParams(location.search)
@@ -28,7 +32,22 @@ const assets = new URL(import.meta.env.VITE_ASSETS ?? './assets/', location.href
 const mute = flag('mute')
 
 const root = document.getElementById('player') as HTMLElement
-const controls = new Controls(root, words)
+const hands = (['off', 'corner', 'full'] as const).find((mode) => mode === query.get('hands'))
+const handsView = handsViews.find((view) => view === query.get('view'))
+const controls = new Controls(root, words, { settings: { ...(hands && { hands }), ...(handsView && { handsView }) } })
+/** An address in the query, from this page's own. */
+const fileAt = (name: string): RemoteFile | null => {
+  const url = query.get(name)
+  return url ? { urls: [new URL(url, location.href).href] } : null
+}
+
+/** The room the query describes, if any. */
+function roomAsked(): Room | null {
+  const model = fileAt('room')
+  if (!model) return null
+  const [x = 0, y = 0, z = 0] = (query.get('roomAt') ?? '').split(',').map(Number)
+  return { model, at: [x, y, z], without: query.get('roomWithout')?.split(',') }
+}
 
 /** A TJA file's text: UTF-8 if it is that, else Shift_JIS as old charts are. */
 function decodeChart(bytes: ArrayBuffer): string {
@@ -182,8 +201,9 @@ async function main(): Promise<void> {
     stage: !query.has('stage') || flag('stage'),
     distributionRoot: query.get('distributionRoot') ?? undefined,
     // Only fetched when a recorded play is shown with them.
-    hands: async (download, person) => (await import('./hands')).createHands({ assets, download, person }),
+    hands: async (download, person) => (await import('./hands')).createHands({ assets, download, person, room: roomAsked() }),
   })
+  player.setPerson(fileAt('person'))
   controls.attach(player)
   giveDon(player, 1)
   // For whoever tests the page from its console.

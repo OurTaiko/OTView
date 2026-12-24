@@ -126,6 +126,67 @@ describe("someone else's model", () => {
       turned(up, forward).forEach((turn, nth) => expect(turn.angleTo(straight[nth])).toBeLessThan(0.2))
   })
 
+  it('moves its eyes, lids and hair where it has them, the same whenever it comes to a time', () => {
+    const model = doll()
+    const head = model.getObjectByName('head') as Bone
+    const add = (name: string) => {
+      const bone = Object.assign(new Bone(), { name })
+      head.add(bone)
+      return bone
+    }
+    const [eye, hair, turned] = ['eye_L', 'hair_後髪', 'eye_R'].map(add)
+    turned.rotation.x = 0.5
+    const mesh = model.children.find((part) => part instanceof SkinnedMesh) as SkinnedMesh
+    mesh.geometry.morphAttributes.position = [mesh.geometry.attributes.position.clone()]
+    mesh.updateMorphTargets()
+    mesh.morphTargetDictionary = { blink: 0 }
+    const person = new Person(model, drums[1])
+    const strokes = strokesOf([1, 1.1, 1.2, 1.3, 1.4].map((time) => ({ time, key: 1 })))
+    const at = (time: number) => {
+      person.pose(strokes, time)
+      return [eye.rotation.y, hair.rotation.x, mesh.morphTargetInfluences?.[0]]
+    }
+    const busy = at(0.95)
+    expect(busy[0]).not.toBe(0)
+    expect(busy[1]).not.toBe(0)
+    expect(at(1.76)[2]).toBe(1)
+    expect(at(0.95)).toEqual(busy)
+    // One that comes turned would not be turned the same way, so it is let be.
+    expect(turned.rotation.x).toBe(0.5)
+    person.dispose()
+  })
+
+  it('has what hangs from a wide sleeve under the elbow, however the arm is turned', () => {
+    const model = doll()
+    const bone = (name: string) => model.getObjectByName(name) as Bone
+    const worldOf = (name: string) => bone(name).getWorldPosition(new Vector3())
+    for (const side of ['L', 'R']) {
+      const [upper, lower] = ['sleeve01', 'sleeve02'].map((name) => Object.assign(new Bone(), { name: `${name}_${side}` }))
+      const above = bone(`upperarm01_${side}`).parent as Bone
+      above.add(upper)
+      upper.position.copy(bone(`upperarm01_${side}`).position)
+      upper.add(lower)
+      lower.position.copy(worldOf(`lowerarm01_${side}`)).sub(worldOf(`upperarm01_${side}`))
+    }
+    const person = new Person(model, drums[1])
+    const strokes = strokesOf([1, 1.3, 1.6].flatMap((time) => [{ time, key: 1 }, { time: time + 0.15, key: 2 }]))
+    for (const time of [0, 1, 1.2, 1.45, 3]) {
+      person.pose(strokes, time)
+      for (const side of ['L', 'R']) {
+        const [shoulder, elbow, wrist] = ['upperarm01', 'lowerarm01', 'wrist'].map((name) => worldOf(`${name}_${side}`))
+        // Away from where the forearm goes: what hangs there is neither in the crook nor against the body.
+        const out = elbow.clone().sub(shoulder).normalize().add(elbow.clone().sub(wrist).normalize()).normalize()
+        for (const name of ['sleeve01', 'sleeve02']) {
+          const hangs = new Vector3(0, -1, 0).applyQuaternion(bone(`${name}_${side}`).getWorldQuaternion(new Quaternion()))
+          expect(hangs.dot(out), `${name}_${side} at ${time}`).toBeGreaterThan(0.4)
+        }
+        expect(worldOf(`sleeve01_${side}`).distanceTo(shoulder)).toBeLessThan(0.02)
+        expect(worldOf(`sleeve02_${side}`).distanceTo(elbow)).toBeLessThan(0.03)
+      }
+    }
+    person.dispose()
+  })
+
   it('can be two people, who each play their own and see their own hands', () => {
     const model = doll()
     const [one, two] = [drums[1], drums[2]].map((drum) => new Person(clone(model), drum))
