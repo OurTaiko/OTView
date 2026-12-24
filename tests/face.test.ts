@@ -1,15 +1,16 @@
 // The face and the hair of the person who plays (src/hands/face.ts, hair.ts): both are worked out of
-// the play and the time alone.
+// the time alone.
 
-import { Bone, Group } from 'three'
+import { Bone, Group, Plane, Quaternion, Ray, Vector3 } from 'three'
 import { describe, expect, it } from 'vitest'
-import { blinkAt, Gaze } from '../src/hands/face'
+import { LANE_HEIGHT, LANE_TOP, layouts } from '../src/engine/layout'
+import type { Seat } from '../src/engine/seat'
+import { screenBox } from '../src/hands/cabinet'
+import { drums } from '../src/hands/drum'
+import { blinkAt, Face, spotAt } from '../src/hands/face'
 import { Hair } from '../src/hands/hair'
-import { strokesOf } from '../src/hands/motion'
 
 const times = (from: number, to: number, step = 1 / 60) => Array.from({ length: Math.round((to - from) / step) }, (_, i) => from + i * step)
-/** Strokes of one hand (1 the left, 2 the right), ten a second. */
-const run = (key: number, from: number, to: number) => times(from, to, 0.1).map((time) => ({ time, key }))
 
 describe('the lids', () => {
   it('shut now and then, and are open for the most part', () => {
@@ -24,36 +25,46 @@ describe('the lids', () => {
   })
 
   it('of two people do not shut together', () => {
-    const together = times(0, 60).filter((time) => blinkAt(time, 0) > 0 && blinkAt(time, 1) > 0)
+    const together = times(0, 60).filter((time) => blinkAt(time, 1) > 0 && blinkAt(time, 2) > 0)
     expect(together.length).toBeLessThan(30)
   })
 })
 
 describe('the eyes', () => {
-  const gaze = new Gaze(strokesOf([...run(1, 3, 4), ...run(2, 6, 7)]))
+  /** Where on the screen's picture (1920×1080) somebody at a drum looks, their body turned as it is there. */
+  const looksAt = (seat: Seat, time: number) => {
+    const body = new Group()
+    body.position.copy(drums[seat].before(0, 1.4, 0.5))
+    body.rotation.y = drums[seat].turn
+    const eyes = [-0.03, 0.03].map((x) => Object.assign(new Bone(), { name: 'eye' }).translateX(x))
+    body.add(...eyes)
+    body.updateMatrixWorld(true)
+    new Face(eyes, [], seat).pose(time)
+    body.updateMatrixWorld(true)
+    const way = new Vector3(0, 0, -1).applyQuaternion(eyes[0].getWorldQuaternion(new Quaternion()))
+    const seen = new Ray(body.position, way).intersectPlane(new Plane(new Vector3(0, 0, 1), -screenBox.min.z), new Vector3()) as Vector3
+    const { min, max } = screenBox
+    return { x: ((seen.x - min.x) / (max.x - min.x)) * 1920, y: ((max.y - seen.y) / (max.y - min.y)) * 1080 }
+  }
 
-  it('look to the busy hand, up from the drum, and ahead before and after', () => {
-    expect(gaze.at(3.2).yaw).toBeGreaterThan(0.1)
-    expect(gaze.at(3.2).pitch).toBeGreaterThan(0)
-    expect(gaze.at(6.2).yaw).toBeLessThan(-0.1)
-    expect(gaze.at(1)).toEqual({ yaw: 0, pitch: 0 })
-    expect(gaze.at(20)).toEqual({ yaw: 0, pitch: 0 })
+  it('are on their own lane, the upper for 1P and the lower for 2P, from the judge on', () => {
+    for (const seat of [1, 2] as const)
+      for (const time of times(-1, 30, 0.13)) {
+        const { x, y } = looksAt(seat, time)
+        const top = LANE_TOP + layouts[seat].down
+        expect(y).toBeGreaterThan(top + 60)
+        expect(y).toBeLessThan(top + LANE_HEIGHT - 60)
+        expect(x).toBeGreaterThan(600)
+        expect(x).toBeLessThan(1220)
+      }
   })
 
-  it('rest between jumps', () => {
-    const looks = times(2, 8).map((time) => gaze.at(time).yaw)
-    const moving = looks.filter((yaw, i) => i && yaw !== looks[i - 1]).length
-    expect(moving).toBeGreaterThan(0)
-    expect(moving / looks.length).toBeLessThan(0.3)
-  })
-
-  it('are not held to the side of a hand that does everything', () => {
-    const one = new Gaze(strokesOf(run(1, 1, 20)))
-    for (const time of times(5, 15, 0.5)) expect(Math.abs(one.at(time).yaw)).toBeLessThan(0.1)
-  })
-
-  it('look ahead where nothing is played', () => {
-    expect(new Gaze(strokesOf([])).at(3)).toEqual({ yaw: 0, pitch: 0 })
+  it('jump along it and rest between, not both people as one', () => {
+    const spots = times(0, 30).map((time) => spotAt(time, 1))
+    const moving = spots.filter((x, i) => i && x !== spots[i - 1]).length
+    expect(moving / spots.length).toBeGreaterThan(0.05)
+    expect(moving / spots.length).toBeLessThan(0.25)
+    expect(times(0, 30).map((time) => spotAt(time, 2))).not.toEqual(spots)
   })
 })
 

@@ -33,6 +33,7 @@ import {
   Vector3,
 } from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { DESIGN_H, DESIGN_W, LANE_HEIGHT, LANE_TOP, layouts } from '../engine/layout'
 import type { Seat } from '../engine/seat'
 import {
   cardArt,
@@ -628,3 +629,9 @@ const BLUE = new Color(0x58b4ff)
 
 /** Where the screen's picture is. */
 export const screenBox = new Box3().setFromCenterAndSize(new Vector3(0, SCREEN.y, SCREEN.z), new Vector3(SCREEN.width, SCREEN.height, 0))
+
+/** The middle of a seat's lane on the screen, so far along it: `x` in the picture's own 1920. */
+export function onLane(seat: Seat, x: number, into = new Vector3()): Vector3 {
+  const y = LANE_TOP + layouts[seat].down + LANE_HEIGHT / 2
+  return into.set((x / DESIGN_W - 0.5) * SCREEN.width, SCREEN.y + (0.5 - y / DESIGN_H) * SCREEN.height, SCREEN.z)
+}

@@ -20,7 +20,8 @@ import {
 } from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { armsOf } from './arms'
-import { Face } from './face'
+import { onLane } from './cabinet'
+import { Face, SPOTS, turnTo } from './face'
 import { Grip, skinOf } from './grip'
 import { HAIR, Hair } from './hair'
 import { Cloth, type Hanging } from './cloth'
@@ -37,6 +38,10 @@ const FINGERS = [1, 2, 3, 4, 5].flatMap((finger) => [1, 2, 3].map((joint) => `fi
 export const personBones: readonly string[] = [...SPINE, ...NECK, ...['L', 'R'].flatMap((side) => [...ARM, ...FINGERS].map((name) => `${name}_${side}`))]
 /** The bones of the eyes, which a model may have. */
 const EYES = ['eye_L', 'eye_R']
+/** The eyes over the head's bone, of a model that does not say where they are. */
+const OVER_HEAD = 0.08
+/** How much of the way to their lane the head turns; the eyes go the rest. */
+const HEAD = 0.6
 const UP = new Vector3(0, 1, 0)
 const DOWN = new Vector3(0, -1, 0)
 /** An arm at rest with less of a bend than this (a sine) does not say which way its elbow bends. */
@@ -207,6 +212,8 @@ export class Person {
   private readonly neck: Bone[]
   private readonly cloth: Cloth | null
   private readonly face: Face
+  /** What each bone of the neck is turned by, to face their lane. */
+  private readonly facing: { yaw: number; pitch: number }
   private readonly hair: Hair
 
   /**
@@ -241,9 +248,13 @@ export class Person {
     this.neck = NECK.map((name) => bones.get(name) as Bone)
     // What a model may have besides: only bones that are unturned at rest can be turned as these are.
     const still = [...bones.values()].filter(isStill)
-    const who = drum.side < 0 ? 0 : 1
-    this.face = new Face(still.filter(({ name }) => EYES.includes(name)), this.body.map(({ mesh }) => mesh), who)
-    this.hair = new Hair(still.filter(({ name }) => name.startsWith(HAIR)), who)
+    const seat = drum.side < 0 ? 1 : 2
+    this.face = new Face(still.filter(({ name }) => EYES.includes(name)), this.body.map(({ mesh }) => mesh), seat)
+    this.hair = new Hair(still.filter(({ name }) => name.startsWith(HAIR)), seat - 1)
+    const up = eyes ?? this.neck[2].getWorldPosition(new Vector3()).y + OVER_HEAD
+    const lane = onLane(seat, (SPOTS.from + SPOTS.to) / 2).sub(drum.before(0, up, away)).applyAxisAngle(UP, -drum.turn)
+    const { yaw, pitch } = turnTo(lane)
+    this.facing = { yaw: (yaw * HEAD) / NECK.length, pitch: (pitch * HEAD) / NECK.length }
     // Someone shorter stands nearer.
     model.position.copy(drum.before(0, 0, away))
     model.rotation.y = drum.turn
@@ -261,7 +272,7 @@ export class Person {
   pose(strokes: Strokes, time: number): void {
     this.cloth?.swing(strokes, time, (then) => this.stand(strokes, then))
     this.stand(strokes, time)
-    this.face.pose(strokes, time)
+    this.face.pose(time)
     this.cloth?.hang(time)
   }
 
@@ -274,9 +285,10 @@ export class Person {
     // The chest more than the belly.
     const breath = Math.sin(time * 1.55) * 0.002
     for (const [nth, bone] of this.spine.entries()) bone.rotation.set(-lean - breath * (nth < 2 ? 1 : 2), sway, sway * 0.5)
-    this.neck[0].rotation.set(lean, -sway * 2, 0)
-    this.neck[1].rotation.set(lean * 0.6, -sway * 2, 0)
-    this.neck[2].rotation.set(0.02 - 0.02 * (1 - (left + right) / 2), 0, -sway)
+    const { yaw, pitch } = this.facing
+    this.neck[0].rotation.set(pitch + lean, yaw - sway * 2, 0)
+    this.neck[1].rotation.set(pitch + lean * 0.6, yaw - sway * 2, 0)
+    this.neck[2].rotation.set(pitch + 0.02 - 0.02 * (1 - (left + right) / 2), yaw, -sway)
     this.hair.pose(time)
     this.view.updateMatrixWorld(true)
     this.arms.forEach((arm, hand) => arm.follow(reaches[hand], hand))

@@ -147,7 +147,7 @@ describe("someone else's model", () => {
       return [eye.rotation.y, hair.rotation.x, mesh.morphTargetInfluences?.[0]]
     }
     const busy = at(0.95)
-    expect(busy[0]).toBeGreaterThan(0.05)
+    expect(busy[0]).not.toBe(0)
     expect(busy[1]).not.toBe(0)
     expect(at(1.76)[2]).toBe(1)
     expect(at(0.95)).toEqual(busy)
