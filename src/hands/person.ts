@@ -23,7 +23,7 @@ import { armsOf } from './arms'
 import { Grip, skinOf } from './grip'
 import { Cloth, type Hanging } from './cloth'
 import { GRIP, STICK_LENGTH, STICK_RADIUS, holdStick, stickPose, type Drum, type StickPose } from './drum'
-import { reachAt, type Reach, type Strokes } from './motion'
+import { lastBefore, reachAt, type Reach, type Strokes } from './motion'
 
 /** How far from the drum, where the model does not say. */
 const AWAY = 0.565
@@ -35,6 +35,63 @@ const FINGERS = [1, 2, 3, 4, 5].flatMap((finger) => [1, 2, 3].map((joint) => `fi
 export const personBones: readonly string[] = [...SPINE, ...NECK, ...['L', 'R'].flatMap((side) => [...ARM, ...FINGERS].map((name) => `${name}_${side}`))]
 const UP = new Vector3(0, 1, 0)
 const DOWN = new Vector3(0, -1, 0)
+const GAZE_WINDOW = 0.9
+const GAZE_YAW = 0.32
+/** The stretch over which the person's habit of favouring a hand is averaged away. */
+const GAZE_BASELINE = 2
+const GAZE_PITCH = 0.08
+/** A saccade's length, how far the eyes have to want to move, and how long they then rest. */
+const GAZE_SACCADE = 0.065
+const GAZE_THRESHOLD = 0.06
+const GAZE_PITCH_THRESHOLD = 0.025
+const GAZE_HOLD_MIN = 0.22
+const GAZE_HOLD_SPREAD = 0.3
+const BLINK = 0.18
+
+/** A number in 0…1 that is always the same for a count; intervals between blinks vary. */
+function noise(count: number): number {
+  const x = Math.sin((count + 1) * 12.9898) * 43758.5453
+  return x - Math.floor(x)
+}
+
+/** How closed the eyes are at a time: a quick close, a moment shut, a slower open. */
+function blinkAt(time: number): number {
+  if (time <= 0) return 0
+  let at = 1.7
+  for (let n = 0; at <= time + BLINK; n++) {
+    if (time >= at && time <= at + BLINK) {
+      const phase = (time - at) / BLINK
+      if (phase < 0.28) return phase / 0.28
+      if (phase < 0.45) return 1
+      return 1 - (phase - 0.45) / 0.55
+    }
+    at += 2.9 + noise(n) * 2.8
+  }
+  return 0
+}
+
+/** The side and the height of the next dense cluster of hits, before the movement is smoothed. */
+function rawGaze(strokes: Strokes, time: number): { yaw: number; pitch: number } {
+  let left = 0
+  let right = 0
+  for (const [hand, list] of strokes.entries()) {
+    for (let i = lastBefore(list, time) + 1; i < list.length; i++) {
+      const ahead = list[i].time - time
+      if (ahead > GAZE_WINDOW) break
+      const weight = (1 - ahead / GAZE_WINDOW) ** 2
+      if (hand === 0) left += weight
+      else right += weight
+    }
+  }
+  const total = left + right
+  if (total <= 0) return { yaw: 0, pitch: 0 }
+  const focus = Math.min(1, Math.max(0, (total - 0.5) / 2.2))
+  return {
+    // The model faces -z; a positive turn about y looks to its left (and the viewer's right).
+    yaw: ((left - right) / total) * GAZE_YAW * focus,
+    pitch: GAZE_PITCH * focus,
+  }
+}
 /** An arm at rest with less of a bend than this (a sine) does not say which way its elbow bends. */
 const STRAIGHT = 0.26
 
@@ -56,6 +113,13 @@ function twistAbout(q: Quaternion, axis: Vector3): Quaternion {
   twist.normalize()
   if (twist.w < 0) twist.set(-twist.x, -twist.y, -twist.z, -twist.w)
   return twist
+}
+
+/** A stable phase for one hair chain. */
+function phaseOf(name: string): number {
+  let hash = 0
+  for (const letter of name) hash = (hash * 31 + letter.charCodeAt(0)) >>> 0
+  return ((hash % 1000) / 1000) * Math.PI * 2
 }
 
 class Arm {
@@ -199,6 +263,14 @@ export class Person {
   private readonly spine: Bone[]
   private readonly neck: Bone[]
   private readonly cloth: Cloth | null
+  private readonly hair: { bone: Bone; depth: number; phase: number; front: boolean }[] = []
+  private readonly gaze: Bone[] = []
+  private readonly blink: { mesh: Mesh; index: number }[] = []
+  private gazeSource: Strokes | null = null
+  private gazeStart = 0
+  private readonly gazeStep = 1 / 60
+  private gazeYaw = new Float32Array(0)
+  private gazePitch = new Float32Array(0)
 
   /**
    * Before the drum they are to play. The bones are the person's own from then on; what they move,
@@ -215,7 +287,18 @@ export class Person {
       part.frustumCulled = false
       const worn = part.material as Material
       this.body.push({ mesh: part, worn, bare: Object.assign(worn.clone(), { colorWrite: false, depthWrite: false }) })
+      const influences = part.morphTargetInfluences
+      if (influences?.length) {
+        const names = part.morphTargetDictionary
+        const named = names && Object.keys(names).find((name) => /^(blink|まばたき|目閉じ)$/.test(name))
+        const index = named !== undefined ? names?.[named] : influences.length === 1 ? 0 : undefined
+        if (index !== undefined) this.blink.push({ mesh: part, index })
+      }
     })
+    for (const names of [['eye_L', '左目', 'leftEye'], ['eye_R', '右目', 'rightEye']]) {
+      const name = names.find((name) => bones.has(name))
+      if (name) this.gaze.push(bones.get(name) as Bone)
+    }
     const arms = ['L', 'R'].map((side) => ({ elbow: bones.get(`lowerarm01_${side}`) as Bone, wrist: bones.get(`wrist_${side}`) as Bone }))
     for (const { mesh } of this.body) {
       const own = mesh instanceof SkinnedMesh ? armsOf(mesh, arms) : null
@@ -230,6 +313,16 @@ export class Person {
     this.arms = [new Arm(bones, skin, 0, drum), new Arm(bones, skin, 1, drum)]
     this.spine = SPINE.map((name) => bones.get(name) as Bone)
     this.neck = NECK.map((name) => bones.get(name) as Bone)
+    for (const [name, bone] of bones) {
+      if (!name.startsWith('hair_')) continue
+      let depth = 0
+      let root: Object3D = bone
+      while (root.parent && root.parent.name.startsWith('hair_')) {
+        depth++
+        root = root.parent
+      }
+      this.hair.push({ bone, depth, phase: phaseOf(root.name), front: /前髪|横髪|もみあげ/.test(name) })
+    }
     // Someone shorter stands nearer.
     model.position.copy(drum.before(0, 0, away))
     model.rotation.y = drum.turn
@@ -241,6 +334,98 @@ export class Person {
   set seenByThemselves(on: boolean) {
     for (const { mesh, worn, bare } of this.body) mesh.material = on ? bare : worn
     for (const mesh of this.own) mesh.visible = on
+  }
+
+  /** Builds the eyes' path beforehand: quick saccades to a cluster, then a fixation. */
+  private prepareGaze(strokes: Strokes): void {
+    if (this.gazeSource === strokes) return
+    this.gazeSource = strokes
+    let first = 0
+    let last = 0
+    for (const list of strokes) {
+      if (!list.length) continue
+      first = Math.min(first, list[0].time)
+      last = Math.max(last, list[list.length - 1].time)
+    }
+    const start = Math.min(first - 1, 0)
+    const end = Math.max(last + 1, 1)
+    const count = Math.max(1, Math.ceil((end - start) / this.gazeStep) + 1)
+    const rawYaw = new Float32Array(count)
+    const rawPitch = new Float32Array(count)
+    for (let i = 0; i < count; i++) {
+      const look = rawGaze(strokes, start + i * this.gazeStep)
+      rawYaw[i] = look.yaw
+      rawPitch[i] = look.pitch
+    }
+    // A player may favour one hand for most of a chart. Subtracting the slow average leaves the
+    // local clusters, which pass to either side, instead of a gaze stuck towards the busier hand.
+    const baseRadius = Math.ceil(GAZE_BASELINE / this.gazeStep)
+    const centredYaw = new Float32Array(count)
+    for (let i = 0; i < count; i++) {
+      let sum = 0
+      let n = 0
+      for (let j = -baseRadius; j <= baseRadius; j++) {
+        sum += rawYaw[Math.min(count - 1, Math.max(0, i + j))]
+        n++
+      }
+      centredYaw[i] = rawYaw[i] - sum / n
+    }
+    const yaw = new Float32Array(count)
+    const pitch = new Float32Array(count)
+    let atYaw = 0
+    let atPitch = 0
+    let fromYaw = 0
+    let fromPitch = 0
+    let toYaw = 0
+    let toPitch = 0
+    let saccadeStart = -Infinity
+    let saccadeEnd = -Infinity
+    let next = start + 0.3
+    let hold = 0
+    for (let i = 0; i < count; i++) {
+      const time = start + i * this.gazeStep
+      if (time >= next && time >= saccadeEnd) {
+        const dy = centredYaw[i] - atYaw
+        const dp = rawPitch[i] - atPitch
+        if (Math.abs(dy) >= GAZE_THRESHOLD || Math.abs(dp) >= GAZE_PITCH_THRESHOLD) {
+          fromYaw = atYaw
+          fromPitch = atPitch
+          toYaw += dy
+          toPitch += dp
+          saccadeStart = time
+          saccadeEnd = time + GAZE_SACCADE
+          next = saccadeEnd + GAZE_HOLD_MIN + noise(hold++) * GAZE_HOLD_SPREAD
+        } else next = time + 0.12
+      }
+      if (time < saccadeEnd) {
+        const u = Math.max(0, Math.min(1, (time - saccadeStart) / GAZE_SACCADE))
+        const ease = u * u * (3 - 2 * u)
+        atYaw = fromYaw + (toYaw - fromYaw) * ease
+        atPitch = fromPitch + (toPitch - fromPitch) * ease
+      } else {
+        atYaw = toYaw
+        atPitch = toPitch
+      }
+      yaw[i] = atYaw
+      pitch[i] = atPitch
+    }
+    this.gazeStart = start
+    this.gazeYaw = yaw
+    this.gazePitch = pitch
+  }
+
+  private gazeLook(time: number): { yaw: number; pitch: number } {
+    const count = this.gazeYaw.length
+    if (count === 0) return { yaw: 0, pitch: 0 }
+    const x = (time - this.gazeStart) / this.gazeStep
+    if (x <= 0) return { yaw: this.gazeYaw[0], pitch: this.gazePitch[0] }
+    if (x >= count - 1) return { yaw: this.gazeYaw[count - 1], pitch: this.gazePitch[count - 1] }
+    const i = Math.floor(x)
+    const f = x - i
+    return {
+      yaw: this.gazeYaw[i] + (this.gazeYaw[i + 1] - this.gazeYaw[i]) * f,
+      pitch: this.gazePitch[i] + (this.gazePitch[i + 1] - this.gazePitch[i]) * f,
+    }
   }
 
   /** The person at a time; what hangs on them has been swinging until then. */
@@ -256,11 +441,23 @@ export class Person {
     const [left, right] = reaches.map(({ lift, arm }) => lift * arm)
     const lean = 0.03 + 0.012 * (1 - (left + right) / 2)
     const sway = (right - left) * 0.012
-    const breath = Math.sin(time * 1.7) * 0.002
-    for (const bone of this.spine) bone.rotation.set(-lean - breath, sway, sway * 0.5)
+    const breath = Math.sin(time * 1.55)
+    const chest = breath * 0.005
+    for (const [i, bone] of this.spine.entries()) bone.rotation.set(-lean - chest * (i < 2 ? 0.8 : 0.4), sway, sway * 0.5)
     this.neck[0].rotation.set(lean, -sway * 2, 0)
     this.neck[1].rotation.set(lean * 0.6, -sway * 2, 0)
     this.neck[2].rotation.set(0.02 - 0.02 * (1 - (left + right) / 2), 0, -sway)
+    for (const { bone, depth, phase, front } of this.hair) {
+      const away = front ? 0.35 : 1
+      const wave = Math.sin(time * 1.9 + phase + depth * 0.55) * 0.008 + Math.sin(time * 4.1 + phase * 1.7 + depth * 0.9) * 0.003
+      const side = Math.sin(time * 1.25 + phase * 0.7 + depth * 0.35) * 0.006
+      bone.rotation.set(wave * away, 0, side * away)
+    }
+    this.prepareGaze(strokes)
+    const look = this.gazeLook(time)
+    for (const eye of this.gaze) eye.rotation.set(look.pitch, look.yaw, 0)
+    const closed = blinkAt(time)
+    for (const { mesh, index } of this.blink) (mesh.morphTargetInfluences as number[])[index] = closed
     this.view.updateMatrixWorld(true)
     this.arms.forEach((arm, hand) => arm.follow(reaches[hand], hand))
   }

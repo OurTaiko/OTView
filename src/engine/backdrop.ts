@@ -304,10 +304,10 @@ export class Backdrop {
    * for (`preset`). A file that cannot be read is left out. `two`: a play of two's, which has a band
    * and what is thrown for each seat and nothing else.
    */
-  static async load(source: StageSource, set = 'common', preset?: string, two = false): Promise<Backdrop> {
+  static async load(source: StageSource, set = 'common', preset?: string, two = false, leadFirst = false): Promise<Backdrop> {
     const choice = set === 'none' ? {}
       : set === 'practice' || set === 'dojo' || set === 'tutorial' ? { header: set, scene: set }
-      : await source.choose(preset, two)
+      : await source.choose(preset, two, leadFirst)
     const backdrop = new Backdrop(choice, two ? TOGETHER : ALONE)
     // 2P's own header where the set has one, else the same.
     const own = two && choice.header ? layerOf(`header/${choice.header}_2p`, source(`header/${choice.header}_2p`).catch(() => null)) : null

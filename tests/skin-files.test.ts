@@ -7,7 +7,7 @@ import { clips, comboVoice, pictures, secondPictures, skinFiles } from '../src/e
 const skin = resolve(__dirname, '../skin')
 const walk = (folder: string): string[] =>
   readdirSync(folder, { withFileTypes: true }).flatMap((entry) =>
-    entry.isDirectory() ? walk(join(folder, entry.name)) : [relative(skin, join(folder, entry.name))],
+    entry.isDirectory() ? walk(join(folder, entry.name)) : [relative(skin, join(folder, entry.name)).replaceAll('\\', '/')],
   )
 const baked = clips.map((name) => JSON.parse(readFileSync(join(skin, 'Clips', `${name}.json`), 'utf8')) as Clip)
 const read = [...skinFiles(), ...baked.flatMap(clipPictures).map((name) => `Graphics/game/${name}`)]

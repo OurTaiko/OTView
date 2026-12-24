@@ -120,7 +120,9 @@ describe("the 2P seat's views", () => {
 
 describe("the cabinet's screen", () => {
   it('is seen in every view but the small one from the player\'s eyes', () => {
-    for (const view of handsViews)
+    // The base views look at the cabinet; the extra close views added locally look at the
+    // character and at the hands, so the screen is not in their frame.
+    for (const view of ['player', 'shoulder', 'side', 'cabinet'] as const)
       for (const close of [false, true]) {
         const hands = new HandsCamera()
         for (const two of [false, true]) {

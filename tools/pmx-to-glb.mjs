@@ -21,8 +21,10 @@
 //
 // The bones get the names the player knows (`personBones`, src/hands/person.ts) and have no
 // rotation at rest. A bone of the model that has no counterpart (hair, skirt) goes with the nearest
-// bone above it that has, unless it is said to hang. Expressions, the rest of the physics, sphere
-// maps and toon shading are left behind.
+// bone above it that has, unless it is said to hang. Eye bones (`eye_L`, `eye_R`), a blink morph
+// (`blink`) and hair chains (`hair_*`) are kept so the player can move the pupils, close the eyes
+// and sway the hair; other expressions, the rest of the physics, sphere maps and toon shading are
+// left behind.
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -98,6 +100,18 @@ becomes('上半身', 'spine04')
 becomes('上半身2', ['spine02', 0.5], ['spine01', 0.5])
 becomes('首', ['neck01', 0.5], ['neck02', 0.5])
 becomes('頭', 'head')
+// The eyes are moved as their own bones; their highlights go with them.
+for (const [side, mark] of [['左', '_L'], ['右', '_R']]) {
+  const eye = side + '目'
+  if (!boneIndex.has(eye)) continue
+  bone('eye' + mark, 'head', at(eye))
+  becomes(eye, 'eye' + mark)
+  for (const { name } of model.bones) {
+    if (name === side + 'ハイライト' || name === side + '目ハイライト' || name === side + '目ハイライト先') {
+      becomes(name, 'eye' + mark)
+    }
+  }
+}
 
 /** From the thumb, each with its three bones; the names its tip goes by. */
 const fingers = [
@@ -142,7 +156,7 @@ for (const [side, mark] of [['左', '_L'], ['右', '_R']]) {
   becomes(side + '手捩2', [lower[0], 0.55], [lower[1], 0.45])
   becomes(side + '手捩3', lower[1])
   becomes(side + '手捩', lower[1])
-  becomes(side + 'ひじ+', [upper[1], 0.5], [lower[0], 0.5]) // turns half as far as the elbow
+  becomes(side + 'ひじ+', lower[0])
   becomes(side + '手首', wrist)
   for (const { name } of model.bones) if (cuffs.some((cuff) => name.startsWith(side + cuff))) becomes(name, lower[0])
 
@@ -183,6 +197,30 @@ model.bones.forEach(({ name, parent, position }, index) => {
   becomes(name, name)
   hanging.push({ name, index: body, thick: (shape === 1 ? Math.min(...size) : size[0]) * scale, bend: cloth[1] === undefined ? (held?.bend ?? 0) : (Number(cloth[1]) * Math.PI) / 180 })
 })
+
+// Hair keeps its own chains instead of following the head rigidly; the player moves them gently.
+// A bone that --hang already made cloth stays cloth.
+const hair = model.bones.map((bone, index) => (/髪|ヘア|hair/i.test(bone.name) && !shares.has(index) ? index : -1)).filter((index) => index >= 0)
+const hairSet = new Set(hair)
+const hairName = new Map(hair.map((index) => [index, `hair_${model.bones[index].name}`]))
+const hairDepth = (index) => {
+  let depth = 0
+  for (let up = model.bones[index].parent; up >= 0; up = model.bones[up].parent) if (hairSet.has(up)) depth++
+  return depth
+}
+const mappedParent = (index) => {
+  for (let up = model.bones[index].parent; up >= 0; up = model.bones[up].parent) {
+    if (shares.has(up)) return shares.get(up)[0][0]
+  }
+  return 'root'
+}
+for (const index of [...hair].sort((a, b) => hairDepth(a) - hairDepth(b) || a - b)) {
+  const source = model.bones[index]
+  const name = hairName.get(index)
+  const parent = hairSet.has(source.parent) ? hairName.get(source.parent) : mappedParent(index)
+  bone(name, parent, at(source.name))
+  shares.set(index, [[name, 1]])
+}
 if (missing.size) throw new Error(`the model has no bone ${[...missing].join(', ')}`)
 
 const jointOf = new Map(bones.map(({ name }, index) => [name, index]))
@@ -325,6 +363,13 @@ const textureOf = (index) => {
 }
 const linear = (value) => (value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4)
 
+/** A close of the eyes, as the model's vertex morph calls it; a group morph is left alone. */
+const blinkName = ['まばたき', '目閉じ', '目を閉じる', 'ウインク', 'blink'].find((name) => model.morphs.some((morph) => morph.type === 1 && morph.name === name))
+const blink = blinkName
+  ? new Map(model.morphs.find((morph) => morph.type === 1 && morph.name === blinkName).offsets.map(({ vertex, offset }) => [vertex, offset]))
+  : null
+if (blink) gltf.meshes[0].extras = { targetNames: ['blink'] }
+
 let start = 0
 let triangles = 0
 for (const { name, color, doubleSided, texture, count } of model.materials) {
@@ -341,7 +386,8 @@ for (const { name, color, doubleSided, texture, count } of model.materials) {
       if (!own.has(vertex)) own.set(vertex, own.size)
       indices.push(own.get(vertex))
     }
-  const vertices = [...own.keys()].map((index) => model.vertices[index])
+  const sources = [...own.keys()]
+  const vertices = sources.map((index) => model.vertices[index])
   const positions = vertices.map(({ position }) => place(position).map(Math.fround))
   const limit = (pick) => [0, 1, 2].map((axis) => positions.reduce((so, position) => pick(so, position[axis]), positions[0][axis]))
   const normals = vertices.flatMap(({ normal: [x, y, z] }) => {
@@ -369,6 +415,12 @@ for (const { name, color, doubleSided, texture, count } of model.materials) {
   })
   const size = vertices.length
   const wide = size > 65535
+  const targetPositions = blink
+    ? new Float32Array(sources.flatMap((index) => {
+        const offset = blink.get(index)
+        return offset ? [-offset[0] * scale, offset[1] * scale, offset[2] * scale] : [0, 0, 0]
+      }))
+    : null
   gltf.meshes[0].primitives.push({
     material: material - 1,
     indices: accessor(wide ? new Uint32Array(indices) : new Uint16Array(indices), wide ? 5125 : 5123, 'SCALAR', indices.length, { target: 34963 }),
@@ -379,6 +431,11 @@ for (const { name, color, doubleSided, texture, count } of model.materials) {
       JOINTS_0: accessor(new Uint8Array(skins.flatMap(({ joints }) => joints)), BYTE, 'VEC4', size, VERTICES),
       WEIGHTS_0: accessor(new Uint8Array(skins.flatMap(({ weights }) => weights)), BYTE, 'VEC4', size, { ...VERTICES, normalized: true }),
     },
+    ...(targetPositions && {
+      targets: [{
+        POSITION: accessor(targetPositions, FLOAT, 'VEC3', size, VERTICES),
+      }],
+    }),
   })
   triangles += indices.length / 3
 }

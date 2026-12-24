@@ -16,9 +16,10 @@ export type StageSource = {
   (name: string): Promise<Uint8Array<ArrayBuffer>>
   /**
    * Draws a set for each part; `preset`: the backdrop a chart asks for by name (SCENEPRESET), where
-   * the catalog has it. `two`: of a play of two, which only has the bands over and under the lanes.
+   * the catalog has it. `two`: of a play of two, which only has the bands over and under the lanes;
+   * `leadFirst`: whether the dancers open with the lead alone even where the set does not ask.
    */
-  choose(preset?: string, two?: boolean): Promise<StageChoice>
+  choose(preset?: string, two?: boolean, leadFirst?: boolean): Promise<StageChoice>
   /** Whether the catalog has a chart's own backdrop of this name. */
   knows(preset: string): Promise<boolean>
 }
@@ -31,7 +32,7 @@ const INDEX_VERSION = 1
 export function folderStage(folder: string, download: Download): StageSource {
   const catalog = once(() => catalogOf([folder + 'catalog.json'], download))
   return Object.assign((name: string) => download(`${folder}${name}.otanim`), {
-    choose: async (preset?: string, two?: boolean) => choose(await catalog(), undefined, preset, two),
+    choose: async (preset?: string, two?: boolean, leadFirst?: boolean) => choose(await catalog(), undefined, preset, two, leadFirst),
     knows: async (preset: string) => knows(await catalog(), preset),
   })
 }
@@ -88,9 +89,9 @@ export function publishedStage(distributionRoots: readonly string[], download: D
     return download({ urls: roots.map((root) => root + entry.file), size: entry.size, sha256: entry.sha256 })
   }
   return Object.assign(read, {
-    choose: async (preset?: string, two?: boolean) => {
+    choose: async (preset?: string, two?: boolean, leadFirst?: boolean) => {
       const [sets, there] = await Promise.all([catalog(), index()])
-      return choose(sets, there, preset, two)
+      return choose(sets, there, preset, two, leadFirst)
     },
     knows: async (preset: string) => knows(await catalog(), preset),
   })
@@ -147,7 +148,7 @@ async function catalogOf(urls: string[], download: Download): Promise<Catalog | 
 
 const knows = (catalog: Catalog | null, preset: string): boolean => catalog !== null && packOf(catalog, preset) !== undefined
 
-function choose(catalog: Catalog | null, available?: Map<string, Entry>, preset?: string, two = false): StageChoice {
+function choose(catalog: Catalog | null, available?: Map<string, Entry>, preset?: string, two = false, leadFirst = false): StageChoice {
   const wanted = two ? partsOfTwo : parts
   if (!catalog) return Object.fromEntries(wanted.map(part => [part, 'common_0']))
   const asks = packOf(catalog, preset)
@@ -178,5 +179,6 @@ function choose(catalog: Catalog | null, available?: Map<string, Entry>, preset?
   }
   const chibi = pack?.chibi?.trim()
   if (chibi && NAME.test(chibi) && (!available || available.has(`chibi/${chibi}`))) choice.chibi = chibi
+  if (leadFirst && choice.dancers) choice.troupe = { ...(choice.troupe ?? {}), leadFirst: true }
   return choice
 }

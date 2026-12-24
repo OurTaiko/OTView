@@ -20,7 +20,11 @@ export type HandPress = { time: number; key: number }
 export type People = RemoteFile | null | readonly [RemoteFile | null, RemoteFile | null]
 
 /** Where the camera stands. */
-export const handsViews = ['player', 'shoulder', 'side', 'cabinet'] as const
+export const handsViews = [
+  'player', 'shoulder', 'side', 'cabinet', 'front', 'wide', 'high', 'right', 'closeup',
+  'play', 'face', 'faceClose', 'faceSlightLeft', 'faceSlightRight', 'faceLow', 'faceHigh', 'faceWide',
+  'handsFront', 'handsLeft', 'handsRight', 'handsHigh', 'handsLow',
+] as const
 export type HandsView = (typeof handsViews)[number]
 
 /** Not shown, in the picture's corner, or the whole picture. */

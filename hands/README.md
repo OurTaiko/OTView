@@ -1,10 +1,11 @@
 # hands/：虚拟手元的素材
 
-`src/hands/`（包的 `otview/hands`）从 `${assets}hands/` 读这三个文件。机台、鼓、棒和看板都是代码里建的，不在这里。
+`src/hands/`（包的 `otview/hands`）从 `${assets}hands/` 读这四个文件。机台、鼓、棒和看板都是代码里建的，不在这里。
 
 | 文件 | 是什么 | 来源与许可 |
 |---|---|---|
 | `player.glb` | 打鼓的人：74 根骨骼（手指齐全）、T 恤、牛仔裤、鞋、短发 | 由 `tools/build-player-model.mjs` 用 [MakeHuman](https://www.makehumancommunity.org) 的素材生成，素材全部是 **CC0 1.0** |
+| `arcade-hall.glb` | 手元场景的 3D 室内场景：霓虹灯街机厅 | 从 [1DesignTool · Arcade hall](https://1designtool.com/3d/models/arcade-arcade-hall) 取得，按其免费商用许可使用 |
 | `play.png` | OurTaikoPlay 的图标 | 本项目自己的，缩自游戏的 `Branding/AppIcon.png` |
 | `net.png` | OurTaikoNet 的图标 | 本项目自己的，缩自网站的 `assets/branding/icon.png` |
 
@@ -84,15 +85,24 @@ pnpm build:person
 pnpm convert:pmx 模型.pmx 人物.glb --copyright "模型名 (c) 作者"
 ```
 
-骨骼要用 MMD 的常用名（`上半身2`、`腕捩`、`手捩`、`親指０` 这些也要有），缺了会报出名字。表情、高光贴图和卡通着色都不带；
-物理也不带，只有 `--hang` 指明的骨骼会摆动（上一节那些数据由脚本算出来），头发、裙子不会飘。其余选项写在脚本开头。以「Miy式 古明地こいしVer1.0」为例：
+骨骼要用 MMD 的常用名（`上半身2`、`腕捩`、`手捩`、`親指０` 这些也要有），缺了会报出名字。除眨眼外的表情、高光贴图和卡通着色都不带；
+物理只保留 `--hang` 指明的悬挂布料（上一节那些数据由脚本算出来），其他物理、头发和裙子不会按物理模拟。其余选项写在脚本开头。以「Miy式 古明地こいしVer1.0」为例：
 
 ```bash
 pnpm convert:pmx 古明地こいしVer1.0.pmx koishi.glb --copyright "Miy式 古明地こいし (c) MiyRain" \
   --scale 0.09 --away 0.45 --drop モーフ,ハート,涙 --blend アイライン,まゆ --forearm 袖_
 ```
 
+模型有 `左目` / `右目` 时，转换会保留为 `eye_L` / `eye_R`，玩家用它让瞳孔看向前方音符密集的一侧；
+有 `まばたき`（或 `目閉じ`、`ウィンク`、`blink`）的顶点 morph 时，会导出为 glTF 的 `blink` morph target，
+玩家按时眨眼。缺少这些骨骼或 morph 的模型仍然能加载，只是没有对应的动态。
+
 长袖和飘带用 `--hang 名字开头:最多折几度`，不写度数就用模型自己的物理关节的限制。那是给 MMD 的物理用的，常常太小，布会僵着，要自己试。
 例如「Miy式 博麗霊夢」的袖子是 `--hang 袖:60`，「Miy式 霧雨魔理沙」腰后的飘带是 `--hang リボン２:30`。
+
+模型有 `髪` / `ヘア` / `hair` 骨骼时，转换会保留整条头发骨链（节点名以 `hair_` 开头），玩家让它轻轻摆动；
+同时被 `--hang` 指明的骨骼保留为悬挂布料，按上一节模拟，不再当头发骨链。
+`--forearm` 只用于确实跟着前臂动的袖口。普通袖子应留在原骨骼（通常是 `左腕` / `右腕` 所属的 upperarm）下，
+强行把所有袖子骨骼都绑到 `lowerarm01` 会让袖口在手臂弯曲时扭曲。
 
 转之前看清模型的条款：很多模型不许再分发，而放在网页上，看的人都会下载到文件。模型本身和转出来的文件不要提交到这个仓库。

@@ -17,7 +17,7 @@
 //
 // Opened without a chart it asks for files, which never leave the browser.
 
-import { Controls, Core, Player, wordsFor, type RemoteFile, type Seat, type Second, type Side, type Song } from './index'
+import { Controls, Core, Player, handsViews, wordsFor, type RemoteFile, type Seat, type Second, type Side, type Song } from './index'
 import { gameFonts } from './page/fonts'
 
 const query = new URLSearchParams(location.search)
@@ -29,6 +29,13 @@ const mute = flag('mute')
 
 const root = document.getElementById('player') as HTMLElement
 const controls = new Controls(root, words)
+// Address overrides for a page that opens straight onto a chart and its hands.
+const handsMode = query.get('hands')
+if (handsMode === 'off' || handsMode === 'corner' || handsMode === 'full') controls.settings.hands = handsMode
+const handsView = query.get('view')
+if (handsView && (handsViews as readonly string[]).includes(handsView)) controls.settings.handsView = handsView as typeof controls.settings.handsView
+if (query.has('free')) controls.settings.freeCamera = flag('free')
+if (query.has('guide')) controls.settings.guideSeen = !flag('guide')
 
 /** A TJA file's text: UTF-8 if it is that, else Shift_JIS as old charts are. */
 function decodeChart(bytes: ArrayBuffer): string {
@@ -72,7 +79,8 @@ async function show(player: Player, { chart: text, replay, replay2 = null, music
   const course = hardest(song)
   const second = secondOf(course, replay2)
   if (second) seatTwo(player)
-  const info = await player.open({ text, course, side: sideOf('side'), replay, second: second ?? undefined, remote: flag('remote'), files: chosen ? undefined : { music } })
+  const scene = query.get('preset') ?? query.get('scene')
+  const info = await player.open({ text, course, side: sideOf('side'), replay, second: second ?? undefined, remote: flag('remote'), files: chosen ? undefined : { music }, ...(scene ? { scene } : {}) })
   document.title = info.title ? `${info.title} · OTView` : 'OTView'
   controls.opened()
   const from = Number(query.get('t'))
@@ -180,10 +188,13 @@ async function main(): Promise<void> {
     fonts: gameFonts(assets),
     mute,
     stage: !query.has('stage') || flag('stage'),
+    leadDancers: flag('lead'),
     distributionRoot: query.get('distributionRoot') ?? undefined,
     // Only fetched when a recorded play is shown with them.
     hands: async (download, person) => (await import('./hands')).createHands({ assets, download, person }),
   })
+  const person = query.get('person')
+  if (person) player.setPerson({ urls: [new URL(person, location.href).href] })
   controls.attach(player)
   giveDon(player, 1)
   // For whoever tests the page from its console.

@@ -1,5 +1,6 @@
 // Reads a PMX 2.0 file, the model format of MikuMikuDance: as much of it as pmx-to-glb.mjs needs,
-// which is the mesh, the materials, the bones, and of the physics what hangs and how far it bends.
+// which is the mesh, the materials, the bones, their vertex morphs (for expressions such as a blink),
+// and of the physics what hangs and how far it bends.
 import { readFileSync } from 'node:fs'
 
 export function readPmx(file) {
@@ -96,15 +97,48 @@ export function readPmx(file) {
     }
     return { name, position, parent, end }
   })
-  // Morphs, by their kind, and the lists the program shows: passed over.
-  list(() => {
+  const morphs = list(() => {
+    const name = text()
     text()
-    text()
-    skip(1)
-    const kind = u8()
-    const each = { 0: morphSize + 4, 1: vertexSize + 12, 2: boneSize + 28, 8: materialSize + 113 }[kind] ?? vertexSize + 16
-    skip(i32() * each)
+    const panel = u8()
+    const type = u8()
+    const offsets = list(() => {
+      if (type === 0) {
+        index(morphSize)
+        return { weight: f32() }
+      }
+      if (type === 1) return { vertex: vertex(), offset: floats(3) }
+      if (type === 2) {
+        index(boneSize)
+        const offset = floats(3)
+        skip(16)
+        return { offset }
+      }
+      if (type >= 3 && type <= 7) {
+        index(vertexSize)
+        skip(16)
+        return null
+      }
+      if (type === 8) {
+        index(materialSize)
+        skip(113)
+        return null
+      }
+      if (type === 9) {
+        index(morphSize)
+        skip(4)
+        return null
+      }
+      if (type === 10) {
+        index(bodySize)
+        skip(1 + 24)
+        return null
+      }
+      throw new Error(`${file}: morph ${name} has the unknown type ${type}`)
+    })
+    return { name, panel, type, offsets }
   })
+  // The lists the program shows: passed over.
   list(() => {
     text()
     text()
@@ -131,5 +165,5 @@ export function readPmx(file) {
     skip(24)
     return { between, bend: Math.max(...turns.map(Math.abs)) }
   })
-  return { name, vertices, indices, textures, materials, bones, bodies, joints }
+  return { name, vertices, indices, textures, materials, bones, morphs, bodies, joints }
 }

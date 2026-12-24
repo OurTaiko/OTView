@@ -39,6 +39,78 @@ const shots: Record<HandsView, Shots> = {
     // Higher, over the 2P seat's person, who would hide their drum and the screen.
     ofTwo: { from: [1.72, 2.5, 2.5], to: [0, 1.17, 0], fov: 42 },
   },
+  front: {
+    whole: { from: [0.15, 1.52, 3.25], to: [0, 1.08, -0.15], fov: 40 },
+    close: { from: [0.18, 1.45, 2.25], to: [0, 1.06, -0.05], fov: 34 },
+  },
+  wide: {
+    whole: { from: [-3, 2.2, 4], to: [0, 1.02, -0.2], fov: 52 },
+    close: { from: [-2, 1.75, 2.71], to: [0, 1, -0.1], fov: 42 },
+  },
+  high: {
+    whole: { from: [1.05, 2.85, 2.55], to: [0, 0.95, -0.12], fov: 46 },
+    close: { from: [0.75, 2.2, 1.6], to: [0, 1.02, -0.05], fov: 38 },
+  },
+  right: {
+    whole: { from: [1.6, 1.65, 1.6], to: [0.05, 1.12, -0.05], fov: 45 },
+    close: { from: [1.45, 1.45, 1.05], to: [0.12, 1.05, 0.02], fov: 40 },
+  },
+  closeup: {
+    whole: { from: [0.48, 1.2, 0.82], to: [-0.08, 1.06, -0.03], fov: 34 },
+    close: { from: [0.48, 1.2, 0.82], to: [-0.08, 1.06, -0.03], fov: 34 },
+  },
+  play: {
+    whole: { from: [0.95, 1.55, 1.15], to: [0.03, 1.24, -0.32], fov: 42 },
+    close: { from: [0.85, 1.48, 1.0], to: [0.03, 1.22, -0.28], fov: 40 },
+  },
+  face: {
+    whole: { from: [0.78, 1.58, 0.12], to: [-0.4, 1.45, 0.45], fov: 34 },
+    close: { from: [0.7, 1.58, 0.15], to: [-0.38, 1.45, 0.45], fov: 30 },
+  },
+  faceClose: {
+    whole: { from: [0.25, 1.58, 0.15], to: [-0.42, 1.45, 0.45], fov: 32 },
+    close: { from: [0.25, 1.58, 0.15], to: [-0.42, 1.45, 0.45], fov: 32 },
+  },
+  faceSlightLeft: {
+    whole: { from: [-0.472, 1.55, -0.504], to: [-0.42, 1.47, 0.47], fov: 32 },
+    close: { from: [-0.467, 1.52, -0.3], to: [-0.42, 1.47, 0.47], fov: 30 },
+  },
+  faceSlightRight: {
+    whole: { from: [-0.038, 1.55, -0.428], to: [-0.42, 1.47, 0.47], fov: 32 },
+    close: { from: [-0.113, 1.52, -0.238], to: [-0.42, 1.47, 0.47], fov: 30 },
+  },
+  faceLow: {
+    whole: { from: [1.0, 1.05, 0.15], to: [-0.4, 1.45, 0.45], fov: 36 },
+    close: { from: [0.85, 1.15, 0.2], to: [-0.4, 1.45, 0.45], fov: 34 },
+  },
+  faceHigh: {
+    whole: { from: [0.9, 1.78, 0.25], to: [-0.4, 1.48, 0.45], fov: 34 },
+    close: { from: [0.78, 1.72, 0.22], to: [-0.4, 1.48, 0.45], fov: 32 },
+  },
+  faceWide: {
+    whole: { from: [1.45, 1.55, -0.5], to: [-0.4, 1.02, 0.4], fov: 44 },
+    close: { from: [1.3, 1.51, -0.35], to: [-0.4, 1.05, 0.4], fov: 40 },
+  },
+  handsFront: {
+    whole: { from: [0, 1.28, 1.08], to: [0, 1.03, 0.05], fov: 33 },
+    close: { from: [0, 1.24, 0.95], to: [0, 1.03, 0.05], fov: 31 },
+  },
+  handsLeft: {
+    whole: { from: [-1.25, 1.25, 0.1], to: [-0.05, 1.03, 0.05], fov: 34 },
+    close: { from: [-1.1, 1.2, 0.12], to: [-0.05, 1.03, 0.05], fov: 32 },
+  },
+  handsRight: {
+    whole: { from: [0.95, 1.22, 0.78], to: [0.1, 1.03, 0.06], fov: 34 },
+    close: { from: [0.85, 1.18, 0.68], to: [0.12, 1.03, 0.06], fov: 32 },
+  },
+  handsHigh: {
+    whole: { from: [0.25, 1.78, 0.95], to: [0, 1.02, 0.05], fov: 34 },
+    close: { from: [0.22, 1.65, 0.83], to: [0, 1.03, 0.05], fov: 32 },
+  },
+  handsLow: {
+    whole: { from: [0.1, 0.82, 0.95], to: [0, 1.05, 0.05], fov: 34 },
+    close: { from: [0.08, 0.9, 0.83], to: [0, 1.04, 0.05], fov: 32 },
+  },
 }
 
 /** A view's shot from a seat; `two` where both are taken. */
@@ -60,7 +132,7 @@ const OUT_OF_HEAD = 0.3
 const STEEPEST = Math.PI * 0.48
 const FOV = { least: 10, most: 120 }
 /** Over the floor, and no further than the fog lets the cabinet be seen from. */
-const ROOM = { min: new Vector3(-4, 0.05, -4), max: new Vector3(4, 4, 4) }
+const ROOM = { min: new Vector3(-5, 0.05, -5), max: new Vector3(5, 4, 5) }
 
 /** Up from the floor and away from the drum. */
 type Eyes = { up: number; away: number }
