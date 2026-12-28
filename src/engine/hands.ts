@@ -11,6 +11,7 @@
 import { CanvasSource, Container, Graphics, Sprite, Texture } from 'pixi.js'
 import type { RemoteFile } from './downloads'
 import { DESIGN_H, DESIGN_W } from './lane'
+import { HANDS_MOST } from './resolution'
 import type { Seat } from './seat'
 
 /** A recorded press: when, in chart seconds, and the game's key: 0 left ka, 1 left don, 2 right don, 3 right ka. */
@@ -61,8 +62,6 @@ export interface Hands {
 const CORNER = { x: 1256, y: 640, width: 640, height: 360, round: 18 } as const
 /** Under two lanes there is only the strip below the lower one's gauge. */
 const SMALL_CORNER = { x: 1576, y: 886, width: 320, height: 180, round: 12 } as const
-/** The canvas in pixels at most, whatever the screen: the 3D is the dearest part of a frame. */
-const MAX_WIDTH = 1920
 
 export class HandsFigure {
   readonly view = new Container()
@@ -128,7 +127,7 @@ export class HandsFigure {
   /** `scale`: the renderer's pixels to one of the picture's 1920. */
   draw(time: number, scale: number, screen: HTMLCanvasElement | null): void {
     const box = this.mode === 'full' ? { x: 0, y: 0, width: DESIGN_W, height: DESIGN_H } : this.corner
-    const width = Math.max(16, Math.min(MAX_WIDTH, Math.round(box.width * scale)))
+    const width = Math.max(16, Math.min(HANDS_MOST.width, Math.round(box.width * scale)))
     const height = Math.round((width * box.height) / box.width)
     if (width !== this.size[0] || height !== this.size[1]) {
       this.size = [width, height]

@@ -24,9 +24,9 @@ export class DonActor {
 
   private readonly figure: DonFigure
 
-  /** `ratio`: the renderer's pixels to a logical pixel of the stage. */
-  constructor(don: Don, ratio: () => number, layout: SeatLayout) {
-    this.figure = new DonFigure(don, ratio, layout)
+  /** `density`: the screen's pixels to a CSS pixel. */
+  constructor(don: Don, density: () => number, layout: SeatLayout) {
+    this.figure = new DonFigure(don, density, layout)
     this.back = this.figure.back
     this.front = this.figure.front
     this.driver = new DonDriver(this.figure)

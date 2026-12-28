@@ -43,6 +43,7 @@ import { PictureFigure } from './picture'
 import { Painter } from './painter'
 import { type Download, Downloads, type Progress, type RemoteFile } from './downloads'
 import { PlateFigure, nameplateFrames, type Nameplate } from './plate'
+import { densityOf, pixelsOf } from './resolution'
 import type { Seat } from './seat'
 import { SeatView } from './seat-view'
 import { Skin, comboVoice, sounds } from './skin'
@@ -397,12 +398,14 @@ export class Player {
     frame.className = 'otp-frame'
     host.prepend(frame)
     const app = new Application()
+    const [width, height] = pixelsOf(frame.clientWidth, frame.clientHeight, window.devicePixelRatio, false)
     await app.init({
-      resizeTo: frame,
+      width,
+      height,
       autoStart: false,
       antialias: false,
-      autoDensity: true,
-      resolution: Math.min(window.devicePixelRatio || 1, 2),
+      // Everything is in the canvas's own pixels; the page's style stretches it over its box.
+      resolution: 1,
       backgroundColor: 0x000000,
       preference: 'webgl',
       powerPreference: 'high-performance',
@@ -412,13 +415,12 @@ export class Player {
     const downloads = new Downloads()
     const player = new Player(app, downloads, new Skin(options.assets, downloads.get), options)
     player.furnish()
-    // Pixi follows the frame only when the window changes size; a page can give the player's box
-    // another size without that (a side bar folding away).
+    // The page can give the player's box another size without the window changing its own (a side
+    // bar folding away).
     if (typeof ResizeObserver === 'function') {
       player.sized = new ResizeObserver(() => {
-        if (player.exporting) return
-        app.resize()
-        player.dirty = true
+        // At once: the canvas is emptied, and this frame is about to be shown.
+        if (player.fit()) app.render()
       })
       player.sized.observe(frame)
     }
@@ -493,7 +495,7 @@ export class Player {
     if (this.destroyed) return
     this.plates.get(seat)?.destroy()
     this.plates.delete(seat)
-    if (plate) this.plates.set(seat, new PlateFigure(plate, nameplateFrames[seat], this.ratio))
+    if (plate) this.plates.set(seat, new PlateFigure(plate, nameplateFrames[seat]))
     this.arrange()
   }
 
@@ -513,8 +515,8 @@ export class Player {
     this.dirty = true
   }
 
-  /** The renderer's pixels to a logical pixel of the stage. */
-  private readonly ratio = (): number => this.app.renderer.resolution
+  /** The screen's pixels to a CSS pixel; a video has no screen. */
+  private readonly density = (): number => (this.exporting ? 1 : densityOf(window.devicePixelRatio))
 
   /**
    * The Don to stand beside a seat's lane, or null for none. The one there before is let go of, not
@@ -525,7 +527,7 @@ export class Player {
     this.dons.get(seat)?.destroy()
     this.dons.delete(seat)
     if (don) {
-      const actor = new DonActor(don, this.ratio, layouts[seat])
+      const actor = new DonActor(don, this.density, layouts[seat])
       this.dons.set(seat, actor)
       actor.back.visible = actor.front.visible = this.donShown
       const view = this.views[seat - 1]
@@ -1053,6 +1055,18 @@ export class Player {
     box?.toggle('otp-two', this.views.length > 1)
   }
 
+  /** The canvas gets the pixels its box is worth. True if they changed, which empties it. */
+  private fit(): boolean {
+    const { canvas, renderer } = this.app
+    const box = canvas.parentElement
+    if (!box || this.exporting) return false
+    const [width, height] = pixelsOf(box.clientWidth, box.clientHeight, window.devicePixelRatio, this.hands?.fills ?? false)
+    if (width === canvas.width && height === canvas.height) return false
+    renderer.resize(width, height)
+    this.dirty = true
+    return true
+  }
+
   /** The colour (0xRRGGBB) where no stage is, or null for the game's red. */
   setBackground(colour: number | null): void {
     this.background = colour
@@ -1076,7 +1090,7 @@ export class Player {
       else refused.push(name)
     }
     if (tracks.length > 0) {
-      this.lyrics = new LyricsFigure(mergeTracks(tracks), this.fonts.lyrics, FALLBACK, this.ratio)
+      this.lyrics = new LyricsFigure(mergeTracks(tracks), this.fonts.lyrics, FALLBACK)
       this.lyricsLayer.addChild(this.lyrics.view)
       void this.lyrics.fontsLoaded().then(() => this.redraw())
     }
@@ -1304,6 +1318,7 @@ export class Player {
     if (two && !this.handsForTwo && mode !== 'off') this.dropHands()
     this.hands?.setMode(mode, this.handsView, two ? this.handsSeat : 1)
     if (mode !== 'off') this.handsMade ??= this.makeHands()
+    this.fit()
     this.dirty = true
   }
 
@@ -1369,8 +1384,6 @@ export class Player {
     this.shapeBox()
     this.changed()
     const app = this.app
-    const box = app.canvas.parentElement
-    const resolution = app.renderer.resolution
     let writer: VideoWriter | null = null
     // Stopped by the page, or the player has another chart now or is gone.
     const stopped = () => {
@@ -1383,9 +1396,7 @@ export class Player {
       const audio = await this.transport.render(from, to, rate, options.sounds)
       stopped()
       // The canvas is the video's size while it is made; on the page it still fills its box.
-      ;(app as unknown as { resizeTo: HTMLElement | null }).resizeTo = null
-      app.renderer.resize(width, height, 1)
-      app.canvas.style.width = app.canvas.style.height = '100%'
+      app.renderer.resize(width, height)
       writer = await VideoWriter.open(app.canvas, width, height, fps, audio)
       this.ended = false
       this.settle(from)
@@ -1416,10 +1427,7 @@ export class Player {
       if (!this.destroyed) {
         this.exporting = false
         this.shapeBox()
-        if (box) {
-          app.renderer.resize(box.clientWidth, box.clientHeight, resolution)
-          ;(app as unknown as { resizeTo: HTMLElement | null }).resizeTo = box
-        }
+        this.fit()
         if (this.core === core) {
           this.ended = false
           this.settle(stood)
@@ -1606,7 +1614,7 @@ export class Player {
         this.handsLayer.visible = true
         screen = app.canvas
       }
-      hands.draw(Math.min(this.transport.time, this.end), scale * this.ratio(), screen)
+      hands.draw(Math.min(this.transport.time, this.end), scale, screen)
       // Under the hands filling the picture nothing of the scene is seen.
       this.scene.visible = !hands.fills
     } else this.scene.visible = true

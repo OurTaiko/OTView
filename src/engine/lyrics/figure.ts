@@ -247,12 +247,11 @@ export class LyricsFigure {
   private readonly rows = new Map<LyricLine, Shown>()
   private fontHere = false
 
-  /** `font`: a CSS font-family value; `ratio`: the renderer's pixels to a logical pixel of the stage. */
+  /** `font`: a CSS font-family value. */
   constructor(
     readonly track: LyricTrack,
     private font: string | undefined,
     private readonly fallback: string,
-    private readonly ratio: () => number,
   ) {
     this.setFont(font)
   }
@@ -285,7 +284,7 @@ export class LyricsFigure {
     const { track, rows, view } = this
     const shown = linesAt(track, time)
     const matrix = view.worldTransform
-    const size = Math.hypot(matrix.a, matrix.b) * this.ratio()
+    const size = Math.hypot(matrix.a, matrix.b)
     // Sharp at the size it is seen at, in steps so that a window being dragged does not remake it all the time.
     const scale = Math.min(Math.max(Math.ceil((size > 0 && Number.isFinite(size) ? size : 1) * 4) / 4, 0.25), 4)
     for (const [line, row] of rows) {

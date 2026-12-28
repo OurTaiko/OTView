@@ -81,12 +81,12 @@ export class DonFigure implements DonBody {
   private destroyed = false
 
   /**
-   * The Don stays whoever made it's: it is sized and drawn here, and never disposed. `ratio`: the
-   * renderer's pixels to a logical pixel of the stage.
+   * The Don stays whoever made it's: it is sized and drawn here, and never disposed. `density`:
+   * the screen's pixels to a CSS pixel.
    */
   constructor(
     private readonly don: Don,
-    private readonly ratio: () => number,
+    private readonly density: () => number,
     layout: SeatLayout,
   ) {
     this.side = this.wantedSide()
@@ -223,9 +223,9 @@ export class DonFigure implements DonBody {
 
   /** The canvas's side in pixels for the size the scene is shown at. */
   private wantedSide(): number {
-    // logical pixels a unit on the stage (1 until the containers are on one), times the screen's
+    // pixels a unit on the stage (1 until the containers are on one)
     const matrix = (this.holding ? this.front : this.back).worldTransform
-    let shown = Math.hypot(matrix.a, matrix.b) * this.ratio()
+    let shown = Math.hypot(matrix.a, matrix.b)
     if (!Number.isFinite(shown) || shown <= 0) shown = 1
     return Math.min(canvasMax, Math.max(canvasMin, Math.round(area * shown)))
   }
@@ -233,8 +233,8 @@ export class DonFigure implements DonBody {
   private resizeRenderer(): void {
     // As the website sizes it: CSS pixels and the pixel ratio, from which the renderer works out
     // how far to supersample (twice the CSS pixels).
-    const ratio = this.ratio()
-    this.don.resize(this.side / ratio, this.side / ratio, ratio)
+    const density = this.density()
+    this.don.resize(this.side / density, this.side / density, density)
   }
 
   destroy(): void {

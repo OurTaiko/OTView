@@ -67,11 +67,9 @@ export class PlateFigure {
   private resizeWaited = 0
   private drawn = false
 
-  /** `ratio`: the renderer's pixels to a logical pixel of the stage. */
   constructor(
     private readonly plate: Nameplate,
     { x, y }: NameplateFrame,
-    private readonly ratio: () => number,
   ) {
     this.size = this.wantedSize()
     plate.resize(...this.size)
@@ -120,7 +118,7 @@ export class PlateFigure {
   /** The canvas's size in pixels for the size the scene is shown at. */
   private wantedSize(): [number, number] {
     const matrix = this.view.worldTransform
-    let shown = Math.hypot(matrix.a, matrix.b) * this.ratio()
+    let shown = Math.hypot(matrix.a, matrix.b)
     if (!Number.isFinite(shown) || shown <= 0) shown = 1
     const [x0, y0, x1, y1] = this.plate.bounds
     const width = x1 - x0
