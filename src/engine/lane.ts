@@ -629,9 +629,10 @@ export class Lane {
     const balloon = effects.balloon
     if (balloon) {
       const note = this.info.notes[balloon.note]
-      const t = time - balloon.last
+      // (The page's own play is judged at the moment of a press, which the frame's time can be behind.)
+      const t = Math.max(time - balloon.last, 0)
       const shown = balloon.popped !== null ? t < 0.166 : time <= note.end
-      if (shown && t >= 0) {
+      if (shown) {
         const [dx, dy] = [jx - JUDGE_X, jy - JUDGE_Y + layout.balloon]
         const hits = frame.hitsOf(balloon.note)
         const body = this.picture('balloon/pop.png')
@@ -646,8 +647,8 @@ export class Lane {
     }
     // A drumroll's hits so far, in a fan over the drum; it goes a while after the last one.
     const roll = effects.roll
-    if (roll && time - roll.last >= 0 && time - roll.last < 2.698) {
-      const t = time - roll.last
+    if (roll && time - roll.last < 2.698) {
+      const t = Math.max(time - roll.last, 0)
       const stretched = stretch(t)
       const alpha = curve(
         [

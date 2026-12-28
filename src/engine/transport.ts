@@ -1,7 +1,9 @@
 // The player's one clock, and everything heard. The song is a single buffer source (fading out
 // under the ending); the drum, the pops, the combo's voice and the ending's sounds are known before the play starts (the core plays it through
 // once), so they are put on the audio clock a little ahead of time rather than fired by frames.
-// What is drawn asks `time`, which follows the audio that is leaving the speakers.
+// What is drawn asks `time`, which follows the audio that is leaving the speakers. Only `tick`, once
+// a frame, moves it (the game's SongClock.Update): everything in a frame, the judging and the drawing,
+// is of the same moment.
 //
 // Pausing remembers where; going on, seeking and changing the rate are all the same thing: stop
 // what sounds, set the place, start again from there.
@@ -72,8 +74,9 @@ export class Transport {
   private place = 0
   /** While running: the audio (or page) clock's reading that chart time `place` is at. */
   private anchor = 0
-  /** The clock shown, which follows the audio's a little each frame. */
+  /** The clock shown, which follows the audio's a little each tick; before `place` until what was started is heard. */
   private shown = 0
+  /** The page's clock at the last tick, in seconds. */
   private shownAt = 0
   private speed = 1
   private lead = 0
@@ -122,7 +125,7 @@ export class Transport {
   /** The song; chart time 0 is its start. Heard from the next start on. */
   setMusic(buffer: AudioBuffer | null): void {
     this.music = buffer
-    if (this.running) this.move(this.time)
+    if (this.running) this.move(this.tick())
   }
 
   get musicLength(): number {
@@ -197,13 +200,13 @@ export class Transport {
   /** Seconds the chart (and its sounds) are behind the song; positive delays the chart. */
   setLead(seconds: number): void {
     this.lead = seconds
-    if (this.running) this.move(this.time)
+    if (this.running) this.move(this.tick())
   }
 
   /** The chart time at a reading of the page's clock (an event's `timeStamp`, in ms), as the ear had it then. */
   timeAt(stamp: number): number {
     if (!this.running) return this.place
-    return Math.max(this.time + ((Math.min(stamp, performance.now()) - performance.now()) / 1000) * this.speed, this.place)
+    return Math.max(this.shown + (Math.min(stamp, performance.now()) / 1000 - this.shownAt) * this.speed, this.place)
   }
 
   /** The reading of the clock sounds are scheduled on. */
@@ -221,20 +224,25 @@ export class Transport {
     return this.context.currentTime - (this.context.outputLatency || this.context.baseLatency || 0)
   }
 
-  /** Chart time now. */
+  /** Chart time as of the last tick. */
   get time(): number {
+    return this.running ? Math.max(this.shown, this.place) : this.place
+  }
+
+  /** Brings the chart time on to now, and gives it. */
+  tick(): number {
     if (!this.running) return this.place
     const now = performance.now() / 1000
-    const wanted = Math.max(this.place + (this.heard() - this.anchor) * this.speed, this.place)
-    // Between two frames the page's clock carries it; the audio's reading, which comes in
-    // steps, only pulls it a little. Far apart (the tab slept), it is set.
-    let shown = this.shown + (now - this.shownAt) * this.speed
-    const off = wanted - shown
-    if (Math.abs(off) > 0.05) shown = wanted
-    else shown += Math.sign(off) * Math.min(Math.abs(off) * 0.1, 0.002)
-    this.shown = Math.max(shown, this.place)
+    const wanted = this.place + (this.heard() - this.anchor) * this.speed
+    // Between two ticks the page's clock carries it; the audio's reading, which comes in
+    // steps, only pulls it a little, and never back. Far apart (the tab slept), and until what was
+    // started is heard, it is set.
+    const carried = this.shown + (now - this.shownAt) * this.speed
+    const off = wanted - carried
+    if (Math.abs(off) > 0.05 || this.shown < this.place) this.shown = wanted
+    else this.shown = Math.max(this.shown, carried + Math.sign(off) * Math.min(Math.abs(off) * 0.1, 0.002))
     this.shownAt = now
-    return this.shown
+    return this.time
   }
 
   /**
@@ -279,8 +287,8 @@ export class Transport {
     this.running = true
     const after = this.context ? START_AFTER : 0
     this.anchor = this.clock() + after
-    this.shown = this.place
-    this.shownAt = performance.now() / 1000 + after
+    this.shown = this.place - after * this.speed
+    this.shownAt = performance.now() / 1000
     if (this.context && this.music && this.musicGain) {
       // The song's place for chart time t is t + lead; before its start, it waits.
       const position = this.place + this.lead

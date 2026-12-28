@@ -108,3 +108,82 @@ describe('what two seats make heard (AudioBus.OneShot)', () => {
     expect(heard()).toEqual([['don', 0, 'its end']])
   })
 })
+
+describe('the chart time (SongClock: only a frame\'s update moves it)', () => {
+  let now = 0
+  /** Real time goes on, and with it the audio, which is `behind` ms late. */
+  const wait = (ms: number, behind = 0) => {
+    now += ms
+    audio.currentTime = Math.max(0, now - behind) / 1000
+  }
+  let audio: Context
+  beforeEach(() => {
+    now = 0
+    vi.spyOn(performance, 'now').mockImplementation(() => now)
+    vi.stubGlobal('AudioContext', class extends Context {
+      constructor() {
+        super()
+        audio = this
+      }
+    })
+  })
+  afterEach(() => vi.restoreAllMocks())
+
+  it('is the same however often it is read, until the next tick', async () => {
+    const made = transport()
+    await made.play()
+    for (let frame = 0; frame < 30; frame++) {
+      wait(16, 20)
+      const time = made.tick()
+      wait(1, 20)
+      expect([made.time, made.time]).toEqual([time, time])
+    }
+  })
+
+  it('does not go back when ticks come close together while the audio is late', async () => {
+    const made = transport()
+    await made.play()
+    for (let frame = 0; frame < 30; frame++) {
+      wait(16)
+      made.tick()
+    }
+    let last = made.time
+    for (let i = 0; i < 100; i++) {
+      wait(0.1, 40)
+      expect(made.tick()).toBeGreaterThanOrEqual(last)
+      last = made.time
+    }
+  })
+
+  it('stands until what was started is heard, then goes with the audio', async () => {
+    const made = transport()
+    made.move(2)
+    await made.play()
+    wait(40)
+    expect(made.tick()).toBe(2)
+    wait(40)
+    expect(made.tick()).toBeCloseTo(2.02, 6)
+    wait(40)
+    expect(made.tick()).toBeCloseTo(2.06, 6)
+  })
+
+  it('waits for the speakers too, however late they are', async () => {
+    const made = transport()
+    audio.baseLatency = 0.04
+    await made.play()
+    for (const [ms, time] of [[90, 0], [20, 0.01], [20, 0.03]]) {
+      wait(ms)
+      expect(made.tick()).toBeCloseTo(time, 6)
+    }
+  })
+
+  it('is told for an event between two ticks', async () => {
+    const made = transport()
+    await made.play()
+    wait(100)
+    made.tick()
+    wait(10)
+    expect(made.timeAt(105)).toBeCloseTo(0.045, 6)
+    expect(made.time).toBeCloseTo(0.04, 6)
+  })
+})

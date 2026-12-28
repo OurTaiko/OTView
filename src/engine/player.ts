@@ -1003,7 +1003,7 @@ export class Player {
   /** How fast the play runs; the song's pitch goes with it. The page's own play keeps the rate it was begun at. */
   setRate(rate: number): void {
     if (this.exporting || this.outside) return
-    this.transport.move(this.transport.time, rate)
+    this.transport.move(this.transport.tick(), rate)
     if (this.core) this.transport.setFade(this.core.info.end, this.end)
     this.changed()
   }
@@ -1017,7 +1017,7 @@ export class Player {
     this.route = route
     const core = this.core
     if (!core || this.outside || core.seats.every((seat) => core.infoOf(seat).replay)) return
-    const time = this.transport.time
+    const time = this.transport.tick()
     core.retune(route, 1, time)
     this.listen()
     this.settle(time)
@@ -1481,8 +1481,12 @@ export class Player {
     if (this.transport.playing) this.advance()
   }
 
-  /** Brings the play on to the transport's time: what was judged on the way is shown. */
+  /**
+   * Brings the clock on to now and the play on to its time: what was judged on the way is shown. Until
+   * the next, everything is of that one time.
+   */
   private advance(): void {
+    this.transport.tick()
     const { core, views } = this
     if (!core || !views.length) return
     if (core.outside && !views[0].result && this.transport.time >= core.info.end) this.finish(core, views[0])
