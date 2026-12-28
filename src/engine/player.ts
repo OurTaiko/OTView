@@ -1614,7 +1614,7 @@ export class Player {
         this.handsLayer.visible = true
         screen = app.canvas
       }
-      hands.draw(Math.min(this.transport.time, this.end), scale, screen)
+      hands.draw(Math.min(this.transport.time, this.end), scale, screen, this.exporting)
       // Under the hands filling the picture nothing of the scene is seen.
       this.scene.visible = !hands.fills
     } else this.scene.visible = true

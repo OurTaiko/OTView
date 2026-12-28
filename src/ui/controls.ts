@@ -54,6 +54,8 @@ export type Settings = {
   guideSeen: boolean
   /** Frames a second of an exported video. */
   videoFps: number
+  /** The lines of an exported video (its height). */
+  videoLines: number
   /** What the player writes in: '' the page's fonts, 'file' the kept font file's, 'system:<family>' one the system has. */
   font: string
   /** The name of the font file that is kept, '' if none is. */
@@ -65,6 +67,8 @@ const HANDS_MODES: HandsMode[] = ['corner', 'full', 'off']
 
 /** The frame rates a video can be made at. */
 const VIDEO_FPS = [30, 60, 120]
+/** The sizes a video can be made at, by their lines; all are 16:9. */
+const VIDEO_LINES = [720, 1080, 1440, 2160]
 
 const defaults: Settings = {
   spread: 1,
@@ -83,6 +87,7 @@ const defaults: Settings = {
   autoplay: false,
   guideSeen: false,
   videoFps: 60,
+  videoLines: 1080,
   font: '',
   fontFile: '',
 }
@@ -207,7 +212,7 @@ export class Controls {
   private readonly exportBar = el('div', 'otp-export-fill')
   private readonly exportText = el('p', 'otp-export-text')
   /** The video's frame rate, chosen before it is made; the meter shows while it is. */
-  private readonly exportChoice = el('div', 'otp-field otp-export-fps')
+  private readonly exportChoice = el('div', 'otp-export-choices')
   private readonly exportMeter = el('div', 'otp-export-bar')
   private readonly exportStart = el('button', 'otp-primary')
   /** Stops the video being made. */
@@ -677,22 +682,28 @@ export class Controls {
     meter.setAttribute('aria-valuemin', '0')
     meter.setAttribute('aria-valuemax', '100')
     meter.append(this.exportBar)
-    // The frame rate: a row of choices, the one set pressed.
-    const rates = el('div', 'otp-export-rates')
-    rates.setAttribute('role', 'radiogroup')
-    rates.setAttribute('aria-label', w.exportFps)
-    for (const fps of VIDEO_FPS) {
-      const choice = el('button', '', `${fps}`)
-      choice.setAttribute('role', 'radio')
-      choice.dataset.fps = String(fps)
-      choice.addEventListener('click', () => {
-        this.settings.videoFps = fps
-        writeSettings(this.settings)
-        this.showFps()
-      })
-      rates.append(choice)
+    // A row of choices each, the one set pressed.
+    const choose = (key: 'videoLines' | 'videoFps', label: string, values: readonly number[], named: (value: number) => string) => {
+      const group = el('div', 'otp-export-options')
+      group.setAttribute('role', 'radiogroup')
+      group.setAttribute('aria-label', label)
+      for (const value of values) {
+        const choice = el('button', '', named(value))
+        choice.setAttribute('role', 'radio')
+        choice.dataset[key] = String(value)
+        choice.addEventListener('click', () => {
+          this.settings[key] = value
+          writeSettings(this.settings)
+          this.showExportChoices()
+        })
+        group.append(choice)
+      }
+      const row = el('div', 'otp-field otp-export-choice')
+      row.append(el('span', '', label), group)
+      this.exportChoice.append(row)
     }
-    this.exportChoice.append(el('span', '', w.exportFps), rates)
+    choose('videoLines', w.exportSize, VIDEO_LINES, (lines) => (lines === 2160 ? '4K' : `${lines}p`))
+    choose('videoFps', w.exportFps, VIDEO_FPS, String)
     this.exportStart.textContent = w.exportStart
     this.exportStart.addEventListener('click', () => void this.exportVideo())
     const footer = el('footer')
@@ -706,17 +717,27 @@ export class Controls {
     this.exporter.append(card)
   }
 
-  private showFps(): void {
-    const chosen = VIDEO_FPS.includes(this.settings.videoFps) ? this.settings.videoFps : 60
-    for (const choice of this.exportChoice.querySelectorAll<HTMLButtonElement>('[data-fps]')) {
-      choice.setAttribute('aria-checked', String(Number(choice.dataset.fps) === chosen))
+  /** What a video is made at: as chosen, where that can still be chosen. */
+  private get videoChosen(): { videoLines: number; videoFps: number } {
+    const { videoLines, videoFps } = this.settings
+    return {
+      videoLines: VIDEO_LINES.includes(videoLines) ? videoLines : defaults.videoLines,
+      videoFps: VIDEO_FPS.includes(videoFps) ? videoFps : defaults.videoFps,
     }
   }
 
-  /** The export's dialog, open on the choice of frame rate. */
+  private showExportChoices(): void {
+    for (const [key, chosen] of Object.entries(this.videoChosen)) {
+      for (const choice of this.exportChoice.querySelectorAll<HTMLButtonElement>('button')) {
+        if (key in choice.dataset) choice.setAttribute('aria-checked', String(Number(choice.dataset[key]) === chosen))
+      }
+    }
+  }
+
+  /** The export's dialog, open on the choice of size and frame rate. */
   private openExport(): void {
     if (!this.player?.state.info || this.exportStop) return
-    this.showFps()
+    this.showExportChoices()
     this.exportChoice.hidden = this.exportStart.hidden = false
     this.exportMeter.hidden = true
     this.exportText.textContent = ''
@@ -729,7 +750,7 @@ export class Controls {
     this.root.focus()
   }
 
-  /** Makes a video of the play at the frame rate chosen and hands it to the browser to save. */
+  /** Makes a video of the play at the size and frame rate chosen and hands it to the browser to save. */
   private async exportVideo(): Promise<void> {
     const player = this.player
     const info = player?.state.info
@@ -749,9 +770,9 @@ export class Controls {
     meter.hidden = false
     this.open(this.exporter)
     void this.keepAwake()
-    const fps = VIDEO_FPS.includes(this.settings.videoFps) ? this.settings.videoFps : 60
+    const { videoLines: height, videoFps: fps } = this.videoChosen
     try {
-      const video = await player.exportVideo({ signal: stop.signal, onProgress: show, fps })
+      const video = await player.exportVideo({ signal: stop.signal, onProgress: show, width: (height * 16) / 9, height, fps })
       const name = `${(info.title || 'chart').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').trim() || 'chart'}${video.extension}`
       const url = URL.createObjectURL(video.blob)
       const link = el('a')
@@ -763,7 +784,8 @@ export class Controls {
     } catch (error) {
       if (!stop.signal.aborted) {
         console.warn('The video could not be made.', error)
-        this.flash(error instanceof Error && error.message === 'VIDEO_UNSUPPORTED' ? w.exportUnsupported : w.exportFailed)
+        const refused = error instanceof Error && error.message === 'VIDEO_UNSUPPORTED'
+        this.flash(!refused ? w.exportFailed : height > VIDEO_LINES[0] ? w.exportTooLarge : w.exportUnsupported)
       }
     } finally {
       this.exportStop = null

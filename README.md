@@ -73,7 +73,7 @@
   放在游戏放名牌的地方：轨道左下、鼓的左边（`nameplateFrame`，照游戏的 `NoteLane.prefab`），在轨道上面、拿气球的咚
   下面（游戏的排序）。名牌上会动的东西（称号的特效）跟谱面时间走。不给就没有名牌。
 - **导出视频是逐帧画出来的，不是录屏。** `player.exportVideo()`（控制条的设置里「导出视频」）把整局从头到尾按视频的
-  时间一帧帧画（默认 1920×1080、60 帧，导出对话框里可选 30／60／120，倍速按当前的），咚和名牌也按那一帧的时间画；声音用 `OfflineAudioContext`
+  时间一帧帧画（默认 1920×1080、60 帧，导出对话框里可选 720p／1080p／1440p／4K 和 30／60／120 帧，倍速按当前的；虚拟手元的 3D 按它在视频里占的大小画），咚和名牌也按那一帧的时间画；声音用 `OfflineAudioContext`
   按当前的音量和谱面偏移离线混出来。由浏览器的 WebCodecs 编码、mediabunny 封装（只在导出时才下载）：优先 MP4
   （H.264＋AAC），不行就 WebM（VP9／VP8＋Opus）。所以不掉帧、音画不会错开，花的时间看机器（本机 Chromium 里
   2 分 24 秒的谱面约 35 秒）。导出时画布临时变成视频的大小，页面上能看到正在画的帧，播放器不能操作；完了回到原处。
@@ -233,7 +233,7 @@ player.setFonts({ title: '"Another Font"', numbers: '"Another Font"', lyrics: '"
 // 名牌：页面画好的一块画布（见 Nameplate）；播放器把它放到轨道上游戏放名牌的位置
 player.setNameplate(plate)
 // 导出视频（控制条里也有）：逐帧画出来，返回文件
-const video = await player.exportVideo({ fps: 60, onProgress: (done) => {}, signal }) // { blob, type, extension, duration }
+const video = await player.exportVideo({ width: 1920, height: 1080, fps: 60, onProgress: (done) => {}, signal }) // { blob, type, extension, duration }
 ```
 
 `exportVideo` 还可以给 `sounds`（视频里要不要鼓声等音效）。

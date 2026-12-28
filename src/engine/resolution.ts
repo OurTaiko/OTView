@@ -1,7 +1,7 @@
 // How many pixels the picture is made of. What a frame costs goes with them, so past what the eye
 // gains by them they stop growing with the window: a large one is as fast as a middling one.
 
-/** The hands' canvas at most, in pixels: the 3D is the dearest part of a frame. */
+/** The hands' canvas at most, in pixels, but in a video: the 3D is the dearest part of a frame. */
 export const HANDS_MOST = { width: 1920, height: 1080 } as const
 /** The picture at most: the skin is drawn for 1920 by 1080, and text and the Don gain a little beyond it. */
 export const PICTURE_MOST = { width: 2560, height: 1440 } as const

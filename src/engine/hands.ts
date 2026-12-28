@@ -124,10 +124,10 @@ export class HandsFigure {
     return this.mode === 'full'
   }
 
-  /** `scale`: the renderer's pixels to one of the picture's 1920. */
-  draw(time: number, scale: number, screen: HTMLCanvasElement | null): void {
+  /** `scale`: the renderer's pixels to one of the picture's 1920. `video`: a frame of a video, as fine as the video is. */
+  draw(time: number, scale: number, screen: HTMLCanvasElement | null, video = false): void {
     const box = this.mode === 'full' ? { x: 0, y: 0, width: DESIGN_W, height: DESIGN_H } : this.corner
-    const width = Math.max(16, Math.min(HANDS_MOST.width, Math.round(box.width * scale)))
+    const width = Math.max(16, Math.min(video ? Infinity : HANDS_MOST.width, Math.round(box.width * scale)))
     const height = Math.round((width * box.height) / box.width)
     if (width !== this.size[0] || height !== this.size[1]) {
       this.size = [width, height]

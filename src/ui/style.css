@@ -559,7 +559,7 @@
   -webkit-backdrop-filter: blur(12px);
 }
 
-.otp-export-fps[hidden],
+.otp-export-choices[hidden],
 .otp-export-bar[hidden],
 .otp-export button[hidden],
 .otp-field[hidden],
@@ -1035,21 +1035,24 @@
   line-height: 1.5;
 }
 
-.otp-export-fps {
+.otp-export-choice {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 12px;
-  margin-bottom: 16px;
+  margin-bottom: 12px;
   color: var(--dim);
   font-size: 13px;
 }
 
-.otp-export-rates {
+.otp-export-options {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 6px;
 }
 
-.otp-export-rates button {
+.otp-export-options button {
   min-width: 52px;
   padding: 6px 10px;
   border-radius: 8px;
@@ -1058,7 +1061,7 @@
   font-variant-numeric: tabular-nums;
 }
 
-.otp-export-rates button[aria-checked='true'] {
+.otp-export-options button[aria-checked='true'] {
   background: var(--accent);
   color: #fff;
   font-weight: 700;

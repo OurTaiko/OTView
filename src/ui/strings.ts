@@ -102,13 +102,15 @@ const zh = {
   twice: '2× 快进中',
   exportVideo: '导出视频',
   exporting: '正在导出视频',
-  exportHint: '逐帧生成画面和声音，帧率越高越久，可能比播放本身更久；完成前请让本页留在前台。',
+  exportHint: '逐帧生成画面和声音，分辨率和帧率越高越久，可能比播放本身更久；完成前请让本页留在前台。',
   exportPreparing: '正在准备…',
   exportCancel: '取消',
+  exportSize: '分辨率',
   exportFps: '帧率',
   exportStart: '开始导出',
   exportFailed: '视频导出失败',
   exportUnsupported: '这个浏览器不能导出视频',
+  exportTooLarge: '这个浏览器不能导出这么大的视频，请选低一点的分辨率',
 }
 
 type Words = typeof zh
@@ -218,10 +220,12 @@ const en: Words = {
   exportHint: 'The picture and the sound are made frame by frame, which may take longer than the play itself. Keep this page in front until it is done.',
   exportPreparing: 'Getting ready…',
   exportCancel: 'Cancel',
+  exportSize: 'Resolution',
   exportFps: 'Frame rate',
   exportStart: 'Export',
   exportFailed: 'The video could not be made',
   exportUnsupported: 'This browser cannot export a video',
+  exportTooLarge: 'This browser cannot export a video this large; choose a lower resolution',
 }
 
 const ja: Words = {
@@ -329,10 +333,12 @@ const ja: Words = {
   exportHint: '映像と音声を 1 コマずつ作るため、再生より時間がかかることがあります。終わるまでこのページを前面に置いてください。',
   exportPreparing: '準備中…',
   exportCancel: 'キャンセル',
+  exportSize: '解像度',
   exportFps: 'フレームレート',
   exportStart: '書き出す',
   exportFailed: '動画を書き出せませんでした',
   exportUnsupported: 'このブラウザでは動画を書き出せません',
+  exportTooLarge: 'このブラウザではこの大きさの動画を書き出せません。解像度を下げてください',
 }
 
 /** The words for a language tag (`?lang=`, else the browser's). */
